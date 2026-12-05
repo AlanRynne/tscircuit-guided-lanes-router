@@ -90,39 +90,59 @@ const straightLinks = async (srj: any) => {
   }
 }
 
-// The bundle's members: SOIC-16 pins 1–4 take the columns, 5–8 the rows.
-const links = [
-  ...Array.from({ length: COLS }, (_, c) => (
-    <trace key={`lc${c}`} name={`L_COL${c + 1}`} from={`.SW${k(0, c)} > .pin1`} to={`.U1 > .pin${c + 1}`} routingPhaseIndex={1} />
-  )),
-  ...Array.from({ length: ROWS }, (_, r) => (
-    <trace key={`lr${r}`} name={`L_ROW${r + 1}`} from={`.D${k(r, COLS - 1)} > .pin2`} to={`.U1 > .pin${COLS + r + 1}`} routingPhaseIndex={1} />
-  )),
-]
-const linkNames = [...Array.from({ length: COLS }, (_, c) => `L_COL${c + 1}`), ...Array.from({ length: ROWS }, (_, r) => `L_ROW${r + 1}`)]
-
-export const matrixFixture: Fixture = {
-  id: "MATRIX",
-  title: "4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU",
-  bundles: [
-    {
-      bus: "MATRIX",
-      entry: "taps",
-      vias: columnVias,
-      maxUncoupled: "20mm",
-      // Along the top of the keyboard (collecting the column vias), down its right edge (collecting
-      // the rows), then into U1.
-      path: [{ x: -72, y: 45 }, { x: 10, y: 45 }, { x: 10, y: -44 }, { x: 30, y: -44 }],
-    },
-  ],
-  board: (phase) => (
-    <board width="170mm" height="110mm">
-      <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks} />
-      {phase}
-      {matrix}
-      <chip name="U1" footprint="soic16" pcbX={36} pcbY={-44} />
-      {links}
-      <bus name="MATRIX" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={linkNames} />
-    </board>
-  ),
+/**
+ * The bundle's members and path. Columns always come up through a via above the keyboard.
+ * - "bottom-right": U1 below the keyboard's right edge. The rows leave from their last diode; the bundle
+ *   runs along the top (columns), down the right edge (rows) and into U1.
+ * - "top-right": U1 beside the top-right corner. The rows leave from their first diode; the bundle runs
+ *   up the left edge (rows), along the top (columns) and into U1.
+ * Either way every line joins from the same side of the path, the first to join running farthest out.
+ */
+type Corner = "bottom-right" | "top-right"
+const layouts: Record<Corner, { u1: { x: number; y: number }; rowEnd: number; pins: string[]; path: { x: number; y: number }[] }> = {
+  "bottom-right": {
+    u1: { x: 36, y: -44 },
+    rowEnd: COLS - 1,
+    // SOIC-16 pins 1–8 top to bottom: columns, then rows.
+    pins: ["COL1", "COL2", "COL3", "COL4", "ROW1", "ROW2", "ROW3", "ROW4"],
+    path: [{ x: -72, y: 45 }, { x: 10, y: 45 }, { x: 10, y: -44 }, { x: 30, y: -44 }],
+  },
+  "top-right": {
+    u1: { x: 36, y: 45 },
+    rowEnd: 0,
+    // The bottom row joins first and runs outermost (north), the last column innermost.
+    pins: ["ROW4", "ROW3", "ROW2", "ROW1", "COL1", "COL2", "COL3", "COL4"],
+    path: [{ x: -75, y: -38 }, { x: -75, y: 45 }, { x: 30, y: 45 }],
+  },
 }
+
+const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
+  const L = layouts[corner]
+  const pin = (n: string) => L.pins.indexOf(n) + 1
+  const links = [
+    ...Array.from({ length: COLS }, (_, c) => (
+      <trace key={`lc${c}`} name={`L_COL${c + 1}`} from={`.SW${k(0, c)} > .pin1`} to={`.U1 > .pin${pin(`COL${c + 1}`)}`} routingPhaseIndex={1} />
+    )),
+    ...Array.from({ length: ROWS }, (_, r) => (
+      <trace key={`lr${r}`} name={`L_ROW${r + 1}`} from={`.D${k(r, L.rowEnd)} > .pin2`} to={`.U1 > .pin${pin(`ROW${r + 1}`)}`} routingPhaseIndex={1} />
+    )),
+  ]
+  return {
+    id,
+    title: `4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU (${corner})`,
+    bundles: [{ bus: "MATRIX", entry: "taps", vias: columnVias, maxUncoupled: "20mm", path: L.path }],
+    board: (phase) => (
+      <board width="170mm" height="110mm">
+        <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks} />
+        {phase}
+        {matrix}
+        <chip name="U1" footprint="soic16" pcbX={L.u1.x} pcbY={L.u1.y} />
+        {links}
+        <bus name="MATRIX" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={L.pins.map((n) => `L_${n}`)} />
+      </board>
+    ),
+  }
+}
+
+export const matrixFixture = makeMatrixFixture("MATRIX", "bottom-right")
+export const matrixTopRightFixture = makeMatrixFixture("MATRIX-TR", "top-right")
