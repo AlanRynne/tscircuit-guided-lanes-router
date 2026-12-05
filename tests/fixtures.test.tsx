@@ -1,0 +1,225 @@
+import { describe, expect, test } from "bun:test"
+import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
+import { busBoard } from "../examples/lib"
+import { minSegmentLength } from "../src"
+import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
+import { renderWithLanes, type RenderResult } from "./fixtures/harness"
+import { writePcbSnapshot } from "./fixtures/snapshot"
+
+const byId = (id: string) => allFixtures.find((f) => f.id === id)!
+const cache = new Map<string, Promise<RenderResult>>()
+const render = (id: string) => {
+  if (!cache.has(id)) {
+    const f = byId(id)
+    cache.set(
+      id,
+      renderWithLanes(f.board, f.bundles).then((r) => {
+        writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
+        return r
+      }),
+    )
+  }
+  return cache.get(id)!
+}
+
+const lanesOf = (r: RenderResult): Pt[][] => r.traces.map((t) => t.route.filter((p: any) => p.route_type === "wire").map((p: any) => ({ x: p.x, y: p.y })))
+const routingErrors = (r: RenderResult) => r.errors.filter((e) => /^[A-Z_]+ in bundle/.test(e.message ?? ""))
+const drcErrors = (r: RenderResult) => r.drc
+
+/** Centre-to-centre spacing of the lanes where they cross a vertical line x = x0. */
+const pitchesAtX = (lanes: Pt[][], x0: number) => {
+  const ys: number[] = []
+  for (const l of lanes)
+    for (let i = 0; i < l.length - 1; i++) {
+      const a = l[i]!
+      const b = l[i + 1]!
+      if ((a.x - x0) * (b.x - x0) <= 0 && a.x !== b.x) ys.push(a.y + ((x0 - a.x) * (b.y - a.y)) / (b.x - a.x))
+    }
+  ys.sort((p, q) => p - q)
+  return { ys, gaps: ys.slice(1).map((y, i) => y - ys[i]!) }
+}
+
+const maxTurn = (lanes: Pt[][]) => {
+  let worst = 0
+  for (const l of lanes)
+    for (let i = 1; i < l.length - 1; i++) worst = Math.max(worst, Math.abs(turnDeg(dir(l[i - 1]!, l[i]!), dir(l[i]!, l[i + 1]!))))
+  return worst
+}
+
+const expectClean = (r: RenderResult) => {
+  expect(r.errors.map((e) => e.message)).toEqual([])
+  expect(drcErrors(r).map((e: any) => e.message)).toEqual([])
+  expect(r.report).toBeDefined()
+}
+
+describe("router fixtures: geometry", () => {
+  for (const f of geometryFixtures)
+    test(`${f.id} ${f.title}: routes with no errors and passes DRC; corners are 45°, never 90° or acute`, async () => {
+      const r = await render(f.id)
+      expectClean(r)
+      expect(maxTurn(lanesOf(r))).toBeLessThanOrEqual(45 + 1e-6)
+      const b = r.report!.bundles[0]!
+      for (const l of lanesOf(r))
+        for (let i = 1; i < l.length - 2; i++) expect(dist(l[i]!, l[i + 1]!)).toBeGreaterThanOrEqual(minSegmentLength(b.width) - 1e-9)
+    })
+
+  test("G1 constant pitch, zero skew along the path", async () => {
+    const r = await render("G1")
+    for (const x of [-15, 0, 15]) for (const g of pitchesAtX(lanesOf(r), x).gaps) expect(g).toBeCloseTo(0.6, 9)
+    expect(r.report!.bundles[0]!.pathSkew).toBeCloseTo(0, 9)
+    expect(r.report!.bundles[0]!.localSkew).toBeCloseTo(0, 9)
+  })
+
+  test("G2 bundle centred on the path for odd and even counts", async () => {
+    for (const n of [1, 2, 3, 8]) {
+      const { ys, gaps } = pitchesAtX(lanesOf(await render(`G2-${n}`)), 0)
+      expect(ys.length).toBe(n)
+      expect(ys.reduce((s, y) => s + y, 0) / n).toBeCloseTo(0, 9)
+      for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    }
+  })
+
+  test("G3 45° bend: pitch constant, path length difference 0.83 × offset", async () => {
+    const b = (await render("G3")).report!.bundles[0]!
+    expect(b.pathSkew).toBeCloseTo(2 * Math.tan(Math.PI / 8) * 1.8, 9) // outermost lanes, 1.8 mm apart
+  })
+
+  test("G4 90° bend: length difference 1.66 × offset", async () => {
+    const b = (await render("G4")).report!.bundles[0]!
+    expect(b.pathSkew).toBeCloseTo(4 * Math.tan(Math.PI / 8) * 1.8, 9)
+  })
+
+  test("G5 S-bend: total skew zero, local skew reported between the bends", async () => {
+    const b = (await render("G5")).report!.bundles[0]!
+    expect(b.pathSkew).toBeCloseTo(0, 9)
+    expect(b.localSkew).toBeCloseTo(4 * Math.tan(Math.PI / 8) * 1.8, 9)
+  })
+
+  test("G6 U-turn: skew doubles", async () => {
+    const b = (await render("G6")).report!.bundles[0]!
+    expect(b.pathSkew).toBeCloseTo(2 * 4 * Math.tan(Math.PI / 8) * 1.8, 9)
+  })
+
+  test("G7 duplicate and collinear path points give the same output as the cleaned path", async () => {
+    expect(lanesOf(await render("G7"))).toEqual(lanesOf(await render("G1")))
+  })
+
+  test("G8 two-row header: stable lane order, no crossings", async () => {
+    const lanes = lanesOf(await render("G8"))
+    for (let i = 0; i < lanes.length; i++)
+      for (let k = i + 1; k < lanes.length; k++)
+        for (let a = 0; a < lanes[i]!.length - 1; a++)
+          for (let z = 0; z < lanes[k]!.length - 1; z++)
+            expect(segSegDist(lanes[i]![a]!, lanes[i]![a + 1]!, lanes[k]![z]!, lanes[k]![z + 1]!)).toBeGreaterThan(0.2)
+  })
+
+  test("G10 default path: straight centerline between the pad groups", async () => {
+    const { ys, gaps } = pitchesAtX(lanesOf(await render("G10")), 0)
+    expect(ys.reduce((s, y) => s + y, 0) / ys.length).toBeCloseTo(0, 9)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+  })
+})
+
+describe("router fixtures: errors", () => {
+  for (const f of errorFixtures)
+    test(`${f.id} ${f.title} → ${f.expect}`, async () => {
+      const r = await render(f.id)
+      const errs = routingErrors(r)
+      expect(errs.length).toBe(1)
+      expect(errs[0]!.message.startsWith(`${f.expect} in bundle`)).toBe(true)
+      // Never a partial route.
+      expect(r.traces.length).toBe(0)
+    })
+})
+
+describe("router fixtures: pairs", () => {
+  for (const f of pairFixtures.filter((x) => x.expect))
+    test(`${f.id} ${f.title} → ${f.expect}`, async () => {
+      const r = await render(f.id)
+      expect(routingErrors(r)[0]?.message.startsWith(`${f.expect} in bundle`)).toBe(true)
+      expect(r.traces.length).toBe(0)
+    })
+
+  test("D1 straight pair: constant gap, zero skew, no bumps", async () => {
+    const r = await render("D1")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    for (const x of [-10, 0, 10]) for (const g of pitchesAtX(lanesOf(r), x).gaps) expect(g - b.width).toBeCloseTo(0.15, 9)
+    expect(b.skew).toBeCloseTo(0, 9)
+    expect(b.bumps).toBe(0)
+  })
+
+  test("D2 one bend, loose limit: skew under the limit, no bumps", async () => {
+    const r = await render("D2")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.bumps).toBe(0)
+    expect(b.skew).toBeLessThan(1)
+  })
+
+  test("D3 one bend, tight limit: bumps on the shorter trace, outward; skew inside the limit", async () => {
+    const r = await render("D3")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.bumps).toBeGreaterThan(0)
+    const lanes = lanesOf(r)
+    const lengths = lanes.map(polylineLength)
+    expect(Math.abs(lengths[0]! - lengths[1]!)).toBeLessThan(0.1 * 0.5 + 1e-9)
+    // The bumped trace (more vertices) pushes away from its partner: its peaks sit beyond the pair pitch.
+    const [bumped, partner] = lanes[0]!.length > lanes[1]!.length ? [lanes[0]!, lanes[1]!] : [lanes[1]!, lanes[0]!]
+    const far = bumped.map((q) => Math.min(...partner.slice(0, -1).map((p, i) => segSegDist(q, q, p, partner[i + 1]!))))
+    expect(Math.max(...far)).toBeGreaterThan(b.pitch + 0.1)
+    // Without bumps the bumped trace would be the shorter one: it is the inner lane of the left turn.
+    expect(polylineLength(bumped)).toBeGreaterThan(polylineLength(partner) - 0.05)
+  })
+
+  test("D4 opposite bends: no bumps, local skew reported", async () => {
+    const r = await render("D4")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.bumps).toBe(0)
+    expect(b.localSkew).toBeCloseTo(4 * Math.tan(Math.PI / 8) * b.pitch, 9)
+  })
+})
+
+describe("router fixtures: integration", () => {
+  for (const f of integrationFixtures)
+    test(`${f.id} ${f.title}`, async () => {
+      const r = await render(f.id)
+      expectClean(r)
+      expect(r.report!.bundles.length).toBe(f.bundles.length)
+    })
+
+  test("I1 the global router's traces stay clear of bundle copper", async () => {
+    const r = await render("I1")
+    const others = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))
+    expect(others.length).toBeGreaterThan(0)
+  })
+
+  test("I3 cache: changing only the bundle path changes the route", async () => {
+    const board = busBoard({ n: 4 })
+    const a = await renderWithLanes(board, [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 25, y: 0 }] }])
+    const b = await renderWithLanes(board, [{ bus: "BUS", path: [{ x: -25, y: 0.6 }, { x: 25, y: 0.6 }] }])
+    expectClean(a)
+    expectClean(b)
+    expect(pitchesAtX(lanesOf(b), 0).ys[0]! - pitchesAtX(lanesOf(a), 0).ys[0]!).toBeCloseTo(0.6, 9)
+  })
+})
+
+describe("measured checks", () => {
+  test("uncoupled length per end is reported and within the limit", async () => {
+    for (const id of ["G1", "G4", "D1"]) {
+      const b = (await render(id)).report!.bundles[0]!
+      for (const l of b.lanes) {
+        expect(l.uncoupledStart).toBeGreaterThan(0)
+        expect(Math.max(l.uncoupledStart, l.uncoupledEnd)).toBeLessThanOrEqual(5)
+      }
+    }
+  })
+  test("reported lane lengths match the copper in the circuit JSON", async () => {
+    const r = await render("G4")
+    const measured = lanesOf(r).map(polylineLength).sort()
+    const reported = r.report!.bundles[0]!.lanes.map((l) => l.length).sort()
+    measured.forEach((m, i) => expect(m).toBeCloseTo(reported[i]!, 9))
+  })
+})

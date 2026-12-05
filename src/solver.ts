@@ -1,0 +1,101 @@
+import { BaseSolver } from "@tscircuit/solver-utils"
+import type { GraphicsObject } from "graphics-debug"
+import { GuidedLanesError } from "./errors"
+import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
+import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
+
+const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
+
+/** Routes one bundle per step, like tscircuit's own solvers. Never returns a partial route. */
+export class GuidedLanesSolver extends BaseSolver {
+  readonly srj: SimpleRouteJsonInput
+  readonly bundles: BundleConfig[]
+  routed: RoutedBundle[] = []
+  routingError: GuidedLanesError | Error | null = null
+  private next = 0
+
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[] }) {
+    super()
+    this.srj = params.srj
+    this.bundles = params.bundles
+    this.MAX_ITERATIONS = params.bundles.length + 2
+  }
+
+  override getConstructorParams() {
+    return [{ srj: this.srj, bundles: this.bundles }] as any
+  }
+
+  override _setup() {
+    if (!this.bundles.length) return this.abort(new GuidedLanesError("UNKNOWN_BUNDLE", "(config)", "the config lists no bundles"))
+    // Fail fast: every bundle must exist, and every connection in the phase must belong to one.
+    try {
+      const guided = new Set(this.bundles.flatMap((b, i) => resolveBundle(this.srj, b, i).connections.map((c) => c.name)))
+      const left = this.srj.connections.filter((c) => !guided.has(c.name))
+      if (left.length)
+        throw new GuidedLanesError(
+          "UNGUIDED_CONNECTION",
+          bundleLabel(this.bundles[0]!, 0),
+          `${left.length} connection(s) in this phase belong to no bundle: ${left.map((c) => c.name).join(", ")}`,
+        )
+    } catch (err) {
+      this.abort(err instanceof Error ? err : new Error(String(err)))
+    }
+  }
+
+  override _step() {
+    if (this.next >= this.bundles.length) return this.finish()
+    const cfg = this.bundles[this.next]!
+    try {
+      const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
+      this.routed.push(routeBundle({ srj: this.srj, routed: copper }, cfg, this.next))
+      this.next++
+      this.progress = this.next / (this.bundles.length + 1)
+    } catch (err) {
+      this.abort(err instanceof Error ? err : new Error(String(err)))
+    }
+  }
+
+  private finish() {
+    this.progress = 1
+    this.solved = true
+  }
+
+  private abort(err: Error) {
+    this.routingError = err
+    this.error = err.message
+    this.failed = true
+  }
+
+  override getOutput(): SrjTrace[] {
+    return this.routed.flatMap((r) => r.traces)
+  }
+
+  getReport(): GuidedLanesReport {
+    return { bundles: this.routed.map((r) => r.report) }
+  }
+
+  override visualize(): GraphicsObject {
+    const lines: NonNullable<GraphicsObject["lines"]> = []
+    this.routed.forEach((r, bi) => {
+      lines.push({ points: r.centerline, strokeColor: "#999", strokeDash: "2 2", label: `${r.report.bundle} centerline` })
+      r.traces.forEach((t, ti) =>
+        lines.push({
+          points: t.route.map((p: any) => ({ x: p.x, y: p.y })),
+          strokeColor: COLORS[(bi * 3 + ti) % COLORS.length],
+          strokeWidth: r.report.width,
+          label: t.connection_name,
+        }),
+      )
+    })
+    return {
+      lines,
+      rects: this.srj.obstacles.map((o) => ({
+        center: o.center,
+        width: o.width,
+        height: o.height,
+        fill: "rgba(255,0,0,0.15)",
+      })),
+      title: "guided-lanes",
+    }
+  }
+}

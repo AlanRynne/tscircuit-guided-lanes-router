@@ -1,0 +1,119 @@
+# guided-lanes
+
+A routing phase for [tscircuit](https://tscircuit.com) that routes an N-trace bus, or a differential pair, along a path you draw. Lanes are held at an exact centre-to-centre pitch and kept together from end to end. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
+
+```tsx
+import { guidedLanes } from "guided-lanes"
+
+const FADER_Y = -12 // shared with the parts' pcbY, so the path follows them
+
+export default () => (
+  <board width="120mm" height="60mm">
+    <autoroutingphase
+      name="lanes"
+      phaseIndex={1}
+      algorithmFn={guidedLanes({
+        bundles: [
+          { bus: "FADERS", path: [{ x: -50, y: FADER_Y }, { x: 20, y: FADER_Y }, { x: 30, y: FADER_Y + 10 }], maxUncoupled: "4mm" },
+          { pair: 0, path: [{ x: 40, y: 20 }, { x: 52, y: 20 }] },
+        ],
+        onReport: (r) => console.log(r), // lengths, skew, local skew, uncoupled lengths, bumps
+      })}
+    />
+
+    <bus name="FADERS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={["J1.pin1", "J1.pin2", "J1.pin3", "J1.pin4"]} />
+    <trace name="DP" from=".J2 > .DP" to=".U1 > .DP" routingPhaseIndex={1} />
+    <trace name="DM" from=".J2 > .DM" to=".U1 > .DM" routingPhaseIndex={1} />
+    <differentialpair name="USB" positiveConnection="DP" negativeConnection="DM"
+      pcbTraceGap="0.15mm" maxLengthSkew="0.635mm" maxUncoupledLength="4mm" />
+  </board>
+)
+```
+
+A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phase prop of its own, and without one the pair doesn't reach the phase.
+
+## How a bundle is routed
+
+1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index.
+2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45°, and turns sharper than 90° are refused.
+3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
+4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
+5. **Cut corners.** Each 90° bend becomes two 45° turns. The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm).
+6. **Check segment lengths.** Every lane segment must be at least L_min.
+7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
+8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads.
+9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
+
+Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
+
+## Config
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name if tscircuit ever sends one (see M0) |
+| `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° |
+| `layer` | the bus's first allowed layer, else `"top"` | One layer per bundle |
+| `maxUncoupled` | 5 mm | Buses: longest stub per end |
+| `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
+| `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
+| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits) |
+| `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
+| `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps used only when tscircuit's value is missing |
+
+Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
+
+## Errors
+
+The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
+
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`.
+
+## M0 findings (tscircuit core 0.0.2506, props 0.0.748)
+
+Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
+
+| Question | Answer |
+| --- | --- |
+| Bus ID equals its JSX `name`? | Yes: `busId` and `name` both carry it |
+| Bus width and skew reach the router? | `traceWidth` and `maxLengthSkew`: yes. `pcbTraceSpacing`: **no** |
+| Pair data | `traceGap`, `maxUncoupledLength` and `lengthTolerance` (its `maxLengthSkew`): yes. **No pair name**, so pairs are picked by index |
+| Pair reaches the phase | Only if its traces carry `routingPhaseIndex` |
+| Separately declared traces on one net | Arrive as separate connections |
+| Traces joined through `net.X` | Don't reach a custom phase at all, so a multi-pad lane can't be produced from a board today |
+| Port selectors (`port_selector`) | Field exists, but was empty in every probe |
+| Through-hole pads | End point reports `top`; the obstacle lists `top` and `bottom` |
+| Earlier phases' copper | Arrives in `traces`, not `obstacles`; the router treats it as obstacles |
+| Router result cache | Disabled for custom `algorithmFn` phases (`custom_algorithm`), so a config-only change always reroutes |
+| Hook | Core awaits `algorithmFn(srj)`, calls `start()`, and waits for `complete` or `error`; `GenericLocalAutorouter` is exported from `@tscircuit/core` |
+| `bus_lanes` on the same boards | Straight 8-lane bus: spacing 0.64–1.90 mm, lanes split across both layers. Offset ends: lanes spread to 11.9 mm. Hole in the way: 2 DRC errors. Pair: constant 0.30 mm, zero skew |
+
+**Decision:** `bus_lanes` lanes are uneven and split, so this package uses its own exact-offset engine for buses, per the spec's M0 decision. `bus_lanes` routes pairs well, so guiding pairs is only worth it when you want to choose the path.
+
+## Departures from the spec
+
+- **Bump leg rule.** The spec caps bump height at 2 × gap *and* asks for each 45° leg to be at least 3 × width. A 45° leg is h·√2, so both can hold only when gap ≥ 1.06 × width, which rules out every stackup in the spec (0.25/0.15, 0.24/0.13). Legs are therefore held to the general minimum segment, L_min. The flat top keeps the 3 × width rule.
+- **Pairs by index.** The routing data carries no pair names. `pair: "USB"` works only when the phase holds one pair, and adds a warning to the report.
+- **Extra error codes:** `UNGUIDED_CONNECTION` (a connection in the phase belongs to no bundle, instead of being silently left unrouted), `PITCH_TOO_SMALL`, `LAYER_MISMATCH` and `MISSING_PAIR_GAP` (the spec says "Error: a pair needs a gap" without a code).
+- **Skew report.** Fan-in stubs add real pad-to-pad skew even on a straight bundle (G1: 1.67 mm). The report gives `skew` (pad to pad), `pathSkew` (along the guide path, the spec's "zero skew" for G1) and `localSkew`.
+- **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.
+- **135° turns** in the path are refused as `UNSUPPORTED_ANGLE`; they would leave an acute corner.
+- **Multi-pad lanes (USB-C doubled pads)** are supported. Extra pads within max(3p, 2.5 mm) of a lane's end pad are joined to it with a straight link. Pads farther out raise `MULTI_DROP_NET`.
+
+## Limits
+
+- One layer per bundle, no vias (M4 in the spec).
+- `entry: "fanout"` is implemented as "start from the given points with no pad shape". How a fanout phase's exits appear to a later phase is still unverified.
+- No guard lanes, no mixed-width lanes, no reference-plane gap warning.
+- Paths are absolute board coordinates; the `<GuidedBus>` wrapper with port-relative waypoints is future work.
+
+## Development
+
+```bash
+bun install
+bun test             # 73 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun run typecheck
+bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
+bun run build
+```
+
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.

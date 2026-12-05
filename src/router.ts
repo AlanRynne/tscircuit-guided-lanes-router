@@ -1,0 +1,853 @@
+import {
+  type Pt,
+  type RectShape,
+  EPS,
+  TAN_22_5,
+  add,
+  angleDeg,
+  dir,
+  dist,
+  dot,
+  isMultipleOf45,
+  len,
+  lineIntersection,
+  mul,
+  perpLeft,
+  pointInShape,
+  polylineLength,
+  removeCollinear,
+  rotate,
+  segSegDist,
+  segShapeDist,
+  snap45,
+  sub,
+  turnDeg,
+} from "./geometry"
+import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
+import { parseLength, parseSpacing } from "./units"
+import type {
+  BundleConfig,
+  BundleReport,
+  LaneReport,
+  SimpleRouteJsonInput,
+  SrjConnection,
+  SrjObstacle,
+  SrjPoint,
+  SrjTrace,
+  SrjWire,
+} from "./types"
+
+/* ------------------------------------------------------------------ */
+/* Constants from the spec's routing-practice table                    */
+/* ------------------------------------------------------------------ */
+
+export const DEFAULT_MAX_UNCOUPLED = 5
+export const DEFAULT_CLEARANCE = 0.15
+export const BUMP_MAX_DISTANCE_FROM_BEND = 15
+/** Each bump adds 2h(√2 − 1) ≈ 0.83·h of length. */
+export const BUMP_GAIN = 2 * (Math.SQRT2 - 1)
+/** Aim this fraction inside the skew limit, never at it. */
+const SKEW_AIM = 0.5
+
+export const minSegmentLength = (width: number) => Math.max(1.5 * width, 0.2)
+export const laneOffset = (i: number, n: number, pitch: number) => (i - (n - 1) / 2) * pitch
+export const defaultCornerLength = (dMax: number, width: number) =>
+  2 * TAN_22_5 * dMax + minSegmentLength(width)
+
+/* ------------------------------------------------------------------ */
+/* Types                                                               */
+/* ------------------------------------------------------------------ */
+
+export interface Pad {
+  point: SrjPoint
+  pos: Pt
+  shape?: RectShape
+  layers: string[]
+  label: string
+}
+
+export interface CopperSeg {
+  a: Pt
+  b: Pt
+  width: number
+  layer: string
+  connection: string
+  bundle: string
+  role: "stub" | "lane" | "extra"
+  /** Distance along the lane where this segment starts. */
+  s0?: number
+}
+
+export interface RoutedBundle {
+  traces: SrjTrace[]
+  copper: CopperSeg[]
+  report: BundleReport
+  /** Centerline after cleanup and corner cuts, for debug drawing. */
+  centerline: Pt[]
+}
+
+interface ResolvedBundle {
+  label: string
+  kind: "bus" | "pair"
+  connections: SrjConnection[]
+  width: number
+  pitch: number
+  clearance: number
+  layer: string
+  maxUncoupled: number
+  skewLimit?: number
+  gap?: number
+  /** For pairs: [positive, negative]. */
+  polarity?: [string, string]
+  warnings: string[]
+}
+
+interface LanePlan {
+  conn: SrjConnection
+  startPads: Pad[]
+  endPads: Pad[]
+  start: Pad
+  end: Pad
+}
+
+interface Stub {
+  /** Pad centre → join point J on the lane line. */
+  pts: Pt[]
+  /** Distance of J along the lane line from the lane's end point, positive into the bundle. */
+  j: number
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const fmt = (p: Pt) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`
+const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string): never => {
+  throw new GuidedLanesError(code, b.label, detail, at)
+}
+
+const obstacleShape = (o: SrjObstacle): RectShape => ({
+  center: o.center,
+  width: o.width,
+  height: o.height,
+  rotation: o.ccwRotationDegrees ?? 0,
+  circle: o.shape === "circle",
+})
+
+const padHalfExtent = (pad: Pad, e: Pt) => {
+  if (!pad.shape) return 0
+  if (pad.shape.circle) return Math.min(pad.shape.width, pad.shape.height) / 2
+  const l = rotate(e, -(pad.shape.rotation ?? 0))
+  return (Math.abs(l.x) * pad.shape.width) / 2 + (Math.abs(l.y) * pad.shape.height) / 2
+}
+
+const centroid = (pts: Pt[]): Pt => ({
+  x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+  y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
+})
+
+/* ------------------------------------------------------------------ */
+/* Step 1: read the problem                                            */
+/* ------------------------------------------------------------------ */
+
+export const bundleLabel = (cfg: BundleConfig, index: number) =>
+  cfg.bus ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
+
+export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): ResolvedBundle {
+  const label = bundleLabel(cfg, index)
+  const b = { label }
+  if (cfg.bus !== undefined && cfg.pair !== undefined) fail("UNKNOWN_BUNDLE", b, "a bundle names both a bus and a pair")
+  if (cfg.guardLanes) fail("UNKNOWN_BUNDLE", b, "guardLanes is a later option and isn't implemented in v1")
+  const buses = srj.buses ?? []
+  const pairs = srj.differentialPairs ?? []
+  const connByName = new Map(srj.connections.map((c) => [c.name, c]))
+  const clearance =
+    cfg.clearance !== undefined
+      ? parseLength(cfg.clearance, "clearance")
+      : (srj.minTraceToPadEdgeClearance ?? srj.defaultObstacleMargin ?? DEFAULT_CLEARANCE)
+  const warnings: string[] = []
+
+  const pickConns = (names: string[]) =>
+    names.map((n) => connByName.get(n) ?? fail("UNKNOWN_BUNDLE", b, `connection ${n} isn't in this phase`))
+
+  const isPair = cfg.pair !== undefined || (cfg.bus === undefined && buses.length === 0)
+  if (!isPair) {
+    let bus = cfg.bus === undefined ? undefined : buses.find((x) => x.busId === cfg.bus || x.name === cfg.bus)
+    if (cfg.bus === undefined) {
+      if (buses.length !== 1)
+        fail("UNKNOWN_BUNDLE", b, `no bus named and the phase holds ${buses.length} buses (${buses.map((x) => x.busId).join(", ")})`)
+      bus = buses[0]
+    }
+    if (!bus)
+      return fail(
+        "UNKNOWN_BUNDLE",
+        b,
+        `bus "${cfg.bus}" isn't in this phase; buses here: ${buses.map((x) => x.busId).join(", ") || "none"}`,
+      )
+    const connections = pickConns(bus.connectionNames)
+    const width =
+      bus.traceWidth ??
+      (cfg.pcbTraceWidth !== undefined ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth") : srj.minTraceWidth)
+    const pitch = parseSpacing(cfg.pcbTraceSpacing ?? "3w", width, "pcbTraceSpacing")
+    const layer = cfg.layer ?? bus.allowedLayers?.[0] ?? "top"
+    const skewLimit =
+      bus.maxLengthSkew ?? (cfg.maxLengthSkew !== undefined ? parseLength(cfg.maxLengthSkew, "maxLengthSkew") : undefined)
+    return {
+      label: cfg.bus ?? bus.busId,
+      kind: "bus",
+      connections,
+      width,
+      pitch,
+      clearance,
+      layer,
+      maxUncoupled: parseLength(cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupled"),
+      skewLimit,
+      warnings,
+    }
+  }
+
+  // Pair. The routing data has no pair names (checked in M0), so match by name only when one is sent.
+  let pair: (typeof pairs)[number] | undefined
+  if (typeof cfg.pair === "number") pair = pairs[cfg.pair]
+  else if (typeof cfg.pair === "string") {
+    pair = pairs.find((p) => p.name === cfg.pair)
+    if (!pair && pairs.length === 1 && pairs[0]!.name === undefined) {
+      pair = pairs[0]
+      warnings.push(`pair "${cfg.pair}" matched as the phase's only pair: the routing data carries no pair names`)
+    }
+  } else if (pairs.length === 1) pair = pairs[0]
+  if (!pair)
+    return fail(
+      "UNKNOWN_BUNDLE",
+      b,
+      typeof cfg.pair === "string" && pairs.length > 1
+        ? `the routing data carries no pair names and the phase holds ${pairs.length} pairs; name the pair by its index (0–${pairs.length - 1})`
+        : `pair ${cfg.pair ?? "(default)"} isn't in this phase; it holds ${pairs.length} pairs`,
+    )
+  const connections = pickConns(pair.connectionNames)
+  const width =
+    cfg.pcbTraceWidth !== undefined
+      ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth")
+      : (connections[0]!.nominalTraceWidth ?? connections[0]!.width ?? srj.nominalTraceWidth ?? srj.minTraceWidth)
+  const gap = pair.traceGap ?? (cfg.pcbTraceGap !== undefined ? parseLength(cfg.pcbTraceGap, "pcbTraceGap") : undefined)
+  if (gap === undefined) return fail("MISSING_PAIR_GAP", b, "a pair needs a gap and none was given")
+  const maxUncoupled =
+    pair.maxUncoupledLength ??
+    parseLength(cfg.maxUncoupledLength ?? cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupledLength")
+  return {
+    label,
+    kind: "pair",
+    connections,
+    width,
+    pitch: width + gap,
+    clearance,
+    layer: cfg.layer ?? "top",
+    maxUncoupled,
+    skewLimit: pair.lengthTolerance ?? (cfg.maxLengthSkew !== undefined ? parseLength(cfg.maxLengthSkew) : undefined),
+    gap,
+    polarity: pair.connectionNames,
+    warnings,
+  }
+}
+
+function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBundle, entry: "direct" | "fanout"): Pad[] {
+  return conn.pointsToConnect.map((p, k) => {
+    const pos = { x: p.x, y: p.y }
+    const portId = p.pcb_port_id ?? p.pointId
+    let ob = portId ? srj.obstacles.find((o) => o.circuitJsonMetadata?.pcb_port_id === portId) : undefined
+    ob ??= srj.obstacles.find((o) => o.connectedTo.includes(conn.name) && pointInShape(pos, obstacleShape(o), 1e-6))
+    const layers = ob?.layers ?? [p.layer]
+    const label = p.port_selector ?? portId ?? `${conn.name}[${k}]`
+    if (!layers.includes(rb.layer) && p.layer !== rb.layer)
+      fail("LAYER_MISMATCH", rb, `pad ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
+    return { point: p, pos, shape: entry === "direct" && ob ? obstacleShape(ob) : undefined, layers, label }
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* Step 2: clean the path                                              */
+/* ------------------------------------------------------------------ */
+
+export function cleanPath(path: Pt[], b: { label: string }): Pt[] {
+  const pts = removeCollinear(path)
+  if (pts.length < 2) fail("UNSUPPORTED_ANGLE", b, "the path needs two distinct points")
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = dir(pts[i]!, pts[i + 1]!)
+    if (!isMultipleOf45(d))
+      fail("UNSUPPORTED_ANGLE", b, `segment runs at ${angleDeg(d).toFixed(2)}°, not a multiple of 45°`, `path segment ${i}`)
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const t = Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))
+    if (t > 90 + 1e-6)
+      fail("UNSUPPORTED_ANGLE", b, `the path turns ${t.toFixed(0)}° here, which would leave an acute corner`, `path point ${i} ${fmt(pts[i]!)}`)
+  }
+  return pts
+}
+
+/* ------------------------------------------------------------------ */
+/* Step 3: order the lanes                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Order pads across a bundle end, in the end's own frame (S = path end, u = into the bundle,
+ * n = left of u). Sorted by lateral position; ties (a second row of pins) are broken by distance
+ * along the path so nested stubs never cross: the lane farthest from a tied pad group takes the
+ * pad farthest back.
+ */
+export function orderAtEnd(pads: { key: string; pos: Pt }[], S: Pt, u: Pt, tieTol = 0.05): string[] {
+  const n = perpLeft(u)
+  const rows = pads.map((p) => ({ key: p.key, lat: dot(sub(p.pos, S), n), lon: dot(sub(p.pos, S), u) }))
+  return rows
+    .sort((a, b) => {
+      if (Math.abs(a.lat - b.lat) > tieTol) return a.lat - b.lat
+      const side = (a.lat + b.lat) / 2 >= 0 ? 1 : -1
+      return side * (a.lon - b.lon)
+    })
+    .map((r) => r.key)
+}
+
+/* ------------------------------------------------------------------ */
+/* Step 5: cut the corners                                             */
+/* ------------------------------------------------------------------ */
+
+/** Replace every 90° turn with two 45° turns joined by a cut of length `c0`. */
+export function chamferPath(pts: Pt[], c0: number, b: { label: string }): Pt[] {
+  const a = c0 / Math.SQRT2
+  const out: Pt[] = [pts[0]!]
+  const used: number[] = new Array(pts.length - 1).fill(0)
+  for (let i = 1; i < pts.length - 1; i++) {
+    const din = dir(pts[i - 1]!, pts[i]!)
+    const dout = dir(pts[i]!, pts[i + 1]!)
+    if (Math.abs(Math.abs(turnDeg(din, dout)) - 90) < 1e-6) {
+      used[i - 1]! += a
+      used[i]! += a
+      out.push(sub(pts[i]!, mul(din, a)), add(pts[i]!, mul(dout, a)))
+    } else out.push(pts[i]!)
+  }
+  out.push(pts[pts.length - 1]!)
+  for (let i = 0; i < used.length; i++) {
+    if (used[i]! > dist(pts[i]!, pts[i + 1]!) + 1e-9)
+      fail("SEGMENT_TOO_SHORT", b, `path segment is ${dist(pts[i]!, pts[i + 1]!).toFixed(3)} mm, too short for its corner cuts (${used[i]!.toFixed(3)} mm)`, `path segment ${i}`)
+  }
+  return removeCollinear(out)
+}
+
+/* ------------------------------------------------------------------ */
+/* Step 4: offset the lanes                                            */
+/* ------------------------------------------------------------------ */
+
+/** Offset a polyline by d along its left normal; neighbouring segments join where their offset lines meet. */
+export function offsetPolyline(pts: Pt[], d: number): Pt[] {
+  const segs = pts.slice(0, -1).map((p, i) => {
+    const u = dir(p, pts[i + 1]!)
+    return { p: add(p, mul(perpLeft(u), d)), u }
+  })
+  const out: Pt[] = [segs[0]!.p]
+  for (let i = 1; i < segs.length; i++) {
+    const x = lineIntersection(segs[i - 1]!.p, segs[i - 1]!.u, segs[i]!.p, segs[i]!.u)
+    out.push(x ?? segs[i]!.p)
+  }
+  const last = segs[segs.length - 1]!
+  out.push(add(pts[pts.length - 1]!, mul(perpLeft(last.u), d)))
+  return out
+}
+
+/* ------------------------------------------------------------------ */
+/* Step 7: entry and exit stubs                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Direction a pad is left by: its long axis, else the normal of its pad row. The sign points along
+ * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
+ */
+export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }): Pt {
+  const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
+  let e: Pt | undefined
+  const s = pad.shape
+  if (s && !s.circle) {
+    const long = Math.max(s.width, s.height)
+    const short = Math.min(s.width, s.height)
+    if (long / Math.max(short, EPS) >= 1.25) {
+      const axis = rotate(s.width >= s.height ? { x: 1, y: 0 } : { x: 0, y: 1 }, s.rotation ?? 0)
+      let t = dot(axis, u)
+      if (Math.abs(t) < 0.1) t = dot(axis, sub(towards, pad.pos))
+      if (Math.abs(t) < 1e-6) ambiguous("the pad's long axis runs along the path end, so neither end of the pad faces it")
+      e = t > 0 ? axis : mul(axis, -1)
+    }
+  }
+  if (!e && group.length >= 2) {
+    const c = centroid(group.map((g) => g.pos))
+    let xx = 0
+    let yy = 0
+    let xy = 0
+    for (const g of group) {
+      const d = sub(g.pos, c)
+      xx += d.x * d.x
+      yy += d.y * d.y
+      xy += d.x * d.y
+    }
+    const tr = xx + yy
+    const det = xx * yy - xy * xy
+    const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det))
+    const l1 = tr / 2 + disc
+    const l2 = tr / 2 - disc
+    if (l1 < EPS || l2 / l1 > 0.5) ambiguous("square or round pads in a cluster with no clear row direction")
+    const th = 0.5 * Math.atan2(2 * xy, xx - yy)
+    const m = perpLeft({ x: Math.cos(th), y: Math.sin(th) })
+    const tw = sub(towards, c)
+    let t = dot(m, u)
+    if (Math.abs(t) < 0.1) t = dot(m, tw) / Math.max(len(tw), EPS)
+    if (Math.abs(t) < 0.1) ambiguous("the path leaves along the pad row, so no side of the row faces it")
+    e = t > 0 ? m : mul(m, -1)
+  }
+  if (!e) {
+    const tw = sub(towards, pad.pos)
+    e = len(tw) < 1e-3 ? u : snap45(tw)
+  }
+  if (!isMultipleOf45(e, 1)) ambiguous(`the pad exits at ${angleDeg(e).toFixed(1)}°, not a multiple of 45°`)
+  return snap45(e)
+}
+
+/**
+ * Leave the pad along `e`, then one 45° jog onto the lane line through S along u.
+ * Returns the stub from the pad centre to the join point J, and J's distance along the lane line.
+ */
+export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { label: string }, at: string): Stub {
+  const n = perpLeft(u)
+  const qLat = dot(sub(Q, S), n)
+  const c = dot(e, u)
+  const toward = -Math.sign(qLat)
+  const eLat = Math.sign(Math.round(dot(e, n) * 1e6))
+  let pts: Pt[]
+  if (c > 0.99) {
+    const A = add(Q, mul(u, exitLen))
+    pts = Math.abs(qLat) < 1e-4 ? [Q, A] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
+  } else if (c > 0.7) {
+    if (Math.abs(qLat) < 1e-4) pts = [Q]
+    else if (eLat !== toward) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits diagonally away from its lane", at)
+    else pts = [Q, add(Q, mul(e, Math.abs(qLat) * Math.SQRT2))]
+  } else if (c > -0.01) {
+    if (Math.abs(qLat) < 1e-4 || eLat !== toward)
+      return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits sideways, away from its lane", at)
+    const a = Math.min(exitLen, Math.abs(qLat))
+    const A = add(Q, mul(e, a))
+    const r = Math.abs(qLat) - a
+    pts = r < 1e-6 ? [Q, A] : [Q, A, add(A, mul(add(u, e), r))]
+  } else return fail("AMBIGUOUS_PAD_EXIT", b, "the pad faces away from the path", at)
+  const J = pts[pts.length - 1]!
+  return { pts, j: dot(sub(J, S), u) }
+}
+
+/* ------------------------------------------------------------------ */
+/* Pair skew correction bumps                                          */
+/* ------------------------------------------------------------------ */
+
+export interface BumpPlan {
+  count: number
+  height: number
+  top: number
+  spacing: number
+}
+
+/**
+ * Bumps for a needed length. Height at most 2 × gap. The flat top is at least 3 × width; each
+ * sloped leg at least the minimum segment (see README: the spec's 3 × width leg rule can't be met
+ * together with the 2 × gap height cap for any common USB stackup).
+ */
+export function planBumps(needed: number, tol: number, width: number, gap: number, pitch: number): BumpPlan | null {
+  const lmin = minSegmentLength(width)
+  const hMax = 2 * gap
+  const hMin = lmin / Math.SQRT2
+  if (hMin > hMax + EPS) return null
+  const top = Math.max(3 * width, lmin)
+  const spacing = Math.max(2 * pitch, lmin)
+  for (let count = 1; count < 200; count++) {
+    let h = needed / (BUMP_GAIN * count)
+    if (h > hMax) continue
+    if (h < hMin) h = hMin
+    const residual = Math.abs(needed - count * BUMP_GAIN * h)
+    if (residual < tol * SKEW_AIM) return { count, height: h, top, spacing }
+    return null
+  }
+  return null
+}
+
+const bumpSpan = (p: BumpPlan) => p.count * (2 * p.height + p.top) + (p.count - 1) * p.spacing
+
+function insertBumps(seg: [Pt, Pt], plan: BumpPlan, outward: Pt, startAt: number): Pt[] {
+  const t = dir(seg[0], seg[1])
+  const at = (s: number, h = 0) => add(add(seg[0], mul(t, s)), mul(outward, h))
+  const out: Pt[] = []
+  let s = startAt
+  for (let k = 0; k < plan.count; k++) {
+    out.push(at(s), at(s + plan.height, plan.height), at(s + plan.height + plan.top, plan.height), at(s + 2 * plan.height + plan.top))
+    s += 2 * plan.height + plan.top + plan.spacing
+  }
+  return out
+}
+
+/* ------------------------------------------------------------------ */
+/* Route one bundle                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface RouteContext {
+  srj: SimpleRouteJsonInput
+  /** Copper from bundles routed earlier in this phase. */
+  routed: CopperSeg[]
+}
+
+export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
+  const { srj } = ctx
+  const rb = resolveBundle(srj, cfg, index)
+  const entry = cfg.entry ?? "direct"
+  const N = rb.connections.length
+  const w = rb.width
+  const p = rb.pitch
+  const lmin = minSegmentLength(w)
+
+  if (N > 1 && p - w < Math.min(rb.clearance, rb.gap ?? Infinity) - 1e-9)
+    fail("PITCH_TOO_SMALL", rb, `pitch ${p.toFixed(3)} mm leaves ${(p - w).toFixed(3)} mm between ${w} mm lanes, under the ${rb.clearance} mm clearance`)
+
+  // Pads for every lane.
+  const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry)]))
+  for (const [name, pads] of padsByConn)
+    if (pads.length < 2) fail("MULTI_DROP_NET", rb, `connection ${name} has ${pads.length} pad(s); a lane needs one at each end`, name)
+
+  // Step 2: the centerline (default: a straight line between the two pad-group centres).
+  let rawPath = cfg.path
+  if (!rawPath) {
+    const first = padsByConn.get(rb.connections[0]!.name)!
+    let A = first[0]!.pos
+    let B = first[1]!.pos
+    for (const x of first) for (const y of first) if (dist(x.pos, y.pos) > dist(A, B)) [A, B] = [x.pos, y.pos]
+    const starts: Pt[] = []
+    const ends: Pt[] = []
+    for (const pads of padsByConn.values()) {
+      for (const pad of pads) (dist(pad.pos, A) <= dist(pad.pos, B) ? starts : ends).push(pad.pos)
+    }
+    rawPath = [centroid(starts), centroid(ends)]
+  }
+  const path = cleanPath(rawPath, rb)
+  const P0 = path[0]!
+  const Pn = path[path.length - 1]!
+
+  // Assign each lane's pads to the start or the far end; extra pads must sit in a tight cluster.
+  const clusterRadius = Math.max(3 * p, 2.5)
+  const lanes: LanePlan[] = rb.connections.map((conn) => {
+    const pads = padsByConn.get(conn.name)!
+    const startPads = pads.filter((x) => dist(x.pos, P0) <= dist(x.pos, Pn))
+    const endPads = pads.filter((x) => dist(x.pos, P0) > dist(x.pos, Pn))
+    if (!startPads.length || !endPads.length)
+      fail("MULTI_DROP_NET", rb, `connection ${conn.name} has no pad at the ${startPads.length ? "far" : "start"} end of the path`, conn.name)
+    const start = startPads.reduce((m, x) => (dist(x.pos, P0) < dist(m.pos, P0) ? x : m))
+    const end = endPads.reduce((m, x) => (dist(x.pos, Pn) < dist(m.pos, Pn) ? x : m))
+    for (const [group, term] of [[startPads, start], [endPads, end]] as const)
+      for (const x of group)
+        if (dist(x.pos, term.pos) > clusterRadius)
+          fail("MULTI_DROP_NET", rb, `pad ${x.label} is ${dist(x.pos, term.pos).toFixed(2)} mm from the lane's end pad, not at either end`, x.label)
+    return { conn, startPads, endPads, start, end }
+  })
+
+  // Each pad's exit direction, checked before ordering: an ambiguous pad cluster has no meaningful order.
+  const u0 = dir(path[0]!, path[1]!)
+  const uN = dir(path[path.length - 1]!, path[path.length - 2]!)
+  const exits = new Map<Pad, Pt>()
+  for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
+    const group = lanes.map((l) => l[end])
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb))
+  }
+
+  // Step 3: order the lanes at both ends.
+  const startOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.start.pos })), P0, u0)
+  const endOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.end.pos })), Pn, uN).reverse()
+  if (startOrder.join("|") !== endOrder.join("|")) {
+    if (rb.kind === "pair") fail("PAIR_POLARITY_SWAP", rb, "the positive and negative traces swap sides between the ends")
+    fail("LANE_ORDER_MISMATCH", rb, `lane order at the start (${startOrder.join(", ")}) differs from the far end (${endOrder.join(", ")})`)
+  }
+  if (Array.isArray(cfg.order) && cfg.order.join("|") !== startOrder.join("|"))
+    fail("LANE_ORDER_MISMATCH", rb, `the configured order (${cfg.order.join(", ")}) differs from the pads' order (${startOrder.join(", ")})`)
+  const ordered = startOrder.map((k) => lanes.find((l) => l.conn.name === k)!)
+
+  // Step 4–5: offsets and corner cuts.
+  const offsets = ordered.map((_, i) => laneOffset(i, N, p))
+  const dMax = ((N - 1) * p) / 2
+  const c0 = cfg.cornerLength !== undefined ? parseLength(cfg.cornerLength, "cornerLength") : defaultCornerLength(dMax, w)
+  const hasRightAngle = path.some((_, i) => i > 0 && i < path.length - 1 && Math.abs(Math.abs(turnDeg(dir(path[i - 1]!, path[i]!), dir(path[i]!, path[i + 1]!))) - 90) < 1e-6)
+  if (hasRightAngle && c0 - 2 * TAN_22_5 * dMax < lmin - 1e-9)
+    fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - 2 * TAN_22_5 * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
+  const centerline = chamferPath(path, c0, rb)
+  const cores = offsets.map((d) => offsetPolyline(centerline, d))
+
+  // Step 6: segment lengths on the lane cores (stub-adjusted ends are checked below).
+  cores.forEach((core, li) => {
+    for (let s = 1; s < core.length - 2; s++) {
+      const L = dist(core[s]!, core[s + 1]!)
+      if (L < lmin - 1e-9)
+        fail("SEGMENT_TOO_SHORT", rb, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`)
+    }
+  })
+
+  // Step 7: stubs.
+  const startGroup = ordered.map((l) => l.start)
+  const endGroup = ordered.map((l) => l.end)
+  const built = ordered.map((lane, li) => {
+    const core = cores[li]!.slice()
+    const name = lane.conn.name
+    const mk = (pad: Pad, group: Pad[], S: Pt, u: Pt, which: string) => {
+      const e = exits.get(pad)!
+      const at = `${which} stub of ${name} (${pad.label})`
+      const a0 = padHalfExtent(pad, e) + lmin
+      // Lengthen the straight exit until the jog clears the other pads at this end (a second row of pins).
+      // The lane line is checked too, up to just past the farthest pad at this end.
+      const others = group.filter((g) => g !== pad && g.shape)
+      const reach = Math.max(0, ...others.map((g) => dot(sub(g.pos, S), u) + Math.max(g.shape!.width, g.shape!.height) / 2 + rb.clearance + w))
+      const clear = (st: Stub) => {
+        const J = st.pts[st.pts.length - 1]!
+        const pts = reach > st.j ? [...st.pts, add(S, mul(u, reach))] : st.pts
+        return pts.every((q, k) => k === 0 || (k === pts.length - 1 && q === J) || others.every((g) => segShapeDist(pts[k - 1]!, q, g.shape!) - w / 2 >= rb.clearance - 1e-6))
+      }
+      const first = buildStub(pad.pos, e, S, u, a0, rb, at)
+      if (clear(first)) return first
+      for (let a = a0 + 0.25; a <= a0 + 8; a += 0.25) {
+        const st = buildStub(pad.pos, e, S, u, a, rb, at)
+        if (clear(st)) return st
+      }
+      return first
+    }
+    const sStub = mk(lane.start, startGroup, core[0]!, u0, "start")
+    const eStub = mk(lane.end, endGroup, core[core.length - 1]!, uN, "end")
+    // Move the lane's ends to the join points.
+    const firstLen = dist(core[0]!, core[1]!)
+    const lastLen = dist(core[core.length - 2]!, core[core.length - 1]!)
+    const single = core.length === 2
+    const room = single ? firstLen - sStub.j - eStub.j : Math.min(firstLen - sStub.j, lastLen - eStub.j)
+    if (room < lmin - 1e-9)
+      fail("SEGMENT_TOO_SHORT", rb, `the stubs join the lane ${single ? "with" : "past its first bend, leaving"} ${room.toFixed(3)} mm of straight; move the path ends towards the pads`, `lane ${name}`)
+    core[0] = sStub.pts[sStub.pts.length - 1]!
+    core[core.length - 1] = eStub.pts[eStub.pts.length - 1]!
+    return { lane, name, core, sStub, eStub }
+  })
+
+  // Uncoupled lengths.
+  const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
+  uncoupled.forEach((u, i) => {
+    const worst = Math.max(u.s, u.e)
+    if (worst > rb.maxUncoupled + 1e-9)
+      fail("UNCOUPLED_TOO_LONG", rb, `the ${u.s >= u.e ? "start" : "end"} stub runs ${worst.toFixed(2)} mm outside the bundle, over the ${rb.maxUncoupled} mm limit`, `lane ${built[i]!.name}`)
+  })
+
+  // Lengths and skew, measured at the centerline's vertices.
+  const cum = built.map((x) => {
+    const c = [polylineLength(x.sStub.pts)]
+    for (let k = 1; k < x.core.length; k++) c.push(c[k - 1]! + dist(x.core[k - 1]!, x.core[k]!))
+    c[c.length - 1]! += polylineLength(x.eStub.pts)
+    return c
+  })
+  // Skew along the guide path alone (stubs excluded), overall and at each centerline vertex.
+  const pathCum = cores.map((core) => core.map((_, k) => polylineLength(core.slice(0, k + 1))))
+  const spread = (vals: number[]) => Math.max(...vals) - Math.min(...vals)
+  const pathSkew = spread(pathCum.map((c) => c[c.length - 1]!))
+  // Compare lanes across a common perpendicular through each centerline segment's midpoint:
+  // lane vertices sit at different places along the path, so vertex-to-vertex compares unlike sections.
+  let localSkew = 0
+  for (let k = 0; k < centerline.length - 1; k++) {
+    const M = mul(add(centerline[k]!, centerline[k + 1]!), 0.5)
+    const nK = perpLeft(dir(centerline[k]!, centerline[k + 1]!))
+    localSkew = Math.max(localSkew, spread(pathCum.map((c, li) => c[k]! + dist(cores[li]![k]!, add(M, mul(nK, offsets[li]!))))))
+  }
+
+  // Pair skew correction.
+  let bumps = 0
+  if (rb.kind === "pair" && rb.skewLimit !== undefined) {
+    const totals = cum.map((c) => c[c.length - 1]!)
+    const skew = Math.abs(totals[0]! - totals[1]!)
+    if (skew > rb.skewLimit + 1e-9) {
+      const si = totals[0]! < totals[1]! ? 0 : 1
+      const oi = 1 - si
+      const plan = planBumps(skew, rb.skewLimit, w, rb.gap!, p)
+      if (!plan) fail("SKEW_UNCORRECTABLE", rb, `skew ${skew.toFixed(3)} mm can't be corrected within the bump height and leg limits`)
+      // The bend that caused the skew: the first vertex after which the deficit stays over the limit.
+      const deficit = cum[0]!.map((_, k) => cum[oi]![k]! - cum[si]![k]!)
+      let kStar = 0
+      for (let k = 0; k < deficit.length; k++)
+        if (deficit[k]! > rb.skewLimit) {
+          kStar = k
+          break
+        }
+      const core = built[si]!.core
+      // The first straight after that bend: skip the short corner cut if we landed on one.
+      let seg = Math.min(kStar, core.length - 2)
+      const isCut = (s: number) => s > 0 && s < core.length - 2 && Math.abs(Math.abs(turnDeg(dir(core[s - 1]!, core[s]!), dir(core[s]!, core[s + 1]!))) - 45) < 1e-6 && Math.abs(Math.abs(turnDeg(dir(core[s]!, core[s + 1]!), dir(core[s + 1]!, core[s + 2]!))) - 45) < 1e-6 && dist(core[s]!, core[s + 1]!) < c0 + 1e-6
+      if (isCut(seg)) seg++
+      const A = core[seg]!
+      const B = core[seg + 1]!
+      const usable = Math.min(dist(A, B) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
+      if (bumpSpan(plan!) > usable + 1e-9)
+        fail("SKEW_UNCORRECTABLE", rb, `${plan!.count} bump(s) need ${bumpSpan(plan!).toFixed(2)} mm of straight; ${Math.max(0, usable).toFixed(2)} mm is free within ${BUMP_MAX_DISTANCE_FROM_BEND} mm of the bend`, `lane ${built[si]!.name}, segment ${seg}`)
+      const outward = mul(perpLeft(dir(A, B)), Math.sign(offsets[si]!))
+      core.splice(seg + 1, 0, ...insertBumps([A, B], plan!, outward, lmin))
+      bumps = plan!.count
+    }
+  }
+
+  // Full lane polylines: raw (stub and lane pieces kept apart, for copper roles) and cleaned (for output).
+  const rawPts = built.map((x) => [...x.sStub.pts, ...x.core.slice(1, -1), ...x.eStub.pts.slice().reverse()])
+  const lanesPts = rawPts.map((pts) => removeCollinear(pts))
+
+  // Final segment-length check (skip segments that lie inside the lane's own pads).
+  lanesPts.forEach((pts, li) => {
+    const own = [...built[li]!.lane.startPads, ...built[li]!.lane.endPads].filter((x) => x.shape)
+    for (let s = 0; s < pts.length - 1; s++) {
+      const L = dist(pts[s]!, pts[s + 1]!)
+      const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
+      if (L < lmin - 1e-9 && !inPad)
+        fail("SEGMENT_TOO_SHORT", rb, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${built[li]!.name}, near ${fmt(pts[s]!)}`)
+    }
+  })
+
+  // Copper, including links to extra pads at a lane's end (e.g. a USB-C receptacle's doubled pads).
+  const copper: CopperSeg[] = []
+  const extraTraces: { name: string; pts: Pt[] }[] = []
+  rawPts.forEach((raw, li) => {
+    const pts = raw.filter((q, k) => k === 0 || dist(q, raw[k - 1]!) > 1e-9)
+    const x = built[li]!
+    const nS = x.sStub.pts.length
+    const nE = x.eStub.pts.length
+    let s0 = 0
+    for (let s = 0; s < pts.length - 1; s++) {
+      const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
+      copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer: rb.layer, connection: x.name, bundle: rb.label, role, s0 })
+      s0 += dist(pts[s]!, pts[s + 1]!)
+    }
+    for (const [group, term] of [[x.lane.startPads, x.lane.start], [x.lane.endPads, x.lane.end]] as const)
+      for (const extra of group)
+        if (extra !== term) {
+          extraTraces.push({ name: x.name, pts: [term.pos, extra.pos] })
+          copper.push({ a: term.pos, b: extra.pos, width: w, layer: rb.layer, connection: x.name, bundle: rb.label, role: "extra" })
+        }
+  })
+
+  // Step 8: clearance.
+  checkClearance(ctx, rb, copper, ordered)
+
+  // Bus skew limit (buses are not length-tuned in v1).
+  const lengths = lanesPts.map((pts) => polylineLength(pts))
+  const skew = Math.max(...lengths) - Math.min(...lengths)
+  if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-9)
+    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew; buses are not length-tuned in v1`)
+
+  // Step 9: emit and report.
+  const traces: SrjTrace[] = []
+  lanesPts.forEach((pts, li) => {
+    const name = built[li]!.name
+    traces.push(toTrace(`${name}_guided_0`, name, pts, w, rb.layer))
+  })
+  extraTraces.forEach((t, k) => traces.push(toTrace(`${t.name}_guided_extra_${k}`, t.name, t.pts, w, rb.layer)))
+
+  const lanesReport: LaneReport[] = built.map((x, i) => ({
+    connection: x.name,
+    length: lengths[i]!,
+    uncoupledStart: uncoupled[i]!.s,
+    uncoupledEnd: uncoupled[i]!.e,
+  }))
+  return {
+    traces,
+    copper,
+    centerline,
+    report: {
+      bundle: rb.label,
+      kind: rb.kind,
+      layer: rb.layer,
+      width: w,
+      pitch: p,
+      cornerLength: c0,
+      lanes: lanesReport,
+      skew,
+      pathSkew,
+      localSkew,
+      bumps,
+      warnings: rb.warnings,
+    },
+  }
+}
+
+const toTrace = (id: string, connection: string, pts: Pt[], width: number, layer: string): SrjTrace => ({
+  type: "pcb_trace",
+  pcb_trace_id: id,
+  connection_name: connection,
+  route: pts.map((q) => ({ route_type: "wire" as const, x: q.x, y: q.y, width, layer })),
+})
+
+function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[]) {
+  const { srj } = ctx
+  const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
+  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
+  const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
+  const b = srj.bounds
+  for (const c of copper) {
+    for (const q of [c.a, c.b])
+      if (q.x < b.minX - EPS || q.x > b.maxX + EPS || q.y < b.minY - EPS || q.y > b.maxY + EPS)
+        fail("OBSTACLE_COLLISION", rb, `copper leaves the board at ${fmt(q)}`, where(c))
+  }
+  // Pads, holes and other fixed copper on this layer.
+  for (const o of srj.obstacles) {
+    if (!o.layers.includes(rb.layer)) continue
+    const shape = obstacleShape(o)
+    const need = o.isNonPlatedHole ? holeClear : rb.clearance
+    for (const c of copper) {
+      if (o.connectedTo.includes(c.connection)) continue
+      const d = segShapeDist(c.a, c.b, shape) - c.width / 2
+      if (d < need - 1e-6) {
+        const port = o.circuitJsonMetadata?.pcb_port_id
+        const bundlePad = port !== undefined && ownPadPorts.has(port)
+        fail(
+          bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
+          rb,
+          `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
+          where(c),
+        )
+      }
+    }
+  }
+  // Traces from earlier phases, and bundles routed earlier in this one.
+  const others: CopperSeg[] = [...ctx.routed]
+  for (const t of srj.traces ?? []) {
+    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
+    for (let i = 0; i < wires.length - 1; i++) {
+      const a = wires[i]!
+      const z = wires[i + 1]!
+      if (a.layer !== z.layer) continue
+      others.push({ a, b: z, width: a.width, layer: a.layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "lane" })
+    }
+  }
+  for (const o of others) {
+    if (o.layer !== rb.layer) continue
+    for (const c of copper) {
+      if (o.connection === c.connection) continue
+      const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
+      if (gap < rb.clearance - 1e-6)
+        fail("OBSTACLE_COLLISION", rb, `passes ${Math.max(0, gap).toFixed(3)} mm from a trace of ${o.connection} (${o.bundle}); needs ${rb.clearance} mm`, where(c))
+    }
+  }
+  // Lanes of this bundle against each other, and each lane against itself (a path that folds back).
+  const inner = Math.min(rb.clearance, rb.pitch - rb.width) - 1e-6
+  for (let i = 0; i < copper.length; i++)
+    for (let k = i + 1; k < copper.length; k++) {
+      const c = copper[i]!
+      const o = copper[k]!
+      if (c.connection === o.connection) {
+        if (c.role === "extra" || o.role === "extra" || c.s0 === undefined || o.s0 === undefined) continue
+        // Only segments far apart along the lane can fold onto each other; near ones are a jog.
+        const [first, second] = c.s0 < o.s0 ? [c, o] : [o, c]
+        if (second.s0! - (first.s0! + dist(first.a, first.b)) < 4 * (c.width + rb.clearance)) continue
+        const gap = segSegDist(c.a, c.b, o.a, o.b) - c.width
+        if (gap < rb.clearance - 1e-6)
+          fail("OBSTACLE_COLLISION", rb, `lane ${c.connection} comes within ${Math.max(0, gap).toFixed(3)} mm of itself; the path folds back too tightly`, where(c))
+        continue
+      }
+      const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
+      if (gap < inner)
+        fail(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", rb, `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c))
+    }
+}
+

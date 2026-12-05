@@ -1,0 +1,252 @@
+import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, type Fixture } from "./lib"
+
+/**
+ * Every board fixture from the spec's Test fixtures section. Each is a small synthetic board with
+ * generic bare pads; `examples/<id>.circuit.tsx` renders one for tscircuit, and
+ * tests/fixtures.test.tsx renders all of them and checks the measured geometry or the named error.
+ */
+
+const straight = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
+
+export const geometryFixtures: Fixture[] = [
+  { id: "G1", title: "Straight: 8 lanes, 2-point path", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8 }) },
+  ...[1, 2, 3, 8].map<Fixture>((n) => ({
+    id: `G2-${n}`,
+    title: `Lane counts: ${n} lane(s) on the same path`,
+    bundles: [{ bus: "BUS", path: straight }],
+    board: busBoard({ n }),
+  })),
+  {
+    id: "G3",
+    title: "45° bend",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 15, y: 15 }] }],
+    board: busBoard({ n: 4, xB: 15 + 5 * Math.SQRT1_2, y1: 15 + 5 * Math.SQRT1_2, rotB: 45, h: 50 }),
+  },
+  {
+    id: "G4",
+    title: "90° bend, chamfered",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
+  {
+    id: "G5",
+    title: "S-bend: two opposite 90° turns",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 10 }, { x: 25, y: 10 }] }],
+    board: busBoard({ n: 4, y1: 10, h: 50 }),
+  },
+  {
+    id: "G6",
+    title: "U-turn: two 90° turns the same way",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: -8 }, { x: 15, y: -8 }, { x: 15, y: 8 }, { x: -25, y: 8 }] }],
+    board: busBoard({ n: 4, y0: -8, xB: -30, y1: 8, map: (k) => 5 - k }),
+  },
+  {
+    id: "G7",
+    title: "Path cleanup: duplicate and collinear points",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: -25, y: 0 }, { x: -10, y: 0 }, { x: 0, y: 0 }, { x: 25, y: 0 }, { x: 25, y: 0 }] }],
+    board: busBoard({ n: 8 }),
+  },
+  {
+    id: "G8",
+    title: "Two-row header: staggered 2 × 4 at one end",
+    bundles: [{ bus: "BUS", path: straight, maxUncoupled: "7mm" }],
+    board: (phase) => (
+      <board width="80mm" height="40mm">
+        {phase}
+        <Pads
+          name="J1"
+          x={-30}
+          y={0}
+          pads={Array.from({ length: 8 }, (_, k) => ({ x: k % 2 === 0 ? 1.5 : -1.5, y: (k - 3.5) * 1.27, w: 1.2, h: 0.6 }))}
+        />
+        <PadRow name="J2" n={8} x={30} y={0} />
+        {laneTraces("L", 8, "J1", "J2")}
+        <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("L", 8)} />
+      </board>
+    ),
+  },
+  {
+    id: "G9",
+    title: "Rotated end: start header turned 90° to the path",
+    bundles: [{ bus: "BUS", path: [{ x: -31, y: 0 }, { x: 25, y: 0 }], maxUncoupled: "7mm" }],
+    board: busBoard({ n: 4, dx: 30, map: (k) => 5 - k, extra: [] }),
+  },
+  { id: "G10", title: "Default path: none given", bundles: [{ bus: "BUS" }], board: busBoard({ n: 8 }) },
+]
+
+// G9's start header sits beside the path, turned 90°.
+geometryFixtures.find((f) => f.id === "G9")!.board = (phase) => (
+  <board width="80mm" height="40mm">
+    {phase}
+    <PadRow name="J1" n={4} x={-28} y={3.5} rotation={90} />
+    <PadRow name="J2" n={4} x={30} y={0} />
+    {laneTraces("L", 4, "J1", "J2", (k) => 5 - k)}
+    <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("L", 4)} />
+  </board>
+)
+
+export const errorFixtures: (Fixture & { expect: string })[] = [
+  {
+    id: "E1",
+    title: "Path segment at 30°",
+    expect: "UNSUPPORTED_ANGLE",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 20, y: 20 * Math.tan(Math.PI / 6) }] }],
+    board: busBoard({ n: 4 }),
+  },
+  {
+    id: "E2",
+    title: "Far header mirrored, so pad order reverses",
+    expect: "LANE_ORDER_MISMATCH",
+    bundles: [{ bus: "BUS", path: straight }],
+    board: busBoard({ n: 8, map: (k) => 9 - k }),
+  },
+  {
+    id: "E3",
+    title: "Wide bundle with two bends too close together",
+    expect: "SEGMENT_TOO_SHORT",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 1.5 }, { x: 25, y: 1.5 }] }],
+    board: busBoard({ n: 8, y1: 1.5 }),
+  },
+  {
+    id: "E4",
+    title: "Pads closer together than the stubs allow",
+    expect: "ENTRY_PITCH_TOO_SMALL",
+    bundles: [{ bus: "BUS", path: straight, pcbTraceSpacing: "1.2mm" }],
+    board: (phase) => (
+      <board width="80mm" height="40mm">
+        {phase}
+        <PadRow name="J1" n={4} pitch={0.4} padLength={1} padWidth={0.25} x={-30} y={0} />
+        <PadRow name="J2" n={4} pitch={0.4} padLength={1} padWidth={0.25} x={30} y={0} />
+        {laneTraces("L", 4, "J1", "J2")}
+        <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("L", 4)} />
+      </board>
+    ),
+  },
+  {
+    id: "E5",
+    title: "Square pads with no clear exit side",
+    expect: "AMBIGUOUS_PAD_EXIT",
+    bundles: [{ bus: "BUS", path: straight }],
+    board: (phase) => (
+      <board width="80mm" height="40mm">
+        {phase}
+        <Pads name="J1" x={-30} y={0} pads={[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => ({ x: x!, y: y!, w: 1, h: 1 }))} />
+        <PadRow name="J2" n={4} x={30} y={0} />
+        {laneTraces("L", 4, "J1", "J2")}
+        <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("L", 4)} />
+      </board>
+    ),
+  },
+  {
+    id: "E6",
+    title: "Hole on the centerline",
+    expect: "OBSTACLE_COLLISION",
+    bundles: [{ bus: "BUS", path: straight }],
+    board: busBoard({ n: 4, extra: [<hole key="h" diameter="2mm" pcbX={0} pcbY={0} />] }),
+  },
+  {
+    id: "E7",
+    title: "Path ends far from the pads",
+    expect: "UNCOUPLED_TOO_LONG",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 8 }, { x: 25, y: 8 }] }],
+    board: busBoard({ n: 4 }),
+  },
+  {
+    id: "E9",
+    title: "Bus with maxLengthSkew and one bend",
+    expect: "SKEW_EXCEEDED",
+    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50, maxLengthSkew: "0.5mm" }),
+  },
+  {
+    id: "E10",
+    title: "Config names a bus that isn't in the phase",
+    expect: "UNKNOWN_BUNDLE",
+    bundles: [{ bus: "NOPE", path: straight }],
+    board: busBoard({ n: 4 }),
+  },
+]
+
+const pairStraight = [{ x: -15, y: 0 }, { x: 15, y: 0 }]
+
+export const pairFixtures: (Fixture & { expect?: string })[] = [
+  {
+    id: "D1",
+    title: "Straight pair",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 } }),
+  },
+  {
+    id: "D2",
+    title: "One bend, loose limit",
+    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 10 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 5, y: 14, rotation: 90 }, skew: "1mm" }),
+  },
+  {
+    id: "D3",
+    title: "One bend, tight limit, long straight after",
+    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 12 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: -5, y: 16, rotation: 90 }, skew: "0.1mm" }),
+  },
+  {
+    id: "D4",
+    title: "Opposite bends (S-bend)",
+    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 8 } }),
+  },
+  {
+    id: "D5",
+    title: "No room: tight limit, short straight",
+    expect: "SKEW_UNCORRECTABLE",
+    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 1.5 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 10, y: 2.5, rotation: 90 }, skew: "0.1mm" }),
+  },
+  {
+    id: "D6",
+    title: "Swapped ends",
+    expect: "PAIR_POLARITY_SWAP",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
+]
+
+export const integrationFixtures: Fixture[] = [
+  {
+    id: "I1",
+    title: "Later routing: unphased traces crossing the bundle area",
+    bundles: [{ bus: "BUS", path: straight }],
+    board: busBoard({
+      n: 4,
+      h: 50,
+      extra: [
+        <resistor key="r1" name="R1" resistance="1k" footprint="0603" pcbX={0} pcbY={12} />,
+        <resistor key="r2" name="R2" resistance="1k" footprint="0603" pcbX={0} pcbY={-12} />,
+        <trace key="t1" from=".R1 > .pin1" to=".R2 > .pin1" />,
+        <trace key="t2" from=".R1 > .pin2" to=".R2 > .pin2" />,
+      ],
+    }),
+  },
+  {
+    id: "I2",
+    title: "Two guided bundles in one phase",
+    bundles: [
+      { bus: "A", path: [{ x: -25, y: 5 }, { x: 25, y: 5 }] },
+      { bus: "B", path: [{ x: -25, y: -2 }, { x: 25, y: -2 }] },
+    ],
+    board: (phase) => (
+      <board width="80mm" height="40mm">
+        {phase}
+        <PadRow name="J1" n={4} x={-30} y={5} />
+        <PadRow name="J2" n={4} x={30} y={5} />
+        <PadRow name="J3" n={4} x={-30} y={-2} />
+        <PadRow name="J4" n={4} x={30} y={-2} />
+        {laneTraces("A", 4, "J1", "J2")}
+        {laneTraces("B", 4, "J3", "J4")}
+        <bus name="A" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("A", 4)} />
+        <bus name="B" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("B", 4)} />
+      </board>
+    ),
+  },
+]
+
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures]

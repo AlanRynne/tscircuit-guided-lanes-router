@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test"
+import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
+import { GuidedLanesError, guidedLanes, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
+
+/** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
+function srj(o: {
+  lanes: { name: string; pads: [number, number][] }[]
+  buses?: SimpleRouteJsonInput["buses"]
+  pairs?: SimpleRouteJsonInput["differentialPairs"]
+  traces?: SimpleRouteJsonInput["traces"]
+  padLayer?: string
+}): SimpleRouteJsonInput {
+  let port = 0
+  const obstacles: SimpleRouteJsonInput["obstacles"] = []
+  const connections = o.lanes.map((l) => ({
+    name: l.name,
+    nominalTraceWidth: 0.15,
+    pointsToConnect: l.pads.map(([x, y]) => {
+      const id = `pcb_port_${port++}`
+      obstacles.push({ type: "rect", layers: [o.padLayer ?? "top"], center: { x, y }, width: 1.5, height: 0.6, connectedTo: [l.name], circuitJsonMetadata: { pcb_port_id: id } })
+      return { x, y, layer: o.padLayer ?? "top", pcb_port_id: id }
+    }),
+  }))
+  return {
+    layerCount: 2,
+    minTraceWidth: 0.15,
+    obstacles,
+    connections,
+    bounds: { minX: -40, maxX: 40, minY: -20, maxY: 20 },
+    buses: o.buses,
+    differentialPairs: o.pairs,
+    traces: o.traces,
+  }
+}
+
+const fourLanes = (dx = 30) =>
+  [0, 1, 2, 3].map((k) => ({ name: `c${k}`, pads: [[-dx, (k - 1.5) * 1.27], [dx, (k - 1.5) * 1.27]] as [number, number][] }))
+const bus = (names: string[], extra: object = {}) => [{ busId: "BUS", name: "BUS", connectionNames: names, traceWidth: 0.2, ...extra }]
+const path = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
+const codeOf = (fn: () => unknown) => {
+  try {
+    fn()
+  } catch (e) {
+    return (e as GuidedLanesError).code
+  }
+  return "no error"
+}
+const solve = (p: SimpleRouteJsonInput, bundles: BundleConfig[]) => solveGuidedLanes(p, { bundles })
+
+describe("routing-data cases a board can't produce", () => {
+  test("E8 a lane with a third pad mid-run → MULTI_DROP_NET", () => {
+    const lanes = fourLanes()
+    lanes[1]!.pads.push([0, -4])
+    expect(codeOf(() => solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ bus: "BUS", path }]))).toBe("MULTI_DROP_NET")
+  })
+
+  test("a lane may have more than two pads when the extras sit beside its end pad (USB-C)", () => {
+    const lanes = fourLanes()
+    lanes[0]!.pads.push([-30, -3.3]) // a second pad for the same signal, just outside the row
+    const { traces } = solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ bus: "BUS", path }])
+    const c0 = traces.filter((t) => t.connection_name === "c0")
+    expect(c0.length).toBe(2)
+    expect(c0[1]!.route.at(-1)).toMatchObject({ x: -30, y: -3.3 })
+  })
+
+  test("every connection in the phase must belong to a bundle", () => {
+    const lanes = fourLanes()
+    expect(codeOf(() => solve(srj({ lanes, buses: bus(["c0", "c1", "c2"]) }), [{ bus: "BUS", path }]))).toBe("UNGUIDED_CONNECTION")
+  })
+
+  test("a bundle with no name takes the phase's only bus", () => {
+    const lanes = fourLanes()
+    const { report } = solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ path }])
+    expect(report.bundles[0]!.bundle).toBe("BUS")
+  })
+
+  test("a pair is picked by index; a name only matches the phase's only pair, with a warning", () => {
+    const lanes = [
+      { name: "dp", pads: [[-20, -0.325], [20, -0.325]] as [number, number][] },
+      { name: "dm", pads: [[-20, 0.325], [20, 0.325]] as [number, number][] },
+    ]
+    const pairs = [{ connectionNames: ["dp", "dm"] as [string, string], lengthTolerance: 0.635, traceGap: 0.15 }]
+    const p = srj({ lanes, pairs })
+    expect(solve(p, [{ pair: 0, path: [{ x: -15, y: 0 }, { x: 15, y: 0 }] }]).report.bundles[0]!.kind).toBe("pair")
+    const named = solve(p, [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 15, y: 0 }] }]).report.bundles[0]!
+    expect(named.warnings[0]).toContain("no pair names")
+    expect(codeOf(() => solve(p, [{ pair: 1, path }]))).toBe("UNKNOWN_BUNDLE")
+  })
+
+  test("a pair needs a gap", () => {
+    const lanes = [
+      { name: "dp", pads: [[-20, -0.325], [20, -0.325]] as [number, number][] },
+      { name: "dm", pads: [[-20, 0.325], [20, 0.325]] as [number, number][] },
+    ]
+    const p = srj({ lanes, pairs: [{ connectionNames: ["dp", "dm"], lengthTolerance: 0.635 }] })
+    expect(codeOf(() => solve(p, [{ pair: 0, path }]))).toBe("MISSING_PAIR_GAP")
+    expect(solve(p, [{ pair: 0, path: [{ x: -15, y: 0 }, { x: 15, y: 0 }], pcbTraceGap: "0.15mm" }]).report.bundles[0]!.pitch).toBeCloseTo(0.3, 9)
+  })
+
+  test("pads on another layer → LAYER_MISMATCH", () => {
+    const lanes = fourLanes()
+    expect(codeOf(() => solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)), padLayer: "bottom" }), [{ bus: "BUS", path }]))).toBe("LAYER_MISMATCH")
+  })
+
+  test("traces from an earlier phase are obstacles", () => {
+    const lanes = fourLanes()
+    const traces = [
+      {
+        type: "pcb_trace" as const,
+        pcb_trace_id: "early",
+        connection_name: "other",
+        route: [
+          { route_type: "wire" as const, x: 0, y: -10, width: 0.15, layer: "top" },
+          { route_type: "wire" as const, x: 0, y: 10, width: 0.15, layer: "top" },
+        ],
+      },
+    ]
+    expect(codeOf(() => solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)), traces }), [{ bus: "BUS", path }]))).toBe("OBSTACLE_COLLISION")
+  })
+
+  test("a lane pitch that leaves less than the clearance → PITCH_TOO_SMALL", () => {
+    const lanes = fourLanes()
+    expect(codeOf(() => solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ bus: "BUS", path, pcbTraceSpacing: "0.3mm" }]))).toBe("PITCH_TOO_SMALL")
+  })
+
+  test("errors name the bundle, the place and the fix", () => {
+    const lanes = fourLanes()
+    try {
+      solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 25, y: 10 }] }])
+      throw new Error("expected a failure")
+    } catch (e) {
+      const err = e as GuidedLanesError
+      expect(err.code).toBe("UNSUPPORTED_ANGLE")
+      expect(err.bundle).toBe("BUS")
+      expect(err.at).toBe("path segment 0")
+      expect(err.message).toContain("Fix: Adjust the path points")
+    }
+  })
+})
+
+describe("P7 hook: the local-autorouter contract", () => {
+  const lanes = fourLanes()
+  const problem = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
+
+  test("start() emits complete with the traces; solveSync() returns the same", async () => {
+    const router = await guidedLanes({ bundles: [{ bus: "BUS", path }] })(problem)
+    const done = new Promise<any>((resolve, reject) => {
+      router.on("complete", resolve)
+      router.on("error", (e) => reject(e.error))
+    })
+    router.start()
+    const ev = await done
+    expect(ev.type).toBe("complete")
+    expect(ev.traces.length).toBe(4)
+    expect(router.solveSync()).toEqual(ev.traces)
+    expect(ev.traces[0].route[0]).toMatchObject({ route_type: "wire", layer: "top", width: 0.2 })
+  })
+
+  test("a failure is emitted as an error event, never a partial route", async () => {
+    const router = await guidedLanes({ bundles: [{ bus: "NOPE", path }] })(problem)
+    const ev = await new Promise<any>((resolve) => {
+      router.on("complete", () => resolve({ type: "complete" }))
+      router.on("error", resolve)
+      router.start()
+    })
+    expect(ev.type).toBe("error")
+    expect((ev.error as GuidedLanesError).code).toBe("UNKNOWN_BUNDLE")
+    expect(() => router.solveSync()).toThrow(GuidedLanesError)
+  })
+
+  test("stop() before the run cancels it", async () => {
+    const router = await guidedLanes({ bundles: [{ bus: "BUS", path }] })(problem)
+    let fired = false
+    router.on("complete", () => (fired = true))
+    router.start()
+    router.stop()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(fired).toBe(false)
+  })
+
+  test("core's SimpleRouteJson is accepted where this package reads routing data", () => {
+    const accept = (_: SimpleRouteJsonInput) => true
+    const fromCore = problem as unknown as CoreSimpleRouteJson
+    expect(accept(fromCore)).toBe(true)
+  })
+})

@@ -1,0 +1,37 @@
+export const ERROR_CODES = {
+  UNKNOWN_BUNDLE: "Assign its members to the phase, or fix the name",
+  UNGUIDED_CONNECTION: "Give the connection a bundle, or move it out of this phase",
+  UNSUPPORTED_ANGLE: "Adjust the path points",
+  LANE_ORDER_MISMATCH: "Reorder pins or rotate a part",
+  MULTI_DROP_NET: "Declare the lane's link as its own trace; leave the rest of the net to the autorouter",
+  SEGMENT_TOO_SHORT: "Raise cornerLength or space the path points",
+  AMBIGUOUS_PAD_EXIT: 'Use entry: "fanout"',
+  ENTRY_PITCH_TOO_SMALL: 'Use entry: "fanout", or narrow the pitch',
+  PITCH_TOO_SMALL: "Raise the pitch or narrow the traces so neighbouring lanes keep clearance",
+  LAYER_MISMATCH: "Set the bundle's layer to one its pads are on",
+  MISSING_PAIR_GAP: "Set pcbTraceGap on the <differentialpair>, or in the bundle config",
+  UNCOUPLED_TOO_LONG: "Move the path end closer to the pads",
+  OBSTACLE_COLLISION: "Move the centerline",
+  SKEW_EXCEEDED: "Balance the bends, or relax the limit",
+  SKEW_UNCORRECTABLE: "Lengthen the straight after the bend",
+  PAIR_POLARITY_SWAP: "Swap pins",
+} as const
+
+export type GuidedLanesErrorCode = keyof typeof ERROR_CODES
+
+/** Every failure names the bundle and where it happened. The router never returns a partial route. */
+export class GuidedLanesError extends Error {
+  readonly code: GuidedLanesErrorCode
+  readonly bundle: string
+  readonly at?: string
+  readonly fix: string
+  constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
+    const fix = ERROR_CODES[code]
+    super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
+    this.name = "GuidedLanesError"
+    this.code = code
+    this.bundle = bundle
+    this.at = at
+    this.fix = fix
+  }
+}

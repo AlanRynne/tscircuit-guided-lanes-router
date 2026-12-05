@@ -1,0 +1,157 @@
+import type { Pt } from "./geometry"
+
+/* ---- The subset of tscircuit's SimpleRouteJson this package reads (checked against @tscircuit/core in tests). ---- */
+
+export interface SrjPoint {
+  x: number
+  y: number
+  layer: string
+  pointId?: string
+  pcb_port_id?: string
+  port_selector?: string
+}
+
+export interface SrjConnection {
+  name: string
+  source_trace_id?: string
+  nominalTraceWidth?: number
+  width?: number
+  pointsToConnect: SrjPoint[]
+}
+
+export interface SrjObstacle {
+  obstacleId?: string
+  type: "rect"
+  shape?: "circle"
+  layers: string[]
+  center: Pt
+  width: number
+  height: number
+  ccwRotationDegrees?: number
+  connectedTo: string[]
+  isCopperPour?: boolean
+  isNonPlatedHole?: boolean
+  circuitJsonMetadata?: { pcb_port_id?: string; pcb_smtpad_id?: string; pcb_plated_hole_id?: string }
+}
+
+export interface SrjBus {
+  busId: string
+  name?: string
+  connectionNames: string[]
+  maxLengthSkew?: number
+  traceWidth?: number
+  allowedLayers?: string[]
+}
+
+export interface SrjDifferentialPair {
+  /** [positive, negative] */
+  connectionNames: [string, string]
+  lengthTolerance: number
+  traceGap?: number
+  maxUncoupledLength?: number
+  name?: string
+}
+
+export interface SrjWire {
+  route_type: "wire"
+  x: number
+  y: number
+  width: number
+  layer: string
+}
+
+export interface SrjTrace {
+  type: "pcb_trace"
+  pcb_trace_id: string
+  connection_name?: string
+  route: Array<SrjWire | { route_type: string; [k: string]: unknown }>
+}
+
+export interface SimpleRouteJsonInput {
+  layerCount: number
+  minTraceWidth: number
+  nominalTraceWidth?: number
+  defaultObstacleMargin?: number
+  minTraceToPadEdgeClearance?: number
+  minTraceToHoleEdgeClearance?: number
+  obstacles: SrjObstacle[]
+  connections: SrjConnection[]
+  bounds: { minX: number; maxX: number; minY: number; maxY: number }
+  traces?: SrjTrace[]
+  buses?: SrjBus[]
+  differentialPairs?: SrjDifferentialPair[]
+}
+
+/* ---- Package config ---- */
+
+export type Length = number | string
+
+export interface BundleConfig {
+  /** Bus to guide, matched against the bus ID (its JSX `name`). Defaults to the only bus in the phase. */
+  bus?: string
+  /**
+   * Differential pair to guide. The routing data carries no pair names, so a string only matches
+   * when tscircuit starts sending one, or when the phase holds a single pair. A number is the
+   * pair's index in the phase. Defaults to the only pair in the phase.
+   */
+  pair?: string | number
+  /** Centerline in absolute board mm. Defaults to a straight line between the two pad-group centres. */
+  path?: Pt[]
+  layer?: string
+  /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. */
+  maxUncoupled?: Length
+  /** "auto", or the expected lane order as connection names; checked against the pads. */
+  order?: "auto" | string[]
+  /** Length of the centerline's 45° cut at each 90° bend. Default 0.83·d_max + L_min. */
+  cornerLength?: Length
+  /** Not implemented in v1: setting it to true is rejected. */
+  guardLanes?: boolean
+  entry?: "direct" | "fanout"
+
+  /* Stopgaps for values the routing data doesn't carry yet. tscircuit's own value wins when present. */
+  pcbTraceWidth?: Length
+  /** Bus centre-to-centre pitch, a length or a width multiple such as "3w". Default "3w". */
+  pcbTraceSpacing?: Length
+  /** Edge-to-edge clearance to copper outside the bundle. */
+  clearance?: Length
+  pcbTraceGap?: Length
+  maxLengthSkew?: Length
+  maxUncoupledLength?: Length
+}
+
+export interface GuidedLanesConfig {
+  bundles: BundleConfig[]
+  /** Called with the measured report after a successful route. */
+  onReport?: (report: GuidedLanesReport) => void
+}
+
+/* ---- Output ---- */
+
+export interface LaneReport {
+  connection: string
+  length: number
+  uncoupledStart: number
+  uncoupledEnd: number
+}
+
+export interface BundleReport {
+  bundle: string
+  kind: "bus" | "pair"
+  layer: string
+  width: number
+  pitch: number
+  cornerLength: number
+  lanes: LaneReport[]
+  /** Longest minus shortest lane, pad to pad (stubs included). */
+  skew: number
+  /** Longest minus shortest lane along the guide path alone, from bends; stubs excluded. */
+  pathSkew: number
+  /** Worst length difference between lanes at any vertex of the guide path (stubs excluded). */
+  localSkew: number
+  bumps: number
+  warnings: string[]
+}
+
+export interface GuidedLanesReport {
+  bundles: BundleReport[]
+}
