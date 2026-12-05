@@ -184,3 +184,34 @@ describe("P7 hook: the local-autorouter contract", () => {
     expect(accept(fromCore)).toBe(true)
   })
 })
+
+describe("taps: lanes that join along the path, with vias", () => {
+  // Four pads in a row below a horizontal path, each joining where it sits; the far end is a pad row.
+  const lanes = [0, 1, 2, 3].map((k) => ({ name: `t${k}`, pads: [[-20 + k * 8, -6], [30, (1.5 - k) * 1.27]] as [number, number][] }))
+  const tapPath = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+
+  test("each lane joins beside its pad; the first to join runs farthest from the pads", () => {
+    const { traces } = solve(srj({ lanes, buses: bus(lanes.map((l) => l.name)) }), [{ bus: "BUS", path: tapPath, entry: "taps", maxUncoupled: "10mm" }])
+    const laneY = (name: string) => (traces.find((t) => t.connection_name === name)!.route as any[]).find((p, i, r) => i > 0 && p.y === r[i + 1]?.y)!.y
+    expect(laneY("t0")).toBeGreaterThan(laneY("t1"))
+    expect(laneY("t2")).toBeGreaterThan(laneY("t3"))
+  })
+
+  test("a via moves the start onto the other layer and back", () => {
+    const vias = lanes.map((l) => ({ x: l.pads[0]![0], y: -3 }))
+    const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
+    for (const o of p.obstacles) if (o.center.y === -6) o.layers = ["top", "bottom"] // through-hole start pads
+    const { traces } = solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias, maxUncoupled: "10mm" }])
+    const r = traces[0]!.route as any[]
+    expect(r[0]).toMatchObject({ route_type: "wire", layer: "bottom", y: -6 })
+    expect(r[1]).toMatchObject({ route_type: "wire", layer: "bottom", y: -3 })
+    expect(r[2]).toMatchObject({ route_type: "via", from_layer: "bottom", to_layer: "top", y: -3 })
+    expect(r.slice(3).every((q) => q.layer === "top")).toBe(true)
+  })
+
+  test("a via on an SMD pad's lane → LAYER_MISMATCH; a pad beside no straight → TAP_OFF_PATH", () => {
+    const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias: [{ x: -20, y: -3 }], maxUncoupled: "10mm" }]))).toBe("LAYER_MISMATCH")
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: [{ x: -10, y: 0 }, { x: 25, y: 0 }], entry: "taps", maxUncoupled: "10mm" }]))).toBe("TAP_OFF_PATH")
+  })
+})

@@ -56,9 +56,18 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `maxUncoupled` | 5 mm | Buses: longest stub per end |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
-| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits) |
+| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
+| `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps used only when tscircuit's value is missing |
+
+### Taps: collecting lines along the way
+
+With `entry: "taps"` the start pads don't have to sit together at the path's start. Each one joins the bundle beside where it is: its lane leaves the pad square to the path and makes one 45° jog of about a pitch onto its lane. Lanes are ordered by where they join: on each side of the path, the first to join runs farthest out, so no stub ever crosses a lane that is already running. The far end is an ordinary end (a pad group at the path's end).
+
+`vias` lets a start pad come from the other layer. Each via belongs to the nearest start pad; the lane runs pad → via on `viaLayer`, changes layer there and joins from the via. Clearance is checked per layer, and copper on a lane's own net (for example the link the next key's column hangs off) is allowed to touch it.
+
+`examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom. Each column comes up through a via above the keyboard, the rows join down its right edge, and the bundle carries all 8 lines into the MCU.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
 
@@ -66,7 +75,7 @@ Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObs
 
 The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`.
 
 ## M0 findings (tscircuit core 0.0.2506, props 0.0.748)
 
@@ -101,7 +110,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ## Limits
 
-- One layer per bundle, no vias (M4 in the spec).
+- One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
 - `entry: "fanout"` is implemented as "start from the given points with no pad shape". How a fanout phase's exits appear to a later phase is still unverified.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates; the `<GuidedBus>` wrapper with port-relative waypoints is future work.
@@ -110,7 +119,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 73 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 77 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

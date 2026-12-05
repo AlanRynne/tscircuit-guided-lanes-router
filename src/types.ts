@@ -106,7 +106,23 @@ export interface BundleConfig {
   cornerLength?: Length
   /** Not implemented in v1: setting it to true is rejected. */
   guardLanes?: boolean
-  entry?: "direct" | "fanout"
+  /**
+   * "direct": pads are left along their long axis. "fanout": start from the points as given.
+   * "taps": the start pads may be spread along the path (a key matrix's columns and rows); each
+   * leaves its pad square to the path and joins its lane with one 45° jog, beside the pad.
+   */
+  entry?: "direct" | "fanout" | "taps"
+  /**
+   * Taps only: via positions. A start pad with a via runs to it on `viaLayer`, changes layer there,
+   * and joins its lane from the via. Each via belongs to the nearest start pad.
+   */
+  vias?: Pt[]
+  /** Layer between a pad and its via. Default: the other outer layer. */
+  viaLayer?: string
+  /** Via pad diameter. Default 0.6 mm. */
+  viaDiameter?: Length
+  /** Via hole diameter. Default 0.3 mm. */
+  viaHoleDiameter?: Length
 
   /* Stopgaps for values the routing data doesn't carry yet. tscircuit's own value wins when present. */
   pcbTraceWidth?: Length
