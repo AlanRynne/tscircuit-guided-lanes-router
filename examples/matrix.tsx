@@ -91,46 +91,60 @@ const straightLinks = async (srj: any) => {
 }
 
 /**
- * The bundle's members and path. Columns always come up through a via above the keyboard.
- * - "bottom-right": U1 below the keyboard's right edge. The rows leave from their last diode; the bundle
- *   runs along the top (columns), down the right edge (rows) and into U1.
- * - "top-right": U1 beside the top-right corner. The rows leave from their first diode; the bundle runs
- *   up the left edge (rows), along the top (columns) and into U1.
- * Either way every line joins from the same side of the path, the first to join running farthest out.
+ * The bundles into U1, the MCU stand-in. Columns always come up through a via above the keyboard,
+ * and rows always leave from their last (right-hand) diode.
+ * - "bottom-right": U1 below the keyboard's right edge. One bundle runs along the top (columns), down
+ *   the right edge (rows) and into U1.
+ * - "top-right": U1 beside the top-right corner. Columns and rows arrive from different directions,
+ *   so each gets its own bundle: columns along the top into pins 1–4, rows up the right edge into
+ *   pins 5–8, one bundle tucked under the other.
+ * Within a bundle, lines join in order along its path; the first to join runs farthest from the pads.
  */
 type Corner = "bottom-right" | "top-right"
-const layouts: Record<Corner, { u1: { x: number; y: number }; rowEnd: number; pins: string[]; path: { x: number; y: number }[] }> = {
+interface MatrixBundle {
+  bus: string
+  /** U1 pin order, pin 1 first. */
+  members: string[]
+  path: { x: number; y: number }[]
+  vias?: { x: number; y: number }[]
+}
+const COL_NAMES = Array.from({ length: COLS }, (_, c) => `COL${c + 1}`)
+const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
+const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBundle[] }> = {
   "bottom-right": {
     u1: { x: 36, y: -44 },
-    rowEnd: COLS - 1,
-    // SOIC-16 pins 1–8 top to bottom: columns, then rows.
-    pins: ["COL1", "COL2", "COL3", "COL4", "ROW1", "ROW2", "ROW3", "ROW4"],
-    path: [{ x: -72, y: 45 }, { x: 10, y: 45 }, { x: 10, y: -44 }, { x: 30, y: -44 }],
+    bundles: [
+      {
+        bus: "MATRIX",
+        members: [...COL_NAMES, ...ROW_NAMES],
+        path: [{ x: -72, y: 45 }, { x: 10, y: 45 }, { x: 10, y: -44 }, { x: 30, y: -44 }],
+        vias: columnVias,
+      },
+    ],
   },
   "top-right": {
     u1: { x: 36, y: 45 },
-    rowEnd: 0,
-    // The bottom row joins first and runs outermost (north), the last column innermost.
-    pins: ["ROW4", "ROW3", "ROW2", "ROW1", "COL1", "COL2", "COL3", "COL4"],
-    path: [{ x: -75, y: -38 }, { x: -75, y: 45 }, { x: 30, y: 45 }],
+    bundles: [
+      // Centred on U1's pins 1–4 and 5–8.
+      { bus: "COLS", members: COL_NAMES, path: [{ x: -72, y: 47.54 }, { x: 30, y: 47.54 }], vias: columnVias },
+      { bus: "ROWS", members: ROW_NAMES, path: [{ x: 10, y: -38 }, { x: 10, y: 42.46 }, { x: 30, y: 42.46 }] },
+    ],
   },
 }
 
 const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
   const L = layouts[corner]
-  const pin = (n: string) => L.pins.indexOf(n) + 1
-  const links = [
-    ...Array.from({ length: COLS }, (_, c) => (
-      <trace key={`lc${c}`} name={`L_COL${c + 1}`} from={`.SW${k(0, c)} > .pin1`} to={`.U1 > .pin${pin(`COL${c + 1}`)}`} routingPhaseIndex={1} />
-    )),
-    ...Array.from({ length: ROWS }, (_, r) => (
-      <trace key={`lr${r}`} name={`L_ROW${r + 1}`} from={`.D${k(r, L.rowEnd)} > .pin2`} to={`.U1 > .pin${pin(`ROW${r + 1}`)}`} routingPhaseIndex={1} />
-    )),
-  ]
+  const order = L.bundles.flatMap((b) => b.members)
+  const pin = (n: string) => order.indexOf(n) + 1
+  const from = (n: string) => {
+    const i = Number(n.slice(3)) - 1
+    return n.startsWith("COL") ? `.SW${k(0, i)} > .pin1` : `.D${k(i, COLS - 1)} > .pin2`
+  }
+  const links = order.map((n) => <trace key={n} name={`L_${n}`} from={from(n)} to={`.U1 > .pin${pin(n)}`} routingPhaseIndex={1} />)
   return {
     id,
     title: `4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU (${corner})`,
-    bundles: [{ bus: "MATRIX", entry: "taps", vias: columnVias, maxUncoupled: "20mm", path: L.path }],
+    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: "20mm", path: b.path })),
     board: (phase) => (
       <board width="170mm" height="110mm">
         <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks} />
@@ -138,7 +152,9 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
         {matrix}
         <chip name="U1" footprint="soic16" pcbX={L.u1.x} pcbY={L.u1.y} />
         {links}
-        <bus name="MATRIX" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={L.pins.map((n) => `L_${n}`)} />
+        {L.bundles.map((b) => (
+          <bus key={b.bus} name={b.bus} routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={b.members.map((n) => `L_${n}`)} />
+        ))}
       </board>
     ),
   }

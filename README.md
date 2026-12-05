@@ -67,7 +67,9 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 `vias` lets a start pad come from the other layer. Each via belongs to the nearest start pad; the lane runs pad → via on `viaLayer`, changes layer there and joins from the via. Clearance is checked per layer, and copper on a lane's own net (for example the link the next key's column hangs off) is allowed to touch it.
 
-`examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom. Each column comes up through a via above the keyboard, the rows join down its right edge, and the bundle carries all 8 lines into the MCU.
+`examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom, each column coming up through a via above the keyboard. With the MCU below the right edge (`MATRIX`), one bundle collects the columns along the top and the rows down the right edge. With the MCU at the top right (`MATRIX-TR`), the columns and rows arrive from different directions, so each gets its own bundle into its own group of pins.
+
+A bundle collects lines only along one path heading towards its end; it can't merge two arms that meet at a corner. Lines arriving from different directions need one bundle each.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
 
