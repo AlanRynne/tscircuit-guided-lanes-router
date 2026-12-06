@@ -207,7 +207,7 @@ function difference(a: Stackup, b: Stackup): string | undefined {
   for (let i = 0; i < a.layers.length; i++) {
     const x = a.layers[i]!
     const y = b.layers[i]!
-    const above = a.layers.slice(0, i).findLast((l): l is StackupCopper => l.type === "copper")
+    const above = a.layers.slice(0, i).filter((l): l is StackupCopper => l.type === "copper").pop()
     const name = x.type === "copper" ? `copper ${x.layer}` : `the dielectric under ${above?.layer ?? "top"}`
     if (x.type !== y.type) return `layer ${i + 1} is ${x.type} against ${y.type}`
     if (!close(x.thickness, y.thickness)) return `${name} is ${x.thickness} mm thick against ${y.thickness} mm`
