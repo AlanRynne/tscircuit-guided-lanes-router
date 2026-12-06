@@ -3,8 +3,10 @@ import type { BundleConfig } from "../src/types"
 import { p1Board, P1_LINES } from "./p1"
 
 type Problem = { views?: Record<string, any>; lines: string[]; phases: (mk: (i: number, bundles: BundleConfig[]) => any) => any; board: (phases: any) => any }
+/** The bundle's maxUncoupled: MAXU overrides the board's value; MAXU=unset leaves it to the planner's default (and its retry ladder). */
+const maxu = (d: string) => (process.env.MAXU === "unset" ? undefined : process.env.MAXU ?? d)
 const P1_BUNDLE: BundleConfig = {
-  bus: "CTRL1", entry: "taps", tree: "auto", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "10mm",
+  bus: "CTRL1", entry: "taps", tree: "auto", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: maxu("10mm"),
   // Up the strip's left from the fader top (the wiper joins there) to the breakout row.
   path: [{ x: -8.95, y: 20 }, { x: -8.95, y: 57 }],
   tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
@@ -48,7 +50,7 @@ import { p4Board, P4_LINES, BO } from "./p4"
 problems.p4 = {
   lines: P4_LINES,
   phases: (mk) => mk(0, [{
-    bus: "ALL", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "12mm",
+    bus: "ALL", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: maxu("12mm"),
     tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.GW ? { guideWeight: +process.env.GW } : {}), ...(process.env.MERGE ? { merge: +process.env.MERGE } : {}), } as any,
     path: process.env.GPATH ? JSON.parse(process.env.GPATH) : [{ x: 40, y: -47.5 }, { x: 40, y: 33 }, { x: BO.x, y: 33 }, { x: BO.x, y: BO.y }],
     // The user's sketch: verticals at the key column and between strips 1|2 and 3|4, a left run into the stub.
@@ -69,7 +71,7 @@ import { p5Board, P5_LINES, BO as BO5 } from "./p5"
 problems.p5 = {
   lines: P5_LINES,
   phases: (mk) => mk(0, [{
-    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "12mm",
+    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: maxu("12mm"),
     tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.MERGE ? { merge: +process.env.MERGE } : {}), bendCost: process.env.BEND ?? "5mm", ...(process.env.QUICK ? { thorough: false } : {}), ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
     // Up the middle between the two strips, from the fader tops to the breakout row.
     path: [{ x: BO5.x, y: -10 }, { x: BO5.x, y: BO5.y }],
@@ -83,7 +85,7 @@ import { CH_X as CH6 } from "./mech"
 problems.p6 = {
   lines: P6_LINES,
   phases: (mk) => mk(0, [{
-    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "12mm",
+    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: maxu("12mm"),
     tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), bendCost: process.env.BEND ?? "5mm", ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
     // Up between strips 1|2 to the run across the top, along it to the centre, up into the breakout row;
     // strips 3|4 come up their own gap and along the run from the right.
@@ -113,7 +115,7 @@ import { CH_X as CH7 } from "./mech"
 problems.p7 = {
   lines: P7_LINES,
   phases: (mk) => mk(0, [{
-    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "14mm",
+    bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: maxu("14mm"),
     tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), bendCost: process.env.BEND ?? "5mm", planner: process.env.PLANNER ?? "guides", ...(GNDTRACE || V3TRACE ? { mergeNets: true } : {}) } as any,
     // A plain tree: the trunk from the runs up to the row, a run from each side over the encoders,
     // the pair gaps into the runs, the key column into the right run (TRANSPORT below, NAV above).

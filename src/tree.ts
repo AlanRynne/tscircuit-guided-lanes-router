@@ -111,6 +111,8 @@ export interface TreePlan {
   cost: number
   /** Rip-up rounds run. */
   rounds: number
+  /** Guides planner only: the `maxUncoupled` (mm) the plan was made with. Wider than the bus's if the default failed and the planner retried wider. */
+  maxUncoupledUsed?: number
   /**
    * The connections in the order of their end pads (set by planBundle). With fixed pins it equals
    * `order`; with free pins, wiring `order[i]` to the pad `slots[i]` is wired to gives this tree.
