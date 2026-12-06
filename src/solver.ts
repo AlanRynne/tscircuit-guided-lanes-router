@@ -1,6 +1,7 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
+import { withFanoutExits } from "./fanout"
 import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 
@@ -16,7 +17,7 @@ export class GuidedLanesSolver extends BaseSolver {
 
   constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[] }) {
     super()
-    this.srj = params.srj
+    this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
     this.MAX_ITERATIONS = params.bundles.length + 2
   }

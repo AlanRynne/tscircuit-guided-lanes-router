@@ -105,7 +105,7 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
   },
   { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
   { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },
-  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT)", blurb: "Later routing around a bundle, two bundles in one phase, and the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\".", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT)", integrationFixtures) },
+  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", and buses starting from the exits of a tscircuit <fanout> region.", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", integrationFixtures) },
   { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures) },
 ]
 
