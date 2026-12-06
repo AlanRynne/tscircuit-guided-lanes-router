@@ -1,3 +1,4 @@
+import { joinNet, type JoinGoal, type JoinWorld } from "./joins"
 import {
   type Pt,
   type RectShape,
@@ -645,7 +646,15 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
     }
   }
   const guides = [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))]
-  const extraPads = new Map<string, Pad[]>()
+  /** Nets with several pads away from the end (the guides planner): the candidates for the tap, nearest a guide first. */
+  const merged = new Map<string, { cands: Pad[]; keep: SrjPoint[]; at: number }>()
+  const startFor = (conn: SrjConnection, pad: Pad): TreeStart => {
+    const own = new Set<number>()
+    obstacles.forEach((o, oi) => {
+      if (o.connectedTo.some((x) => sameNetOf(x, conn.name))) own.add(oi)
+    })
+    return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined }
+  }
   const starts: TreeStart[] = rb.connections.map((conn) => {
     const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto")
     // mergeNets: every other pad on this layer of the connection's net is one more pad of the lane.
@@ -658,20 +667,15 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
     endPads.push({ key: conn.name, pos: term.pos })
     const away = pads.filter((x) => dist(x.pos, term.pos) > clusterRadius)
-    // A net with several pads away from the end (the guides planner): the pad nearest a guide is the
-    // lane's tap, the others are joined to it (or to each other) by short same-net stubs.
+    // A net with several pads away from the end (the guides planner): one lane that taps at the pad
+    // nearest a guide (or, when stage 1 refuses that one, the next); the others are joined to its copper
+    // once the lanes are routed.
     if (away.length > 1 && opts.planner === "guides") {
       const lineDist = (x: Pt) => Math.min(...guides.flatMap((g) => g.slice(0, -1).map((a, i) => pointSegDist(x, a, g[i + 1]!))))
       away.sort((x, y) => lineDist(x.pos) - lineDist(y.pos))
-      extraPads.set(conn.name, away.slice(1))
+      merged.set(conn.name, { cands: away, keep: pads.filter((x) => !away.includes(x)).map((x) => x.point), at: 0 })
     } else if (away.length !== 1) fail("MULTI_DROP_NET", rb, `connection ${conn.name} has ${away.length} pads away from the path end; a tap lane has one`, conn.name)
-    const pad = away[0]!
-    const sameNet = netMatcher(srj)
-    const own = new Set<number>()
-    obstacles.forEach((o, oi) => {
-      if (o.connectedTo.some((x) => sameNet(x, conn.name))) own.add(oi)
-    })
-    return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined }
+    return startFor(conn, away[0]!)
   })
   const copper: { a: Pt; b: Pt; half: number }[] = []
   for (const t of srj.traces ?? [])
@@ -687,16 +691,17 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   // The connections in the order of their end pads, as stage 1 reads them.
   const slots = orderAtEnd(endPads, end, mul(endDir, -1)).reverse()
   if (opts.planner === "guides") {
-    const joins = planJoins(rb, starts, extraPads, guides, obstacles.map(obstacleShape), netMatcher(srj), (N - 1) * p / 2 + w + rb.clearance, lmin)
-    const joinCopper: CopperSeg[] = Object.entries(joins).flatMap(([name, lines]) => lines.flatMap((l) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: w, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const }))))
-    const fixed = joinCopper.map((c) => ({ key: c.connection, a: c.a, b: c.b }))
-    const jctx: RouteContext = { srj: withoutJoinedPads(srj, joins), routed: [...ctx.routed, ...joinCopper] }
-    const result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots }, (t) => {
+    // Stage 1 sees each merged net as its tap pad and end pads only.
+    const netPoints = () => Object.fromEntries([...merged].map(([name, m]) => [name, [...m.keep, m.cands[m.at]!.point]]))
+    /** The copper of the last tree stage 1 accepted: what the joins are found against. */
+    let accepted: RoutedBundle | undefined
+    const validate = (t: TreePlan) => {
+      accepted = undefined
       try {
         // Always with the tree's own order on the end pads, so free and fixed pins refine the same
         // tree; whether the pins are wired for it is the final routing's check.
         const free = { freeEnds: { order: t.order, slots } }
-        routeBundle(jctx, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
+        accepted = routeBundle({ srj: withTaps(srj, netPoints()), routed: ctx.routed }, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
         return undefined
       } catch (err) {
         if (!(err instanceof GuidedLanesError)) throw err
@@ -707,8 +712,25 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
         const hit: string[] = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
         return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message }
       }
-    }, fixed)
-    return Object.keys(joins).length ? { ...result, joins } : result
+    }
+    let result: TreePlan
+    for (;;) {
+      try {
+        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots }, validate)
+        break
+      } catch (err) {
+        // A merged net whose tap pad no straight can take: tap at its next pad.
+        const m = err instanceof GuidedLanesError && err.code === "TREE_NO_ROUTE" && err.at !== undefined ? merged.get(err.at) : undefined
+        if (!m || m.at + 1 >= m.cands.length) throw err
+        m.at++
+        const si = starts.findIndex((x) => x.key === (err as GuidedLanesError).at)
+        starts[si] = startFor(rb.connections.find((c) => c.name === starts[si]!.key)!, m.cands[m.at]!)
+      }
+    }
+    if (!merged.size) return result
+    const points = netPoints()
+    const joins = accepted ? joinExtras(ctx, rb, accepted.copper, merged, w, lmin) : {}
+    return { ...result, joins: Object.keys(joins).length ? joins : undefined, ...({ netPoints: points } as object) } as TreePlan
   }
   try {
     const problem: Parameters<typeof planTree>[0] = {
@@ -1040,7 +1062,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const joins = plan.joins ?? {}
     const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
     const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-    const inner = routeBundle({ srj: withoutJoinedPads(srj, joins), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
+    const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
     const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
     return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds } } }
   }
@@ -1600,79 +1622,71 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
 const sameNetOf = netMatcher
 
-/** The pads a join ends on are no longer the lane's: stage 1 sees the net with its tap pad and end pad only. */
-function withoutJoinedPads(srj: SimpleRouteJsonInput, joins: Record<string, Pt[][]>): SimpleRouteJsonInput {
-  if (!Object.keys(joins).length) return srj
-  return {
-    ...srj,
-    connections: srj.connections.map((c) => {
-      const drop = (joins[c.name] ?? []).map((l) => l[l.length - 1]!)
-      return drop.length ? { ...c, pointsToConnect: c.pointsToConnect.filter((q) => !drop.some((d) => dist(d, q) < 1e-6)) } : c
-    }),
-  }
+/** Stage 1 sees a merged net as its tap pad and end pads only: each net's points are replaced by `points`. */
+function withTaps(srj: SimpleRouteJsonInput, points: Record<string, SrjPoint[]>): SimpleRouteJsonInput {
+  if (!Object.keys(points).length) return srj
+  return { ...srj, connections: srj.connections.map((c) => (points[c.name] ? { ...c, pointsToConnect: points[c.name]! } : c)) }
 }
 
 /**
- * Same-net merging for the guides planner: a net with several pads away from the bundle's end is one
- * lane, tapping at the pad nearest a guide; every other pad is joined to the nearest already-joined pad
- * by a short stub (straight at a multiple of 45°, or one bend). Stubs keep clear of other nets' pads, of
- * each other, and of the lanes' band around every guide. Returns the stubs by net, each from the joined pad to the new one.
+ * Same-net merging for the guides planner: every net with several pads away from the bundle's end is one
+ * lane, tapping at one of them; each other pad is joined to the net's copper (the lane, its stub, an earlier
+ * join) by a path found against the routed lanes and everything else on the layer (see joins.ts). Returns
+ * the joins by net, each from the copper it ends on to the new pad's centre.
  */
-function planJoins(
+function joinExtras(
+  ctx: RouteContext,
   rb: ResolvedBundle,
-  starts: TreeStart[],
-  extraPads: Map<string, Pad[]>,
-  guides: Pt[][],
-  shapes: RectShape[],
-  sameNet: (a: string, b: string) => boolean,
-  band: number,
+  lanes: CopperSeg[],
+  merged: Map<string, { cands: Pad[]; keep: SrjPoint[]; at: number }>,
+  w: number,
   lmin: number,
 ): Record<string, Pt[][]> {
+  const { srj } = ctx
+  const sameNet = netMatcher(srj)
   const out: Record<string, Pt[][]> = {}
-  const placed: { net: string; a: Pt; b: Pt }[] = []
-  const w = rb.width
-  const guideSegs = guides.flatMap((g) => g.slice(0, -1).map((a, i) => [a, g[i + 1]!] as const))
-  const legsOk = (net: string, pts: Pt[], own: Set<number>) =>
-    pts.slice(0, -1).every((a, i) => {
-      const b = pts[i + 1]!
-      return (
-        dist(a, b) >= lmin - 1e-9 &&
-        !shapes.some((sh, oi) => !own.has(oi) && segShapeDist(a, b, sh) - w / 2 < rb.clearance - 1e-6) &&
-        !placed.some((q) => !sameNet(q.net, net) && segSegDist(a, b, q.a, q.b) - w < rb.clearance - 1e-6) &&
-        !guideSegs.some(([c, d]) => segSegDist(a, b, c, d) < band)
-      )
-    })
-  for (const s of starts) {
-    const extras = extraPads.get(s.key)
-    if (!extras?.length) continue
-    const joined: Pt[] = [s.pos]
-    const todo = [...extras]
-    while (todo.length) {
-      let best = undefined as { path: Pt[]; len: number; k: number } | undefined
-      todo.forEach((x, k) => {
-        for (const A of joined) {
-          const dx = x.pos.x - A.x
-          const dy = x.pos.y - A.y
-          const m = Math.min(Math.abs(dx), Math.abs(dy))
-          const diag = { x: Math.sign(dx) * m, y: Math.sign(dy) * m }
-          const rest = { x: dx - diag.x, y: dy - diag.y }
-          const cand: Pt[][] = [[A, x.pos]]
-          if (m > 1e-6 && Math.hypot(rest.x, rest.y) > 1e-6) cand.push([A, add(A, diag), x.pos], [A, add(A, rest), x.pos])
-          for (const path of cand) {
-            if (path.length === 2 && !isMultipleOf45(dir(A, x.pos), 1e-3)) continue
-            const len = path.slice(0, -1).reduce((a, q, i) => a + dist(q, path[i + 1]!), 0)
-            if (best && len >= best.len) continue
-            if (legsOk(s.key, path, s.own)) best = { path, len, k }
-          }
-        }
-      })
-      const pick = best as { path: Pt[]; len: number; k: number } | undefined
-      if (!pick) fail("TREE_NO_ROUTE", rb, `no clear stub joins pad ${todo[0]!.label} to the rest of net ${s.key}; the net's other pads are too far apart or hemmed in`, s.key)
-      const x = todo.splice(pick!.k, 1)[0]!
-      for (let i = 0; i < pick!.path.length - 1; i++) placed.push({ net: s.key, a: pick!.path[i]!, b: pick!.path[i + 1]! })
-      ;(out[s.key] ??= []).push(pick!.path)
-      joined.push(x.pos)
+  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
+  const all: CopperSeg[] = [...ctx.routed, ...lanes]
+  for (const t of srj.traces ?? []) {
+    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
+    for (let i = 0; i < wires.length - 1; i++)
+      if (wires[i]!.layer === wires[i + 1]!.layer) all.push({ a: wires[i]!, b: wires[i + 1]!, width: wires[i]!.width, layer: wires[i]!.layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "lane" })
+    for (const r of t.route)
+      if (r.route_type === "via")
+        for (const layer of [String(r.from_layer), String(r.to_layer)])
+          all.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? 0.6), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
+  }
+  // The board itself (the bounds are a margin larger); copper stays inside by the edge clearance.
+  const outline = (srj as unknown as { outline?: Pt[] }).outline
+  const boardBox = outline?.length
+    ? { minX: Math.min(...outline.map((q) => q.x)), maxX: Math.max(...outline.map((q) => q.x)), minY: Math.min(...outline.map((q) => q.y)), maxY: Math.max(...outline.map((q) => q.y)) }
+    : srj.bounds
+  // Nets with the fewest pads first: the big net (a ground) finds its way around the small ones, not the other way round.
+  for (const [name, m] of [...merged].sort((x, y) => x[1].cands.length - y[1].cands.length)) {
+    const tap = m.cands[m.at]!
+    const extras = m.cands.filter((_, k) => k !== m.at)
+    const mine = (n: string) => sameNet(n, name)
+    const world: JoinWorld = {
+      width: w,
+      clearance: rb.clearance,
+      bounds: boardBox,
+      edge: ((srj as unknown as { minBoardEdgeClearance?: number }).minBoardEdgeClearance ?? rb.clearance) + w / 2 + 0.1,
+      lmin,
+      shapes: srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole) && !o.connectedTo.some(mine)).map((o) => ({ shape: obstacleShape(o), clear: o.isNonPlatedHole ? holeClear : rb.clearance })),
+      copper: all.filter((c) => c.layer === rb.layer && !mine(c.connection)),
     }
+    const own = all.filter((c) => c.layer === rb.layer && mine(c.connection) && c.role !== "via")
+    // What a join may end on inside a pad: an oval pad's bounding box has corners with no copper, so use its inscribed circle.
+    const inner = (x: Pad): RectShape | undefined => {
+      const o = srj.obstacles.find((q) => (q.type as string) === "oval" && dist(q.center, x.pos) < 1e-6)
+      return o ? { center: o.center, width: Math.min(o.width, o.height), height: Math.min(o.width, o.height), circle: true } : x.shape
+    }
+    const goal: JoinGoal = { shapes: [inner(tap)].filter((q): q is RectShape => !!q), segs: own.map((c) => ({ a: c.a, b: c.b })) }
+    const r = joinNet(world, goal, extras.map((x) => ({ label: x.label, pos: x.pos, shape: inner(x) })))
+    if (r.failed) fail("TREE_NO_ROUTE", rb, `no clear path joins pad ${r.failed} to the rest of net ${name}; other nets' pads and lanes hem it in. Fix: move the pad's neighbours, free a channel, or leave the net on a plane`, name)
+    out[name] = r.joins
+    // The next net keeps clear of these.
+    for (const l of r.joins) for (let i = 0; i < l.length - 1; i++) all.push({ a: l[i]!, b: l[i + 1]!, width: w, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" })
   }
   return out
 }

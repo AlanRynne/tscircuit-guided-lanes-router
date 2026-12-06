@@ -30,3 +30,15 @@ test("p7, guides up both sides and the centre: 32/32, no errors, no DRC, planned
 test("p7, strips feeding only the two pair gaps: 32/32, no errors, no DRC", () => {
   expect(routeP7({ TWOGAPS: "1", MAXU: "20mm", RUNY: "32", BOY: "37" })).toMatchObject({ routed: "32/32", errors: "0", drc: "0" })
 }, 120_000)
+
+test("p7 with GND as a lane (37 pads, one lane, 36 joins): 33/33, no errors, no DRC", () => {
+  const r = routeP7({ GNDTRACE: "1" })
+  expect(r).toMatchObject({ routed: "33/33", errors: "0", drc: "0" })
+  expect(r.order).toContain("GND_LANE")
+}, 180_000)
+
+test("p7 with GND and 3V3 as lanes (the faders' bottom pads reached by a longer trunk): 34/34, no errors, no DRC", () => {
+  const r = routeP7({ GNDTRACE: "1", V3TRACE: "1" })
+  expect(r).toMatchObject({ routed: "34/34", errors: "0", drc: "0" })
+  expect(r.order).toContain("V3V3_LANE")
+}, 180_000)

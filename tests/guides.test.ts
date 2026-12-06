@@ -344,10 +344,40 @@ describe("guides planner: a net with several pads is one lane", () => {
     for (const [x, y] of gnd) expect(gndTraces.some((t: any) => t.route.some((r: any) => Math.hypot(r.x - x, r.y - y) < 1e-6))).toBe(true)
   })
 
+  test("eight GND pads on both sides of the guides, six other lines: one connected net, all copper clear", () => {
+    const six: Start[] = [X, Y, { name: "a", at: [-7, -8] }, { name: "c", at: [12, 6] }, { name: "d", at: [-18, 10] }, { name: "e", at: [8, -9] }]
+    // above and below the trunk, either side of the branch, and one inside the notch between them
+    const pads8: P[] = [[-20, 7], [-4, 12], [9, 9], [19, 11], [-20, -9], [2, -13], [17, -8], [-14, -16]]
+    const free = plan(withGnd(pads8, six, 2), freePins())
+    expect(free.joins!.GND!.length).toBe(7)
+    const p2 = withGnd(pads8, six, 2)
+    const rowY = (n: string) => ((free.order.length - 1) / 2 - [...free.order].reverse().indexOf(n)) * 1.27
+    p2.obstacles.forEach((o: any) => { if (o.center.x === 30 && o.connectedTo[0]) o.center.y = rowY(o.connectedTo[0]) })
+    p2.connections.forEach((c: any) => { c.pointsToConnect[c.pointsToConnect.length - 1].y = rowY(c.name) })
+    const routed = solve(p2)
+    const gnd = routed.traces.filter((t: any) => t.connection_name === "GND")
+    expect(gnd.length).toBe(8) // the lane and seven joins
+    expect(routed.traces.filter((t: any) => t.connection_name !== "GND").length).toBe(6)
+    expect(minGap(routed.traces)).toBeGreaterThan(0.15)
+    // every GND pad is touched, and the net is one piece: traces touch each other (within a width) or a common GND pad
+    for (const [x, y] of pads8) expect(gnd.some((t: any) => t.route.some((r: any) => Math.hypot(r.x - x, r.y - y) < 1e-6))).toBe(true)
+    const parent = gnd.map((_: any, i: number) => i)
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)))
+    const segs = gnd.map((t: any) => (t.route as any[]).slice(1).map((b, i) => [t.route[i], b]))
+    gnd.forEach((_: any, i: number) => gnd.forEach((__: any, k: number) => {
+      if (i < k && segs[i].some(([a, b]: any) => segs[k].some(([c, d]: any) => segSegDist(a, b, c, d) <= 0.2 + 1e-6))) parent[find(i)] = find(k)
+    }))
+    for (const [x, y] of pads8) {
+      const on = gnd.map((_: any, i: number) => i).filter((i: number) => gnd[i].route.some((r: any) => Math.abs(r.x - x) <= 0.75 && Math.abs(r.y - y) <= 0.3))
+      for (const i of on) parent[find(i)] = find(on[0]!)
+    }
+    expect(new Set(gnd.map((_: any, i: number) => find(i))).size).toBe(1)
+  })
+
   test("a pad boxed in by another net's pads → TREE_NO_ROUTE naming the net", () => {
     const boxed = withGnd([...gnd, [20, 15]], lines)
-    // a foreign pad ring around [20, 15]
-    for (const d of [[-1.4, 0], [1.4, 0], [0, -1.2], [0, 1.2]]) boxed.obstacles.push(pad("other", [20 + d[0]!, 15 + d[1]!]) as any)
+    // a closed frame of foreign pads around [20, 15] (no way out between them at the clearance)
+    for (const [dx, dy, w, h] of [[-1.4, 0, 0.6, 2.2], [1.4, 0, 0.6, 2.2], [0, -1, 3.4, 0.6], [0, 1, 3.4, 0.6]] as const) boxed.obstacles.push({ ...pad("other", [20 + dx, 15 + dy]), width: w, height: h } as any)
     const err = errorOf(() => plan(boxed, freePins()))
     expect(err?.code).toBe("TREE_NO_ROUTE")
     expect(err?.at).toBe("GND")
