@@ -4,10 +4,10 @@ import { p1Board, P1_LINES } from "./p1"
 
 type Problem = { views?: Record<string, any>; lines: string[]; phases: (mk: (i: number, bundles: BundleConfig[]) => any) => any; board: (phases: any) => any }
 const P1_BUNDLE: BundleConfig = {
-  bus: "CTRL1", entry: "taps", tree: "auto", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: "10mm",
+  bus: "CTRL1", entry: "taps", tree: "auto", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "10mm",
   // Up the strip's left from the fader top (the wiper joins there) to the breakout row.
   path: [{ x: -8.95, y: 20 }, { x: -8.95, y: 57 }],
-  ...(process.env.PINS ? { tree: { pins: process.env.PINS } as any } : {}),
+  tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
 }
 export const problems: Record<string, Problem> = {
   p1: { lines: P1_LINES, phases: (mk) => mk(0, [P1_BUNDLE]), board: p1Board },
@@ -70,7 +70,7 @@ problems.p5 = {
   lines: P5_LINES,
   phases: (mk) => mk(0, [{
     bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "12mm",
-    tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.MERGE ? { merge: +process.env.MERGE } : {}), bendCost: process.env.BEND ?? "5mm", ...(process.env.QUICK ? { thorough: false } : {}) } as any,
+    tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), ...(process.env.MERGE ? { merge: +process.env.MERGE } : {}), bendCost: process.env.BEND ?? "5mm", ...(process.env.QUICK ? { thorough: false } : {}), ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
     // Up the middle between the two strips, from the fader tops to the breakout row.
     path: [{ x: BO5.x, y: -10 }, { x: BO5.x, y: BO5.y }],
   }]),
@@ -79,6 +79,7 @@ problems.p5 = {
 }
 
 import { p6Board, P6_LINES, BO as BO6, RUN_Y as RUN6, GAP_X as GAP6 } from "./p6"
+import { CH_X as CH6 } from "./mech"
 problems.p6 = {
   lines: P6_LINES,
   phases: (mk) => mk(0, [{
@@ -86,8 +87,22 @@ problems.p6 = {
     tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), bendCost: process.env.BEND ?? "5mm", ...(process.env.PLANNER ? { planner: process.env.PLANNER } : {}) } as any,
     // Up between strips 1|2 to the run across the top, along it to the centre, up into the breakout row;
     // strips 3|4 come up their own gap and along the run from the right.
-    path: [{ x: GAP6[0]!, y: -10 }, { x: GAP6[0]!, y: RUN6 }, { x: BO6.x, y: RUN6 }, { x: BO6.x, y: BO6.y }],
-    branches: [[{ x: GAP6[1]!, y: -10 }, { x: GAP6[1]!, y: RUN6 }, { x: BO6.x, y: RUN6 }]],
+    ...(process.env.PLANNER === "guides"
+      ? {
+          // Guides planner: a plain tree. A short trunk up to the row, a run each way over the encoders,
+          // the two pair gaps feeding the runs.
+          path: [{ x: BO6.x, y: RUN6 - 3 }, { x: BO6.x, y: BO6.y }],
+          branches: [
+            [{ x: CH6[0]! - 6, y: RUN6 }, { x: BO6.x, y: RUN6 }],
+            [{ x: CH6[3]! + 6, y: RUN6 }, { x: BO6.x, y: RUN6 }],
+            [{ x: GAP6[0]!, y: -10 }, { x: GAP6[0]!, y: RUN6 }],
+            [{ x: GAP6[1]!, y: -10 }, { x: GAP6[1]!, y: RUN6 }],
+          ],
+        }
+      : {
+          path: [{ x: GAP6[0]!, y: -10 }, { x: GAP6[0]!, y: RUN6 }, { x: BO6.x, y: RUN6 }, { x: BO6.x, y: BO6.y }],
+          branches: [[{ x: GAP6[1]!, y: -10 }, { x: GAP6[1]!, y: RUN6 }, { x: BO6.x, y: RUN6 }]],
+        }),
   }]),
   board: (ph) => p6Board(ph),
   views: { 0: { minX: -76, minY: -16, maxX: 16, maxY: 42 } },
