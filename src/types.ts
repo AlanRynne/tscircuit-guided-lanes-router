@@ -100,7 +100,7 @@ export interface BundleConfig {
   /** Centerline in absolute board mm. Defaults to a straight line between the two pad-group centres. */
   path?: Pt[]
   layer?: string
-  /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. */
+  /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. Left unset, the guides planner retries wider (14, 20, 30 mm) on TREE_NO_ROUTE before falling back to search; set explicitly, it is never widened. */
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
   order?: "auto" | string[]
@@ -252,8 +252,8 @@ export interface BundleReport {
   /** Length of the longest single line. */
   longestLine: number
   warnings: string[]
-  /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. */
-  tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number }
+  /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. `maxUncoupledUsed` (guides planner only) is the `maxUncoupled` in mm the plan was made with: wider than the default 5 mm when a bus that left `maxUncoupled` unset needed the planner's retry ladder (14, 20, 30 mm). Absent for the search planner. */
+  tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number; maxUncoupledUsed?: number }
 }
 
 export interface GuidedLanesReport {

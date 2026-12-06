@@ -49,6 +49,8 @@ import type {
 /* ------------------------------------------------------------------ */
 
 export const DEFAULT_MAX_UNCOUPLED = 5
+/** Wider `maxUncoupled` values (mm) the guides planner retries with, in order, when the bus left it unset and the default gave TREE_NO_ROUTE. */
+export const MAX_UNCOUPLED_LADDER = [14, 20, 30]
 export const DEFAULT_CLEARANCE = 0.15
 export const BUMP_MAX_DISTANCE_FROM_BEND = 15
 /** Each bump adds 2h(√2 − 1) ≈ 0.83·h of length. */
@@ -618,12 +620,24 @@ const viaCfg = (v?: Record<string, Pt>) => (v ? { vias: [] as Pt[][], plannedVia
  */
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
   const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
-  if (explicit || cfg.vias === "auto") return planForWith(ctx, cfg, rb, entry, index, explicit ?? "search")
+  if (cfg.vias === "auto" || (explicit && explicit !== "guides")) return planForWith(ctx, cfg, rb, entry, index, explicit ?? "search")
+  const guides = (c: BundleConfig, r: ResolvedBundle): TreePlan => ({ ...planForWith(ctx, c, r, entry, index, "guides"), maxUncoupledUsed: r.maxUncoupled })
+  const miss = (e: unknown) => e instanceof GuidedLanesError && (e.code === "TREE_NO_ROUTE" || e.code === "LANE_ORDER_MISMATCH")
   try {
-    return planForWith(ctx, cfg, rb, entry, index, "guides")
+    return guides(cfg, rb)
   } catch (e) {
-    if (e instanceof GuidedLanesError && (e.code === "TREE_NO_ROUTE" || e.code === "LANE_ORDER_MISMATCH")) return planForWith(ctx, cfg, rb, entry, index, "search")
-    throw e
+    if (!miss(e)) throw e
+    // maxUncoupled left at its default on a bus: try wider stubs (a short, fixed ladder) before giving up on guides.
+    if ((e as GuidedLanesError).code === "TREE_NO_ROUTE" && rb.kind === "bus" && cfg.maxUncoupled === undefined)
+      for (const mm of MAX_UNCOUPLED_LADDER)
+        if (mm > rb.maxUncoupled)
+          try {
+            return guides({ ...cfg, maxUncoupled: mm }, { ...rb, maxUncoupled: mm })
+          } catch (e2) {
+            if (!miss(e2)) throw e2
+          }
+    if (explicit) throw e
+    return planForWith(ctx, cfg, rb, entry, index, "search")
   }
 }
 
@@ -1101,9 +1115,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const joins = plan.joins ?? {}
     const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
     const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-    const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
+    const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
     const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds } } }
+    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
   }
   const N = rb.connections.length
   const w = rb.width

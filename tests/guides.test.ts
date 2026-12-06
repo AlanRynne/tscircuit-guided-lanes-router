@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 import { pointSegDist, segSegDist } from "../src/geometry"
+import { MAX_UNCOUPLED_LADDER } from "../src/router"
 import { checkTree } from "./helpers/plan"
 
 /**
@@ -381,5 +382,37 @@ describe("guides planner: a net with several pads is one lane", () => {
     const err = errorOf(() => plan(boxed, freePins()))
     expect(err?.code).toBe("TREE_NO_ROUTE")
     expect(err?.at).toBe("GND")
+  })
+})
+
+describe("guides planner: widening an unset maxUncoupled", () => {
+  // One pad 12 mm under the trunk: out of reach at the default 5 mm, in reach at 14 mm.
+  const Z: Start = { name: "z", at: [5, -12] }
+  const auto = (extra: Partial<BundleConfig> = {}): BundleConfig => ({ bus: "BUS", path: trunk, entry: "taps", tree: { pins: "free" } as any, ...extra })
+
+  test("unset: guides retries wider and is still the planner used", () => {
+    const t = plan(board([Z]), auto())
+    expect(t.maxUncoupledUsed).toBe(14)
+    expect(t.tapPoints.z).toEqual({ x: 5, y: 0 })
+  })
+
+  test("unset: the routed bundle reports the widened value", () => {
+    const r = solveGuidedLanes(board([Z]), { bundles: [auto({ tree: "auto" })] })
+    expect(r.report.bundles[0]!.tree?.maxUncoupledUsed).toBe(14)
+  })
+
+  test("explicit maxUncoupled is never widened", () => {
+    const c = auto({ maxUncoupled: "5mm" })
+    expect(errorOf(() => plan(board([Z]), { ...c, tree: { planner: "guides", pins: "free" } as any }))?.code).toBe("TREE_NO_ROUTE")
+    // Default planner: falls back to search as before, never to a widened guides plan.
+    let used: number | undefined = -1
+    const err = errorOf(() => (used = plan(board([Z]), c).maxUncoupledUsed))
+    expect(err !== undefined || used === undefined).toBe(true)
+  })
+
+  test("the ladder is short and ascending", () => {
+    expect(MAX_UNCOUPLED_LADDER.length).toBeLessThanOrEqual(3)
+    expect([...MAX_UNCOUPLED_LADDER].sort((a, b) => a - b)).toEqual(MAX_UNCOUPLED_LADDER)
+    expect(MAX_UNCOUPLED_LADDER[0]).toBeGreaterThan(5)
   })
 })
