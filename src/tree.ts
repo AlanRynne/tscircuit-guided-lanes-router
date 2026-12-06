@@ -222,7 +222,28 @@ interface Line {
 }
 
 
+/**
+ * A corner needs room for the lanes it will carry. Sized for every lane (the trunk's corners are cut for
+ * all of them, and the outer lane swings out at a cut) the tree is safe for stage 1 but can be much dearer
+ * where a branch has to dogleg through narrow gaps: its corners carry only the lines that join it, at
+ * most the lines not yet in the tree. Plan both ways; the per-run sizing is taken only when it saves
+ * enough to be worth the risk (a branch's corner that later becomes part of the trunk), and when it
+ * finds no tree, or one stage 1 refuses, the all-lanes tree stands.
+ */
 export function planTree(P: TreeProblem): TreePlan {
+  const strict = planTreeWith(P, false)
+  // Planning twice doubles the time, so only a free plan (a fixed-pin plan is judged by stage 1) looks for the lean tree.
+  if (P.starts.length < 3 || P.endOrder) return strict
+  try {
+    const lean = planTreeWith(P, true)
+    if (lean.cost < strict.cost * 0.85) return lean
+  } catch (err) {
+    if (!(err instanceof TreePlanError)) throw err
+  }
+  return strict
+}
+
+function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const { width: w, pitch: p, clearance: clr, step: h } = P
   const N = P.starts.length
   const alpha = 1 - Math.min(1, Math.max(0, P.merge))
@@ -684,7 +705,12 @@ export function planTree(P: TreeProblem): TreePlan {
     // Stage 1 cuts every corner of the trunk for all its lanes, and the outer lane swings out at a cut,
     // so a corner needs the room for them (a free plan that turns closer to an obstacle than that is a
     // tree stage 1 refuses, whatever the pins). Look for a way whose corners have it, then for any way.
-    for (const lanes of N > 1 ? [N, 1] : [1]) {
+    // Only the lanes a corner will carry count (see planTree), not the whole bundle.
+    // A new run's corners carry its own line and whatever joins it later, at most the lines not yet in
+    // the tree (the first line, which becomes the trunk, needs all N lanes; the last one, only its own).
+    const unplaced = lines.reduce((c, L, i) => c + (i !== si && !L ? 1 : 0), 0)
+    const carried = perChain ? Math.min(N, 1 + unplaced) : N
+    for (const lanes of carried > 1 ? [carried, 1] : [1]) {
       cornerLanes = lanes
       for (const k of sizes) {
         runFor = P.minRun(k)
