@@ -28,7 +28,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
-import { LayerIndex, obstacleIndex, segBox, traceIndex, type TraceSeg } from "./spatial"
+import { LayerIndex, obstacleIndex, obstacleShapeOf, segBox, traceIndex, type TraceSeg } from "./spatial"
 import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
@@ -177,13 +177,7 @@ const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, 
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 
-export const obstacleShape = (o: SrjObstacle): RectShape => ({
-  center: o.center,
-  width: o.width,
-  height: o.height,
-  rotation: o.ccwRotationDegrees ?? 0,
-  circle: o.shape === "circle",
-})
+export const obstacleShape = obstacleShapeOf
 
 const padHalfExtent = (pad: Pad, e: Pt) => {
   if (!pad.shape) return 0
