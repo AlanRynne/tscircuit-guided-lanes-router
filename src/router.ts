@@ -115,10 +115,11 @@ interface Tap {
   k: number
   s: number
   lat: number
-  /** Where the bundle-layer stub starts: the via, or the pad. */
+  /** Where the bundle-layer stub starts: the last via, or the pad. */
   T: Pt
-  via?: Pt
-  viaLayer: string
+  /** The vias from the pad to T, in order, and the layer of each run into them (pad → vias[0] first). */
+  vias: Pt[]
+  runLayers: string[]
   viaD: number
   viaHole: number
 }
@@ -594,20 +595,30 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const viaD = parseLength(cfg.viaDiameter ?? 0.6, "viaDiameter")
     const viaHole = parseLength(cfg.viaHoleDiameter ?? 0.3, "viaHoleDiameter")
     const viaLayer = cfg.viaLayer ?? (rb.layer === "top" ? "bottom" : "top")
-    const viaFor = new Map<string, Pt>()
-    ;(cfg.vias ?? []).forEach((v, vi) => {
-      const lane = lanes.reduce((m, l) => (dist(l.start.pos, v) < dist(m.start.pos, v) ? l : m))
-      const at = `via ${vi} ${fmt(v)}`
+    // Each via (or chain of vias) belongs to the start pad nearest its first via. Runs alternate layers,
+    // ending on viaLayer into the last via, which changes onto the bundle layer.
+    const viaFor = new Map<string, { vias: Pt[]; runLayers: string[] }>()
+    ;(cfg.vias ?? []).forEach((entry, vi) => {
+      const chain = Array.isArray(entry) ? entry : [entry]
+      if (!chain.length) return
+      const lane = lanes.reduce((m, l) => (dist(l.start.pos, chain[0]!) < dist(m.start.pos, chain[0]!) ? l : m))
+      const at = `via ${vi} ${fmt(chain[0]!)}`
       if (viaFor.has(lane.conn.name)) fail("MULTI_DROP_NET", rb, `two vias are nearest to ${lane.start.label}`, at)
-      if (!lane.start.layers.includes(viaLayer)) fail("LAYER_MISMATCH", rb, `pad ${lane.start.label} isn't on ${viaLayer}, so it can't reach its via`, at)
-      if (dist(v, lane.start.pos) > 1e-6 && !isMultipleOf45(dir(lane.start.pos, v), 1e-3))
-        fail("UNSUPPORTED_ANGLE", rb, `the run from ${lane.start.label} to its via isn't at a multiple of 45°`, at)
-      viaFor.set(lane.conn.name, v)
+      const runLayers = chain.map((_, i) => ((chain.length - 1 - i) % 2 === 0 ? viaLayer : rb.layer))
+      if (!lane.start.layers.includes(runLayers[0]!))
+        fail("LAYER_MISMATCH", rb, `pad ${lane.start.label} isn't on ${runLayers[0]}, so it can't reach its ${chain.length > 1 ? "first " : ""}via`, at)
+      ;[lane.start.pos, ...chain].forEach((a, i) => {
+        const b = chain[i]
+        if (b && dist(a, b) > 1e-6 && !isMultipleOf45(dir(a, b), 1e-3))
+          fail("UNSUPPORTED_ANGLE", rb, `the run from ${i === 0 ? lane.start.label : `via ${i - 1}`} to via ${i} isn't at a multiple of 45°`, at)
+      })
+      viaFor.set(lane.conn.name, { vias: chain, runLayers })
     })
     const cum = [0]
     for (let k = 1; k < centerline.length; k++) cum.push(cum[k - 1]! + dist(centerline[k - 1]!, centerline[k]!))
     for (const l of lanes) {
-      const via = viaFor.get(l.conn.name)
+      const chain = viaFor.get(l.conn.name) ?? { vias: [], runLayers: [] }
+      const via = chain.vias[chain.vias.length - 1]
       const T = via ?? l.start.pos
       let best: Tap | undefined
       for (let k = 0; k < centerline.length - 1; k++) {
@@ -616,7 +627,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         const t = dot(sub(T, C), u)
         const lat = dot(sub(T, C), perpLeft(u))
         if (t < -1e-9 || t > dist(C, centerline[k + 1]!) + 1e-9 || Math.abs(lat) < 1e-6) continue
-        if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, via, viaLayer, viaD, viaHole }
+        if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, ...chain, viaD, viaHole }
       }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
       tapOf.set(l.conn.name, best!)
@@ -689,13 +700,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const n = perpLeft(u)
       const qLat = dot(sub(tap.T, S), n)
       const e = mul(n, -Math.sign(qLat))
-      const half = tap.via ? tap.viaD / 2 : padHalfExtent(lane.start, e)
+      const half = tap.vias.length ? tap.viaD / 2 : padHalfExtent(lane.start, e)
       const jog = Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       if (qLat * Math.sign(tap.lat) <= 0 || Math.abs(qLat) < half + lmin + jog - 1e-9)
         fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at)
       const st = buildStub(tap.T, e, S, u, Math.abs(qLat) - jog, rb, at)
-      if (tap.via) st.pts.unshift(lane.start.pos)
+      st.pts.unshift(lane.start.pos, ...tap.vias.slice(0, -1))
       const segLen = dist(S, core[k + 1]!)
       const last = k + 1 === core.length - 1
       const eStub = mk(lane.end, endGroup, core[core.length - 1]!, uN, "end")
@@ -785,7 +796,10 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Full lane polylines: raw (stub and lane pieces kept apart, for copper roles) and cleaned (for output).
   const rawPts = built.map((x) => [...x.sStub.pts, ...x.core.slice(1, -1), ...x.eStub.pts.slice().reverse()])
   // A via is a vertex of its own: the run to it and the run from it are on different layers.
-  const lanesPts = rawPts.map((pts, li) => (built[li]!.tap?.via ? [pts[0]!, ...removeCollinear(pts.slice(1))] : removeCollinear(pts)))
+  const lanesPts = rawPts.map((pts, li) => {
+    const m = built[li]!.tap?.vias.length ?? 0
+    return [...pts.slice(0, m), ...removeCollinear(pts.slice(m))]
+  })
 
   // Final segment-length check (skip segments that lie inside the lane's own pads).
   lanesPts.forEach((pts, li) => {
@@ -809,13 +823,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     let s0 = 0
     for (let s = 0; s < pts.length - 1; s++) {
       const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
-      const layer = s === 0 && x.tap?.via ? x.tap.viaLayer : rb.layer
+      const layer = x.tap?.runLayers[s] ?? rb.layer
       copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
       s0 += dist(pts[s]!, pts[s + 1]!)
     }
-    if (x.tap?.via)
-      for (const layer of [x.tap.viaLayer, rb.layer])
-        copper.push({ a: x.tap.via, b: x.tap.via, width: x.tap.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
+    for (const v of x.tap?.vias ?? [])
+      for (const layer of ["top", "bottom"])
+        copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
     for (const [group, term] of [[x.lane.startPads, x.lane.start], [x.lane.endPads, x.lane.end]] as const)
       for (const extra of group)
         if (extra !== term) {
@@ -839,14 +853,20 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const name = built[li]!.name
     const tap = built[li]!.tap
     const t = toTrace(`${name}_guided_0`, name, pts, w, rb.layer)
-    if (tap?.via) {
-      const v = tap.via
-      ;(t.route[0] as SrjWire).layer = tap.viaLayer
-      t.route.splice(1, 1,
-        { route_type: "wire", x: v.x, y: v.y, width: w, layer: tap.viaLayer },
-        { route_type: "via", x: v.x, y: v.y, from_layer: tap.viaLayer, to_layer: rb.layer, via_diameter: tap.viaD, via_hole_diameter: tap.viaHole },
-        { route_type: "wire", x: v.x, y: v.y, width: w, layer: rb.layer },
-      )
+    if (tap?.vias.length) {
+      // pts[0] is the pad and pts[1..m] the vias: each run ends at a via, which changes layer.
+      const m = tap.vias.length
+      const layerAt = (i: number) => (i < m ? tap.runLayers[i]! : rb.layer)
+      const route: SrjTrace["route"] = [{ route_type: "wire", x: pts[0]!.x, y: pts[0]!.y, width: w, layer: layerAt(0) }]
+      tap.vias.forEach((v, i) => {
+        route.push(
+          { route_type: "wire", x: v.x, y: v.y, width: w, layer: layerAt(i) },
+          { route_type: "via", x: v.x, y: v.y, from_layer: layerAt(i), to_layer: layerAt(i + 1), via_diameter: tap.viaD, via_hole_diameter: tap.viaHole },
+          { route_type: "wire", x: v.x, y: v.y, width: w, layer: layerAt(i + 1) },
+        )
+      })
+      for (const q of pts.slice(m + 1)) route.push({ route_type: "wire", x: q.x, y: q.y, width: w, layer: rb.layer })
+      t.route = route
     }
     traces.push(t)
   })

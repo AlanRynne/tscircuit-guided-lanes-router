@@ -1,4 +1,4 @@
-import { matrixFixture, matrixTopRightFixture } from "./matrix"
+import { matrixFixture, matrixGapFixture, matrixTopRightFixture } from "./matrix"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, type Fixture } from "./lib"
 
 /**
@@ -250,6 +250,6 @@ export const integrationFixtures: Fixture[] = [
   },
 ]
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture)
 
 export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures]

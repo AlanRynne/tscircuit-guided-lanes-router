@@ -114,10 +114,12 @@ export interface BundleConfig {
   entry?: "direct" | "fanout" | "taps"
   /**
    * Taps only: via positions. A start pad with a via runs to it on `viaLayer`, changes layer there,
-   * and joins its lane from the via. Each via belongs to the nearest start pad.
+   * and joins its lane from the via. An entry may be a chain of vias: the runs alternate layers,
+   * ending on `viaLayer` into the last via (e.g. an SMD pad on top → via → bottom → via → top).
+   * Each via or chain belongs to the start pad nearest its first via.
    */
-  vias?: Pt[]
-  /** Layer between a pad and its via. Default: the other outer layer. */
+  vias?: (Pt | Pt[])[]
+  /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
   /** Via pad diameter. Default 0.6 mm. */
   viaDiameter?: Length

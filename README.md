@@ -69,6 +69,8 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 `examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom, each column coming up through a via above the keyboard. With the MCU below the right edge (`MATRIX`), one bundle collects the columns along the top and the rows down the right edge. With the MCU at the top right (`MATRIX-TR`), the columns and rows arrive from different directions, so each gets its own bundle into its own group of pins.
 
+With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via on their column line, row 1 drops in from above, and rows 2–4 take a chain of two vias (down to the bottom layer beside the keyboard, up the bottom layer, back up to top). A `vias` entry may be such a chain; its runs alternate layers.
+
 A bundle collects lines only along one path heading towards its end; it can't merge two arms that meet at a corner. Lines arriving from different directions need one bundle each.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
@@ -121,7 +123,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 77 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 80 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

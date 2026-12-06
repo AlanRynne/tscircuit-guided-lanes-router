@@ -209,6 +209,16 @@ describe("taps: lanes that join along the path, with vias", () => {
     expect(r.slice(3).every((q) => q.layer === "top")).toBe(true)
   })
 
+  test("a chain of vias: an SMD pad drops to the bottom, runs there, and comes back up", () => {
+    const vias = [[{ x: -20, y: -9 }, { x: -20, y: -3 }]]
+    const moved = lanes.map((l, k) => (k === 0 ? { ...l, pads: [[-20, -9.5], l.pads[1]!] as [number, number][] } : l))
+    const { traces } = solve(srj({ lanes: moved, buses: bus(moved.map((l) => l.name)) }), [{ bus: "BUS", path: tapPath, entry: "taps", vias, maxUncoupled: "15mm" }])
+    const r = traces.find((t) => t.connection_name === "t0")!.route as any[]
+    expect(r.filter((q) => q.route_type === "via").map((q) => `${q.from_layer}>${q.to_layer}`)).toEqual(["top>bottom", "bottom>top"])
+    expect(r[0]).toMatchObject({ layer: "top", y: -9.5 })
+    expect(r.find((q) => q.route_type === "wire" && q.layer === "bottom")).toBeDefined()
+  })
+
   test("a via on an SMD pad's lane → LAYER_MISMATCH; a pad beside no straight → TAP_OFF_PATH", () => {
     const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
     expect(codeOf(() => solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias: [{ x: -20, y: -3 }], maxUncoupled: "10mm" }]))).toBe("LAYER_MISMATCH")

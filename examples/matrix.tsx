@@ -100,17 +100,50 @@ const straightLinks = async (srj: any) => {
  *   pins 5–8, one bundle tucked under the other.
  * Within a bundle, lines join in order along its path; the first to join runs farthest from the pads.
  */
-type Corner = "bottom-right" | "top-right"
+type Corner = "bottom-right" | "top-right" | "gap"
 interface MatrixBundle {
   bus: string
   /** U1 pin order, pin 1 first. */
   members: string[]
   path: { x: number; y: number }[]
-  vias?: { x: number; y: number }[]
+  vias?: ({ x: number; y: number } | { x: number; y: number }[])[]
+  maxUncoupled?: string
 }
 const COL_NAMES = Array.from({ length: COLS }, (_, c) => `COL${c + 1}`)
 const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
-const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBundle[] }> = {
+/**
+ * "gap": everything collected between the first and second rows of keys, into U1 on the right.
+ * - Columns already cross the gap on the bottom layer: each gets a via on its column line, just below
+ *   the bundle, and rises into it (the lane starts at the row-2 switch, so its short bottom run lies
+ *   along the column link it belongs to).
+ * - Row 1 sits just above the gap and drops straight into the bundle from above.
+ * - Rows 2–4 leave their last diode on top, drop through a via just right of the keyboard, run up the
+ *   bottom layer to the gap and come back up through a second via.
+ */
+const GAP_Y = 19
+const GAP_VIA_Y = 15.6
+const gapRowX = (r: number) => 2.5 + (r - 1) * 1.27
+const rowY = (r: number) => sy(r) - 4.5 - 0.825 // the row line, through each diode's pin 2 (0603 pins sit 0.825 mm off centre)
+
+const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBundle[]; colStartRow?: number }> = {
+  gap: {
+    u1: { x: 36, y: GAP_Y },
+    colStartRow: 1,
+    bundles: [
+      {
+        bus: "MATRIX",
+        // North to south at U1: row 1 (joins from above), then the right-hand joiners in joining order.
+        members: ["ROW1", ...COL_NAMES, "ROW2", "ROW3", "ROW4"],
+        path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
+        vias: [
+          ...Array.from({ length: COLS }, (_, c) => ({ x: sx(c) + PIN1.x, y: GAP_VIA_Y })),
+          ...[1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_VIA_Y }]),
+        ],
+        // Row 4 runs ~55 mm up the right edge before it joins.
+        maxUncoupled: "60mm",
+      },
+    ],
+  },
   "bottom-right": {
     u1: { x: 36, y: -44 },
     bundles: [
@@ -138,13 +171,13 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
   const pin = (n: string) => order.indexOf(n) + 1
   const from = (n: string) => {
     const i = Number(n.slice(3)) - 1
-    return n.startsWith("COL") ? `.SW${k(0, i)} > .pin1` : `.D${k(i, COLS - 1)} > .pin2`
+    return n.startsWith("COL") ? `.SW${k(L.colStartRow ?? 0, i)} > .pin1` : `.D${k(i, COLS - 1)} > .pin2`
   }
   const links = order.map((n) => <trace key={n} name={`L_${n}`} from={from(n)} to={`.U1 > .pin${pin(n)}`} routingPhaseIndex={1} />)
   return {
     id,
     title: `4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU (${corner})`,
-    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: "20mm", path: b.path })),
+    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: b.maxUncoupled ?? "20mm", path: b.path })),
     board: (phase) => (
       <board width="170mm" height="110mm">
         <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks} />
@@ -162,3 +195,4 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
 
 export const matrixFixture = makeMatrixFixture("MATRIX", "bottom-right")
 export const matrixTopRightFixture = makeMatrixFixture("MATRIX-TR", "top-right")
+export const matrixGapFixture = makeMatrixFixture("MATRIX-GAP", "gap")
