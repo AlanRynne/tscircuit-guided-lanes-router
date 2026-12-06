@@ -52,6 +52,16 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     extra: (s) => reportLine(s, "D3"),
   },
   {
+    id: "corners",
+    title: "Any angle and arc corners",
+    text: `<code>geometry: "any-angle"</code> lets the path run in any direction (a turn is still at most 90°; a turn over 45° is cut into two halves). <code>corners: "arc"</code> rounds every corner into concentric arcs, one per lane, so the pitch stays exact through the bend; Circuit JSON has no arcs, so each is drawn as short chords within <code>maxChordError</code> (0.01 mm) of the true arc. tscircuit warns about long runs off the 45° grid (a style warning, counted under DRC here).`,
+    snippet: `{ bus: "BUS", geometry: "any-angle", corners: "arc",
+  path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 11.55 }, { x: 25, y: 11.55 }] }`,
+    shots: [["G14", ["guided", "default"]], ["G13", ["guided", "default"]]],
+    docs: [["corners-and-angles", "Corners and angles"]],
+    extra: (s) => reportLine(s, "G14"),
+  },
+  {
     id: "uncoupled",
     title: "Uncoupled length (maxUncoupled)",
     text: `The stub from a pad to the bundle counts as uncoupled. <code>maxUncoupled</code> bounds it for each end of a bus (5 mm by default); a path that ends too far from the pads fails with <code>UNCOUPLED_TOO_LONG</code> (<a href="examples.html#E7">E7</a>). Two-row headers lengthen the exit until the jog clears the other row, and that counts too.`,

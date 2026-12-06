@@ -37,3 +37,11 @@ Board rules (core 0.0.2506): the `<board>` record always carries tscircuit's def
 - **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.
 - **135° turns** in the path are refused as `UNSUPPORTED_ANGLE`; they would leave an acute corner.
 - **Multi-pad lanes (USB-C doubled pads)** are supported. Extra pads within max(3p, 2.5 mm) of a lane's end pad are joined to it with a straight link. Pads farther out raise `MULTI_DROP_NET`.
+
+## Any-angle and arc corners (Phase 2, brief D)
+
+- `geometry: "any-angle"` drops only the 45° check in `cleanPath`; the 90° turn limit stays. `chamferPath` cuts every turn over 45° (on a 45° path that is exactly the 90° turns, so 45° routes are unchanged bit for bit; the 90° case keeps the old `c0/√2` formula). `buildStub` and `padExitDirection` keep their old 45° code whenever both the lane and the pad exit are on the 45° grid, and use a general construction (exit along the pad axis, one jog at 45° to the lane) otherwise.
+- Arc corners are built on the centerline only (`arcCorners` in src/geometry.ts) as n equal chords, n chosen from the outermost lane's radius so every lane stays within `maxChordError`. Lanes are the usual mitred offsets of that polygon: each lane's chord k lies on a line square to the same radius, `R·cos(δ/2) ∓ d` from the centre, so neighbouring lanes are exactly a pitch apart through the arc. A lane's first and last chord can reach slightly past the tangent points (the mitre with the straight), which is why chords are recognised by direction (`isArcChord`: the line is square to a chord-middle radius) rather than by angle range.
+- Arc chords are exempt from L_min (Step 6 and the final check), counted as one bend in `report.bends`, and skipped when choosing the straight for pair bumps. tscircuit's DRC doesn't mind short segments; its `pcb_trace_style_warning` (runs over 5 mm off the 45° grid) is the only thing any-angle routes trigger, and the fixture tests accept exactly that warning for any-angle fixtures.
+- The site worker counts every routing-check entry as DRC, warnings included, so the gallery shows G11, G12 and G14 with tscircuit's 45° style warnings under DRC.
+

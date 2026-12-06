@@ -119,11 +119,11 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 ## How a bundle is routed
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
-2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45°, and turns sharper than 90° are refused.
+2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45° (any direction with `geometry: "any-angle"`), and turns sharper than 90° are refused.
 3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
-5. **Cut corners.** Each 90° bend becomes two 45° turns. The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm).
-6. **Check segment lengths.** Every lane segment must be at least L_min.
+5. **Cut corners.** Each 90° bend becomes two 45° turns (any turn θ over 45° becomes two of θ/2). The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm). With `corners: "arc"` each corner is a set of concentric arcs instead ([Corners and angles](#corners-and-angles)).
+6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
 8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads.
 9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
@@ -224,11 +224,13 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
-| `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° |
+| `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
 | `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | One layer per bundle; one outside the bus's `pcbAllowedLayers` is refused |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
-| `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
+| `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
+| `geometry` | `"45"` | `"any-angle"`: the path may run in any direction ([Corners and angles](#corners-and-angles)) |
+| `corners`, `cornerRadius`, `maxChordError` | `"chamfer"`, d_max + max(3w, L_min), 0.01 mm | `"arc"`: corners become concentric arcs of that centerline radius, drawn as chords within `maxChordError` of the true arc |
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given: the exits of a tscircuit `<fanout>` region (see [Starting from a fanout](#starting-from-a-fanout)). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
@@ -242,6 +244,26 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
+
+### Corners and angles
+
+By default the path runs at multiples of 45° and every 90° bend is cut into two 45° turns. Two options loosen that:
+
+```ts
+guidedLanes({
+  bundles: [{
+    bus: "BUS",
+    geometry: "any-angle",   // the path may run at 30°, 60°, any direction
+    corners: "arc",          // round every corner instead of cutting it
+    path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 11.55 }, { x: 25, y: 11.55 }],
+  }],
+})
+```
+
+- **`geometry: "any-angle"`.** Any segment direction is accepted; a turn may still be at most 90° (`UNSUPPORTED_ANGLE`). A turn θ over 45° is cut into two turns of θ/2 by the same `cornerLength` (the innermost lane's cut is c₀ − 2·tan(θ/4)·d_max); turns of 45° or less stay sharp, as on a 45° path. Lanes are offsets of straight segments, so the pitch stays exact. A pad turned off the 45° grid is left along its own axis, and stubs join their lane with one jog at 45° to it. tscircuit's routing checks warn about runs over 5 mm that aren't on the 45° grid (`pcb_trace_style_warning`, a warning, not a DRC error); with any-angle that is what you asked for.
+- **`corners: "arc"`.** Every corner of the path becomes an arc of radius `cornerRadius` (default d_max + max(3w, L_min), so the innermost lane's radius is max(3w, L_min)), tangent to both straights. Each lane's arc is concentric with it, so the pitch is exact through the bend, and the length difference between two lanes d apart is about θ·d (π/2·d ≈ 1.57·d at a 90° bend, against 1.66·d for a cut one). Circuit JSON traces have no arcs, so each arc is drawn as equal chords, as many as keep every lane within `maxChordError` (default 0.01 mm) of its true arc. Chords are exempt from the minimum segment length L_min; every straight still has to meet it. A radius that leaves the innermost lane a radius under its own width, or an arc that doesn't fit its straights, is `SEGMENT_TOO_SHORT`. Works with either `geometry`; the report gives `cornerRadius` and counts each arc corner as one bend. Branch corners, and the corner where a branch merges, stay cut. Pair bumps go on the first straight after the arc.
+
+Fixtures: G11 (30° bend), G12 (60° turn, cut into two 30° turns), G13 (90° bend with arcs), G14 (30° S-bend with arcs), D7 (a pair with an arc corner and bumps), E11 (radius too tight).
 
 ### Taps: collecting lines along the way
 

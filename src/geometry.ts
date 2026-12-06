@@ -158,3 +158,78 @@ export const removeCollinear = (pts: Pt[], tolDeg = 1e-6) => {
   }
   return out
 }
+
+/** One corner arc: its centre, the angle of its first tangent point, its signed sweep (radians) and radius. */
+export interface CornerArc {
+  center: Pt
+  start: number
+  sweep: number
+  radius: number
+  /** Chords it is drawn with. */
+  n: number
+}
+
+/**
+ * Round every corner of `pts` with a circular arc of radius `radius`, tangent to both straights, emitted
+ * as `n` equal chords. The chord count keeps a curve of radius `rMax` (the outermost lane of the bundle,
+ * offset from this one) within `chordError` of its arc. `used[i]` is how much of path segment i the arcs
+ * at its two ends take. Offsetting the result with `offsetPolyline` gives concentric polygons: each
+ * lane's chords sit `pitch` apart, so pitch stays exact through the bend.
+ */
+export function arcCorners(pts: Pt[], radius: number, rMax: number, chordError: number) {
+  const out: Pt[] = [pts[0]!]
+  const arcs: CornerArc[] = []
+  const used: number[] = new Array(pts.length - 1).fill(0)
+  const push = (q: Pt) => {
+    if (dist(out[out.length - 1]!, q) > 1e-9) out.push(q)
+  }
+  const cosHalf = Math.max(-1, Math.min(1, 1 - chordError / Math.max(rMax, EPS)))
+  const maxStep = Math.max(2 * Math.acos(cosHalf), 1e-3)
+  for (let i = 1; i < pts.length - 1; i++) {
+    const din = dir(pts[i - 1]!, pts[i]!)
+    const dout = dir(pts[i]!, pts[i + 1]!)
+    const turn = (turnDeg(din, dout) * Math.PI) / 180
+    if (Math.abs(turn) < 1e-9) {
+      push(pts[i]!)
+      continue
+    }
+    const t = radius * Math.tan(Math.abs(turn) / 2)
+    used[i - 1]! += t
+    used[i]! += t
+    const T1 = sub(pts[i]!, mul(din, t))
+    const center = add(T1, mul(perpLeft(din), Math.sign(turn) * radius))
+    const r0 = sub(T1, center)
+    const start = Math.atan2(r0.y, r0.x)
+    const n = Math.max(1, Math.ceil(Math.abs(turn) / maxStep - 1e-9))
+    push(T1)
+    for (let k = 1; k < n; k++) {
+      const a = start + (turn * k) / n
+      push(add(center, { x: radius * Math.cos(a), y: radius * Math.sin(a) }))
+    }
+    push(add(pts[i]!, mul(dout, t)))
+    arcs.push({ center, start, sweep: turn, radius, n })
+  }
+  push(pts[pts.length - 1]!)
+  return { pts: out, arcs, used }
+}
+
+/**
+ * True when segment a–b is a chord of one of `arcs`, or of a concentric offset of it up to `reach` away:
+ * its line is square to the radius through the middle of one of the arc's chords. (Offsetting keeps each
+ * chord's direction, though a lane's first and last chord may reach past the arc's tangent points.)
+ */
+export function isArcChord(a: Pt, b: Pt, arcs: CornerArc[], reach: number) {
+  if (dist(a, b) < 1e-9) return false
+  const u = dir(a, b)
+  return arcs.some((arc) => {
+    if ([a, b].some((q) => Math.abs(dist(q, arc.center) - arc.radius) > reach + 2 * arc.radius * Math.sin(Math.abs(arc.sweep) / arc.n / 2) + 1e-6)) return false
+    const rel = sub(a, arc.center)
+    const foot = sub(rel, mul(u, dot(rel, u)))
+    if (len(foot) < 1e-9) return false
+    let d = Math.atan2(foot.y, foot.x) - arc.start
+    while (d > Math.PI) d -= 2 * Math.PI
+    while (d < -Math.PI) d += 2 * Math.PI
+    const k = (d / arc.sweep) * arc.n - 0.5
+    return Math.abs(k - Math.round(k)) < 1e-6 && Math.round(k) >= 0 && Math.round(k) < arc.n
+  })
+}
