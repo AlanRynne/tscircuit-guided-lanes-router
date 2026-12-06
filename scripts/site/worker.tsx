@@ -53,7 +53,7 @@ const phase = (i: number, b: BundleConfig[]) => {
   if (kind === "mixer") bundles = b
   const props: any = { name: `lanes${i}`, phaseIndex: i }
   if (variant === "unrouted") props.algorithmFn = capture(noRouting)
-  else if (variant === "guided") props.algorithmFn = guidedLanes({ bundles: b, onReport: (r) => (report = r) })
+  else if (variant === "guided") props.algorithmFn = guidedLanes({ bundles: b, onReport: (r) => (report = r), circuit: c })
   return <autoroutingphase key={i} {...props} />
 }
 

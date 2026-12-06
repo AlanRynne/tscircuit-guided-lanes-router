@@ -207,8 +207,10 @@ export function exampleBlock(site: Site, r: Result, o: { headingLevel?: 2 | 3; e
     return `<section class="example" id="${e.key}"><header><h${h}><span class="id">${esc(e.key)}</span>${esc(e.title)}</h${h}></header><p class="fail">Could not be rendered: ${esc(r.error)}</p></section>`
   }
   const bundles = r.unrouted?.data?.bundles ?? []
-  const src = e.kind === "fixture" && e.id !== "MINIMAL" ? fixtureSource(e.id) : undefined
-  const files = e.kind === "mixer" ? ["mixer/problems.tsx", `mixer/${e.id}.tsx`] : [src?.file ?? "examples/fixtures.tsx", ...(e.id === "MINIMAL" ? ["examples/minimal.tsx"] : [`examples/${e.id}.circuit.tsx`])]
+  // Fixtures defined outside examples/fixtures.tsx, by the example file they mirror.
+  const own: Record<string, string> = { MINIMAL: "examples/minimal.tsx", KEYPAD: "examples/keypad.tsx", "KEYPAD-PLAIN": "examples/keypad.tsx" }
+  const src = e.kind === "fixture" && !own[e.id] ? fixtureSource(e.id) : undefined
+  const files = e.kind === "mixer" ? ["mixer/problems.tsx", `mixer/${e.id}.tsx`] : own[e.id] ? ["scripts/site/extra.tsx", own[e.id]!] : [src?.file ?? "examples/fixtures.tsx", `examples/${e.id}.circuit.tsx`]
   const links = files.map((f) => `<a href="${blob(f)}">${f}</a>`).join(", ")
   const envLine = Object.keys(e.env).length
     ? `<p class="note">Settings: ${Object.entries(e.env).map(([k, v]) => `<code>${k}=${esc(v)}</code>`).join(" ")}</p>`

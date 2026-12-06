@@ -95,9 +95,13 @@ export const mixerEntries: Entry[] = [
 
 export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = [
   {
-    name: "Minimal",
-    blurb: "The smallest working setup: a four-line bus between two headers, one bundle with a three-segment path.",
-    entries: fixtureEntries("Minimal", [{ id: "MINIMAL", title: "Minimal: a 4-line bus between two headers (examples/minimal.tsx)" }]),
+    name: "Getting started",
+    blurb: "The smallest working setup (a four-line bus between two headers), and a keypad whose header pin order comes from suggestPinOrder.",
+    entries: fixtureEntries("Getting started", [
+      { id: "MINIMAL", title: "Minimal: a 4-line bus between two headers (examples/minimal.tsx)" },
+      { id: "KEYPAD-PLAIN", title: "Keypad, header wired SW1…SW8 in plain order: refused, with the wiring to use", expect: "LANE_ORDER_MISMATCH" },
+      { id: "KEYPAD", title: "Keypad, header wired as suggestPinOrder says (examples/keypad.tsx)" },
+    ]),
   },
   { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
   { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },

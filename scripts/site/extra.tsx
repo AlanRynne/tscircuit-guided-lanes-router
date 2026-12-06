@@ -1,4 +1,5 @@
 import type { Fixture } from "../../examples/lib"
+import { KEYPAD_SUGGESTED, PLAIN_ORDER, keypadBoard, keypadBundle } from "../../examples/keypad"
 
 /** examples/minimal.tsx as a fixture, so the site can render and compare it like the others. */
 const Header = ({ name, x, y }: { name: string; x: number; y: number }) => (
@@ -33,4 +34,18 @@ export const minimalFixture: Fixture = {
   ),
 }
 
-export const extraFixtures: Fixture[] = [minimalFixture]
+/** examples/keypad.tsx: the same keypad wired in plain order (refused, with the wiring to use) and as suggestPinOrder says. */
+export const keypadPlainFixture: Fixture = {
+  id: "KEYPAD-PLAIN",
+  title: "Keypad, header wired SW1…SW8 in plain order: the lines would cross, so it's refused with the wiring to use",
+  bundles: [keypadBundle],
+  board: (phase) => keypadBoard(PLAIN_ORDER, phase),
+}
+export const keypadFixture: Fixture = {
+  id: "KEYPAD",
+  title: "Keypad, header wired as suggestPinOrder says (examples/keypad.tsx)",
+  bundles: [keypadBundle],
+  board: (phase) => keypadBoard(KEYPAD_SUGGESTED, phase),
+}
+
+export const extraFixtures: Fixture[] = [minimalFixture, keypadPlainFixture, keypadFixture]

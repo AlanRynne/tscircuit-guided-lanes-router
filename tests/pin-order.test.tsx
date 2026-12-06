@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
 import { guidedLanes, nameTraces, suggestPinOrder, type GuidedLanesConfig } from "../src"
+import { KEYPAD_SUGGESTED } from "../examples/keypad"
 
 // A keypad: 2 rows x 4 switches (one signal pad each), wired to an 8-pin header on the right along a
 // trunk between the rows. J1's pin1 is at the top.
@@ -58,6 +59,8 @@ describe("suggestPinOrder", () => {
     const s = await suggestPinOrder(keypad(PLAIN), "KEYS")
     expect(s.wiring.map((w) => w.pin)).toEqual([...Array(8)].map((_, k) => `J1.pin${k + 1}`))
     expect(s.order).toEqual(s.wiring.map((w) => w.connection))
+    // examples/keypad.tsx and the site's KEYPAD board are wired with this order.
+    expect(s.order).toEqual(KEYPAD_SUGGESTED.map((n) => `L_${n}`))
     expect([...s.order].sort()).toEqual(PLAIN.map((n) => `L_${n}`).sort())
     const { errors, traces } = await render(() => keypad(s.order.map((n) => n.replace(/^L_/, ""))))
     expect(errors).toEqual([])

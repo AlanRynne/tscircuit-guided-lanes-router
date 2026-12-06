@@ -116,14 +116,27 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
   {
     id: "pins",
     title: "Fixed vs free pins, and suggestPinOrder",
-    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it, or you get <code>LANE_ORDER_MISMATCH</code>. When the pins are free (an MCU's GPIOs), ask the tree for its order with <code>pins: "free"</code>, and wire the part that way. The two trees below differ only in the first column; that difference is what fixed pins cost.`,
-    snippet: `bun run pin-order DIRECT-AUTO     # prints U1.pin1 L_K8, U1.pin2 L_K12, ...
+    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix shows what fixed pins cost: the two trees differ only in the first column.`,
+    snippet: `import { guidedLanes, suggestPinOrder } from "guided-lanes"
 
-// from code
-import { suggestPinOrder } from "guided-lanes"
-const { wiring } = await suggestPinOrder(board, "KEYS")   // plans with pins: "free"`,
-    shots: [["DIRECT-AUTO", ["guided"]], ["DIRECT-AUTO-SUGGESTED", ["guided"]]],
-    docs: [["tree-auto-the-router-finds-the-tree", "Pins"]],
+// 1. Ask for the order the tree delivers (your board, with its guidedLanes() phase).
+const { wiring, order } = await suggestPinOrder(board, "KEYS")
+// wiring: [{ pin: "J1.pin1", connection: "L_SW4" }, { pin: "J1.pin2", connection: "L_SW3" }, ...]
+
+// 2. Wire the header that way: trace order[k] goes to J1.pin(k+1).
+order.map((name, k) => <trace name={name} from={...} to={\`.J1 > .pin\${k + 1}\`} routingPhaseIndex={1} />)
+
+// Pass the circuit so errors name your traces (L_SW4) instead of tscircuit's ids.
+guidedLanes({ bundles, circuit })
+
+// In this repo, for a fixture:
+// bun run pin-order DIRECT-AUTO     # prints U1.pin1 L_K8, U1.pin2 L_K12, ...`,
+    shots: [["KEYPAD-PLAIN", ["ref", "default"]], ["KEYPAD", ["ref", "guided", "default"]], ["DIRECT-AUTO", ["guided"]], ["DIRECT-AUTO-SUGGESTED", ["guided"]]],
+    docs: [["getting-the-pin-order", "Getting the pin order"], ["tree-auto-the-router-finds-the-tree", "Pins"]],
+    extra: (site) => {
+      const msg = errorLine(site.get("KEYPAD-PLAIN").guided?.data)
+      return msg ? `<p class="note">What the router says for the plain wiring (<a href="examples.html#KEYPAD-PLAIN">KEYPAD-PLAIN</a>):</p><p class="errmsg">${esc(msg)}</p>` : ""
+    },
   },
   {
     id: "vias",
