@@ -1,0 +1,34 @@
+# Notes on the spec
+
+Background for contributors: what tscircuit core hands a routing phase, and where this package departs from the original spec.
+
+## M0 findings (tscircuit core 0.0.2506, props 0.0.748)
+
+Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
+
+| Question | Answer |
+| --- | --- |
+| Bus ID equals its JSX `name`? | Yes: `busId` and `name` both carry it |
+| Bus width and skew reach the router? | `traceWidth` and `maxLengthSkew`: yes. `pcbTraceSpacing`: **no** |
+| Pair data | `traceGap`, `maxUncoupledLength` and `lengthTolerance` (its `maxLengthSkew`): yes. **No pair name**, so pairs are picked by index |
+| Pair reaches the phase | Only if its traces carry `routingPhaseIndex` |
+| Separately declared traces on one net | Arrive as separate connections |
+| Traces joined through `net.X` | Don't reach a custom phase at all, so a multi-pad lane can't be produced from a board today |
+| Port selectors (`port_selector`) | Field exists, but was empty in every probe |
+| Through-hole pads | End point reports `top`; the obstacle lists `top` and `bottom` |
+| Earlier phases' copper | Arrives in `traces`, not `obstacles`; the router treats it as obstacles |
+| Router result cache | Disabled for custom `algorithmFn` phases (`custom_algorithm`), so a config-only change always reroutes |
+| Hook | Core awaits `algorithmFn(srj)`, calls `start()`, and waits for `complete` or `error`; `GenericLocalAutorouter` is exported from `@tscircuit/core` |
+| `bus_lanes` on the same boards | Straight 8-lane bus: spacing 0.64–1.90 mm, lanes split across both layers. Offset ends: lanes spread to 11.9 mm. Hole in the way: 2 DRC errors. Pair: constant 0.30 mm, zero skew |
+
+**Decision:** `bus_lanes` lanes are uneven and split, so this package uses its own exact-offset engine for buses, per the spec's M0 decision. `bus_lanes` routes pairs well, so guiding pairs is only worth it when you want to choose the path.
+
+## Departures from the spec
+
+- **Bump leg rule.** The spec caps bump height at 2 × gap *and* asks for each 45° leg to be at least 3 × width. A 45° leg is h·√2, so both can hold only when gap ≥ 1.06 × width, which rules out every stackup in the spec (0.25/0.15, 0.24/0.13). Legs are therefore held to the general minimum segment, L_min. The flat top keeps the 3 × width rule.
+- **Pairs by index.** The routing data carries no pair names. `pair: "USB"` works only when the phase holds one pair, and adds a warning to the report.
+- **Extra error codes:** `UNGUIDED_CONNECTION` (a connection in the phase belongs to no bundle, instead of being silently left unrouted), `PITCH_TOO_SMALL`, `LAYER_MISMATCH` and `MISSING_PAIR_GAP` (the spec says "Error: a pair needs a gap" without a code).
+- **Skew report.** Fan-in stubs add real pad-to-pad skew even on a straight bundle (G1: 1.67 mm). The report gives `skew` (pad to pad), `pathSkew` (along the guide path, the spec's "zero skew" for G1) and `localSkew`.
+- **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.
+- **135° turns** in the path are refused as `UNSUPPORTED_ANGLE`; they would leave an acute corner.
+- **Multi-pad lanes (USB-C doubled pads)** are supported. Extra pads within max(3p, 2.5 mm) of a lane's end pad are joined to it with a straight link. Pads farther out raise `MULTI_DROP_NET`.

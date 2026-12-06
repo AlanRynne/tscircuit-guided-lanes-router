@@ -2,7 +2,69 @@
 
 [Documentation site, examples and comparison with tscircuit's default autorouter](https://alanrynne.github.io/tscircuit-guided-lanes-router/)
 
-A routing phase for [tscircuit](https://tscircuit.com) that routes an N-trace bus, or a differential pair, along a path you draw. Lanes are held at an exact centre-to-centre pitch and kept together from end to end. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
+A routing phase for [tscircuit](https://tscircuit.com) that routes a bus, or a differential pair, along a path you draw. Every lane is held at an exact centre-to-centre pitch and kept together from end to end, with a bundle's lines collected from their pads into one tidy block. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
+
+## Why
+
+tscircuit's default router treats each net on its own. For a 32-line bus to one connector it finds *a* route, often tangled, and on large boards it can take minutes or time out. guided-lanes takes the opposite approach: **you draw the shape** (a trunk and branches), and it routes every line along it as parallel, evenly spaced lanes, with exact pitch, 45° corners, and every pad tapped onto the nearest guide.
+
+| Board (mixer, 4-layer) | Lines | guided-lanes | tscircuit default |
+| --- | --- | --- | --- |
+| p1, one strip | 6 | 175 mm, 16 bends | routes |
+| p5, two strips | 12 | 414 mm, 38 bends | routes (3 trace-width warnings) |
+| p6, four strips | 24 | 1254 mm, 164 bends, ~3 s | routes in ~80 s |
+| p7, four strips and a key column | 32 | 32/32, 0 DRC, ~10 s | times out after 200 s |
+
+The default router is often *shorter* on easy boards; guided-lanes trades a little length for parallel, predictable, groupable lanes, and for boards the default router can't finish. Every board is compared side by side, with the reference tree, on the [site](https://alanrynne.github.io/tscircuit-guided-lanes-router/compare.html).
+
+## Install
+
+```bash
+bun add github:AlanRynne/tscircuit-guided-lanes-router
+```
+
+Peer dependency: `@tscircuit/core`. Not on npm yet.
+
+## Quickstart
+
+A 4-line bus between two headers (`examples/minimal.tsx`, run it with `bun examples/minimal.tsx`):
+
+```tsx
+import { guidedLanes } from "guided-lanes"
+
+<autoroutingphase
+  name="lanes"
+  phaseIndex={1}
+  algorithmFn={guidedLanes({
+    bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }], pcbTraceSpacing: "0.4mm" }],
+  })}
+/>
+
+{[1, 2, 3, 4].map((k) => (
+  <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
+))}
+<bus name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={["D1", "D2", "D3", "D4"]} />
+```
+
+Three things to remember: the phase (`algorithmFn`), every trace tagged with that `routingPhaseIndex`, and a `<bus>` that groups them. A pair's traces must carry `routingPhaseIndex` too: `<differentialpair>` has no phase prop of its own.
+
+## Which planner
+
+For a bundle that collects many lines (`entry: "taps"`, `branches`, or `tree`), stage 2 chooses where each line joins the tree. `tree.planner` picks how:
+
+| | `"guides"` (default) | `"search"` |
+| --- | --- | --- |
+| Tree | the path and branches you drew | grown over a grid; your drawing is only a hint |
+| Speed | seconds for 32 lines | seconds to minutes |
+| Needs | a guide within `maxUncoupled` of each pad | nothing beyond the end point |
+| On failure | `TREE_NO_ROUTE` with a hint (nearest guide, a `maxUncoupled` that works); falls back to search unless set explicitly | `TREE_NO_ROUTE` |
+| Vias | no | `vias: "auto"` |
+
+Draw guides when you know the shape you want. Pick `"search"` when you can't. Details below: [`tree: "auto"`](#tree-auto-the-router-finds-the-tree) and [`planner: "guides"`](#planner-guides-the-drawn-tree-is-the-tree).
+
+## Plain bundles
+
+The simplest bundle has no taps: a bus or pair between two pad groups, along a path.
 
 ```tsx
 import { guidedLanes } from "guided-lanes"
@@ -52,7 +114,7 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name if tscircuit ever sends one (see M0) |
+| `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name if tscircuit ever sends one (see [notes](docs/NOTES.md)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° |
 | `layer` | the bus's first allowed layer, else `"top"` | One layer per bundle |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
@@ -187,37 +249,6 @@ The router never returns a partial route. Each error names the bundle, where it 
 
 `UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`.
 
-## M0 findings (tscircuit core 0.0.2506, props 0.0.748)
-
-Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
-
-| Question | Answer |
-| --- | --- |
-| Bus ID equals its JSX `name`? | Yes: `busId` and `name` both carry it |
-| Bus width and skew reach the router? | `traceWidth` and `maxLengthSkew`: yes. `pcbTraceSpacing`: **no** |
-| Pair data | `traceGap`, `maxUncoupledLength` and `lengthTolerance` (its `maxLengthSkew`): yes. **No pair name**, so pairs are picked by index |
-| Pair reaches the phase | Only if its traces carry `routingPhaseIndex` |
-| Separately declared traces on one net | Arrive as separate connections |
-| Traces joined through `net.X` | Don't reach a custom phase at all, so a multi-pad lane can't be produced from a board today |
-| Port selectors (`port_selector`) | Field exists, but was empty in every probe |
-| Through-hole pads | End point reports `top`; the obstacle lists `top` and `bottom` |
-| Earlier phases' copper | Arrives in `traces`, not `obstacles`; the router treats it as obstacles |
-| Router result cache | Disabled for custom `algorithmFn` phases (`custom_algorithm`), so a config-only change always reroutes |
-| Hook | Core awaits `algorithmFn(srj)`, calls `start()`, and waits for `complete` or `error`; `GenericLocalAutorouter` is exported from `@tscircuit/core` |
-| `bus_lanes` on the same boards | Straight 8-lane bus: spacing 0.64–1.90 mm, lanes split across both layers. Offset ends: lanes spread to 11.9 mm. Hole in the way: 2 DRC errors. Pair: constant 0.30 mm, zero skew |
-
-**Decision:** `bus_lanes` lanes are uneven and split, so this package uses its own exact-offset engine for buses, per the spec's M0 decision. `bus_lanes` routes pairs well, so guiding pairs is only worth it when you want to choose the path.
-
-## Departures from the spec
-
-- **Bump leg rule.** The spec caps bump height at 2 × gap *and* asks for each 45° leg to be at least 3 × width. A 45° leg is h·√2, so both can hold only when gap ≥ 1.06 × width, which rules out every stackup in the spec (0.25/0.15, 0.24/0.13). Legs are therefore held to the general minimum segment, L_min. The flat top keeps the 3 × width rule.
-- **Pairs by index.** The routing data carries no pair names. `pair: "USB"` works only when the phase holds one pair, and adds a warning to the report.
-- **Extra error codes:** `UNGUIDED_CONNECTION` (a connection in the phase belongs to no bundle, instead of being silently left unrouted), `PITCH_TOO_SMALL`, `LAYER_MISMATCH` and `MISSING_PAIR_GAP` (the spec says "Error: a pair needs a gap" without a code).
-- **Skew report.** Fan-in stubs add real pad-to-pad skew even on a straight bundle (G1: 1.67 mm). The report gives `skew` (pad to pad), `pathSkew` (along the guide path, the spec's "zero skew" for G1) and `localSkew`.
-- **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.
-- **135° turns** in the path are refused as `UNSUPPORTED_ANGLE`; they would leave an acute corner.
-- **Multi-pad lanes (USB-C doubled pads)** are supported. Extra pads within max(3p, 2.5 mm) of a lane's end pad are joined to it with a straight link. Pads farther out raise `MULTI_DROP_NET`.
-
 ## Limits
 
 - One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
@@ -229,11 +260,16 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 133 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # ~420 tests, about 4 minutes: geometry, property, fuzz, every spec fixture rendered in tscircuit with DRC, and the mixer boards
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
 bun run build
+bun run site         # the documentation site (site/dist); slow the first time
 ```
 
 `examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+
+## Notes and license
+
+What tscircuit core gives a routing phase (M0 findings) and where this package departs from the original spec are in [docs/NOTES.md](docs/NOTES.md); the tree-planner roadmap is in [docs/PLAN-tree-v2.md](docs/PLAN-tree-v2.md). MIT, see [LICENSE](LICENSE).

@@ -1,6 +1,8 @@
 {
   "name": "guided-lanes",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": "github:AlanRynne/tscircuit-guided-lanes-router",
   "description": "Guided bus and differential-pair routing phase for tscircuit: N lanes at an exact pitch along a designer-drawn path",
   "type": "module",
   "main": "dist/index.js",
