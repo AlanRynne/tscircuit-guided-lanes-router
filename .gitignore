@@ -14,3 +14,5 @@ screenshots/mixer/*
 !screenshots/mixer/p1-guides.png
 !screenshots/mixer/p5-guides.png
 !screenshots/mixer/p6-guides.png
+# scratch output of the compare scripts
+out/
