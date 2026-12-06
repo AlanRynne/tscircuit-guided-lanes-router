@@ -208,6 +208,29 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   }
   length(cfg.maxUncoupled, "maxUncoupled", "nonneg")
   length(cfg.maxUncoupledLength, "maxUncoupledLength", "nonneg")
+  length(cfg.viaDiameter, "viaDiameter", "positive")
+  length(cfg.viaHoleDiameter, "viaHoleDiameter", "positive")
+  length(cfg.pcbTraceWidth, "pcbTraceWidth", "positive")
+  length(cfg.pcbTraceGap, "pcbTraceGap", "nonneg")
+  length(cfg.clearance, "clearance", "nonneg")
+  length(cfg.maxLengthSkew, "maxLengthSkew", "nonneg")
+  length(cfg.cornerLength, "cornerLength", "positive")
+  // Spacing is a length or a multiple of the trace width ("3w"); check it against a unit width.
+  if (cfg.pcbTraceSpacing !== undefined) {
+    const sp = cfg.pcbTraceSpacing
+    if (typeof sp !== "number" && typeof sp !== "string") bad(`pcbTraceSpacing must be a number or a length string, got ${typeof sp}`)
+    let n: number
+    try {
+      n = parseSpacing(sp, 1, "pcbTraceSpacing")
+    } catch (e) {
+      bad((e as Error).message.replace(/^guided-lanes: /, ""))
+    }
+    if (!Number.isFinite(n!) || n! <= 0) bad(`pcbTraceSpacing must be greater than 0, got ${String(sp)}`)
+  }
+  if (cfg.tapPoints !== undefined) {
+    if (typeof cfg.tapPoints !== "object" || cfg.tapPoints === null || Array.isArray(cfg.tapPoints)) bad("tapPoints must map connection names to {x, y} points")
+    for (const [name, q] of Object.entries(cfg.tapPoints)) if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) bad(`tapPoints.${name} isn't a finite {x, y}`)
+  }
   if (cfg.path !== undefined) points(cfg.path, "path", 2)
   if (cfg.branches !== undefined) {
     if (!Array.isArray(cfg.branches)) bad("branches must be a list of paths")
@@ -708,7 +731,7 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
         // An order the pins aren't wired for is no single line's fault: routing reports it as it is.
         if (err.code === "LANE_ORDER_MISMATCH") return undefined
         // Every line the error names, the first named first.
-        const text = `${err.at ?? ""} ${err.message}`
+        const text = (err.also ?? [err]).map((e) => `${e.at ?? ""} ${e.message}`).join(" ")
         const hit: string[] = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
         return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message }
       }
@@ -1022,7 +1045,8 @@ function guidesPlan(
     if (!named) return plan
     // Of the lines it names, the one with the longest way in gives up its straight.
     const costOf = (n: string) => pickOf.get(n)?.cost ?? -1
-    const bad = named.names.reduce((m, n) => (costOf(n) > costOf(m) ? n : m))
+    // Ties go to the smaller name, so the choice doesn't depend on the lane order (a mirrored board reverses it).
+    const bad = named.names.reduce((m, n) => (costOf(n) > costOf(m) || (costOf(n) === costOf(m) && n < m) ? n : m))
     lastRefusal.set(bad, named.message)
     const q = pickOf.get(bad)
     if (!q) return giveUp(bad, "stage 1 refused the tree and the refusal could not be pinned on a tap")
@@ -1317,18 +1341,24 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
 
   // Step 6: segment lengths on the lane cores (stub-adjusted ends are checked below).
+  // All of them are collected, as in step 7 below: the first would depend on the lane order.
+  const shorts: GuidedLanesError[] = []
   cores.forEach((core, li) => {
     for (let s = 1; s < core.length - 2; s++) {
       const L = dist(core[s]!, core[s + 1]!)
       if (L < lmin - 1e-9)
-        fail("SEGMENT_TOO_SHORT", rb, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`)
+        shorts.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`))
     }
   })
+  if (shorts.length) throw Object.assign(shorts[0]!, { also: shorts })
 
   // Step 7: stubs.
   const startGroup = ordered.map((l) => l.start)
   const endGroup = ordered.map((l) => l.end)
-  const built = ordered.map((lane, li) => {
+  // Every lane is checked, and the first refusal carries all of them: which lane is named first depends on
+  // the lane order, so a planner reading only that one would blame differently on a mirrored board.
+  const refusals: GuidedLanesError[] = []
+  const buildLane = (lane: (typeof ordered)[number], li: number) => {
     const core = cores[li]!.slice()
     const name = lane.conn.name
     const mk = (pad: Pad, group: Pad[], S: Pt, u: Pt, which: string) => {
@@ -1435,7 +1465,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     core[0] = sStub.pts[sStub.pts.length - 1]!
     core[core.length - 1] = eStub.pts[eStub.pts.length - 1]!
     return { lane, name, core, sStub, eStub, tap: undefined as Tap | undefined }
+  }
+  const built = ordered.flatMap((lane, li) => {
+    try {
+      return [buildLane(lane, li)]
+    } catch (err) {
+      if (!(err instanceof GuidedLanesError)) throw err
+      refusals.push(err)
+      return []
+    }
   })
+  if (refusals.length) throw Object.assign(refusals[0]!, { also: refusals })
 
   // Uncoupled lengths.
   const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
@@ -1508,15 +1548,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
 
   // Final segment-length check (skip segments that lie inside the lane's own pads).
+  const tooShort: GuidedLanesError[] = []
   lanesPts.forEach((pts, li) => {
     const own = [...built[li]!.lane.startPads, ...built[li]!.lane.endPads].filter((x) => x.shape)
     for (let s = 0; s < pts.length - 1; s++) {
       const L = dist(pts[s]!, pts[s + 1]!)
       const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
       if (L < lmin - 1e-9 && !inPad)
-        fail("SEGMENT_TOO_SHORT", rb, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${built[li]!.name}, near ${fmt(pts[s]!)}`)
+        tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${built[li]!.name}, near ${fmt(pts[s]!)}`))
     }
   })
+  if (tooShort.length) throw Object.assign(tooShort[0]!, { also: tooShort })
 
   // Copper, including links to extra pads at a lane's end (e.g. a USB-C receptacle's doubled pads).
   const copper: CopperSeg[] = []
