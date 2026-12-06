@@ -27,6 +27,12 @@ export interface TreeStart {
   half: (e: Pt) => number
   /** Obstacles on the line's own net, ignored while clearing its exit. */
   own: Set<number>
+  /**
+   * The line's net runs on the other layer: instead of leaving the pad it starts from a via on that
+   * copper. The via may sit on any grid node of `segs` that the line can reach straight from its pad
+   * along the same copper, at least `minDist` from the pad, and where `ok` says the via fits.
+   */
+  via?: { d: number; cost: number; segs: { a: Pt; b: Pt }[]; minDist: number; ok: (p: Pt) => boolean }
 }
 
 export interface TreeProblem {
@@ -72,7 +78,7 @@ export interface TreeProblem {
    * Stage 1 on a finished tree: the key of a line it can't route, if any. The planner moves that line
    * off its join and tries again, so a plan is only returned once stage 1 accepts it.
    */
-  validate?: (plan: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt> }) => string | undefined
+  validate?: (plan: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; vias: Record<string, Pt> }) => string | undefined
   merge: number
   guideWeight: number
   /** Place lines nearest the end first instead of farthest first. */
@@ -93,6 +99,8 @@ export interface TreePlan {
   tapPoints: Record<string, Pt>
   /** Bends on the way to a tap, by connection name (the guides planner's L-shaped joins). */
   approach?: Record<string, Pt[]>
+  /** The via each line starts from, by connection name (only lines that start from a via). */
+  vias?: Record<string, Pt>
   /** Total cost of the tree, in mm-equivalents. */
   cost: number
   /** Rip-up rounds run. */
@@ -199,6 +207,8 @@ interface Line {
   e: number
   legLen: number
   leg: number[]
+  /** Which of the start's sites it leaves from (0 is the pad, unless the start leaves from vias). */
+  site: number
   /** Tap node first, then every node to the end. */
   nodes: number[]
   /** How it meets the tree (see `candidate`). */
@@ -293,19 +303,23 @@ export function planTree(P: TreeProblem): TreePlan {
     }
 
   // Starts: each pad on the grid, and how far it can run out square in each direction.
-  const startNode = P.starts.map((s) => {
-    const id = nodeAt(s.pos)
-    if (id < 0) throw new TreePlanError(s.key, `pad ${s.key} isn't on the planning grid`)
-    return id
-  })
-  const legFree = P.starts.map((s) =>
+  interface Site {
+    pos: Pt
+    half: (e: Pt) => number
+    node: number
+    legFree: number[]
+    /** Extra cost of starting here (a via). */
+    extra: number
+    via: boolean
+  }
+  const legFreeFrom = (s: TreeStart, home: number, at: Pt, half: (e: Pt) => number) =>
     [0, 1, 2, 3].map((d) => {
       const e = { x: DX[d]!, y: DY[d]! }
-      const a = { x: s.pos.x + e.x * s.half(e), y: s.pos.y + e.y * s.half(e) }
+      const a = { x: at.x + e.x * half(e), y: at.y + e.y * half(e) }
       let free = 0
-      for (let id = nb(startNode[P.starts.indexOf(s)]!, d); id >= 0; id = nb(id, d)) {
+      for (let id = nb(home, d); id >= 0; id = nb(id, d)) {
         const q = pos(id)
-        const t = dist(q, s.pos)
+        const t = dist(q, at)
         if (t > P.maxLeg + hw(N) + 1e-9) break
         const ok =
           P.obstacles.every((o, oi) => s.own.has(oi) || segShapeDist(a, q, o) - w / 2 >= clr - 1e-9) &&
@@ -314,8 +328,32 @@ export function planTree(P: TreeProblem): TreePlan {
         free = t
       }
       return free
-    }),
-  )
+    })
+  const sites: Site[][] = P.starts.map((s) => {
+    if (!s.via) {
+      const id = nodeAt(s.pos)
+      if (id < 0) throw new TreePlanError(s.key, `pad ${s.key} isn't on the planning grid`)
+      return [{ pos: s.pos, half: s.half, node: id, legFree: legFreeFrom(s, id, s.pos, s.half), extra: 0, via: false }]
+    }
+    // A via on the line's own copper: a grid node on it, straight from the pad along that copper,
+    // clear of everything on the bundle layer and wherever the caller says it fits.
+    const V = s.via
+    const onCopper = (q: Pt) => V.segs.some((g) => pointSegDist(q, g.a, g.b) < 1e-3)
+    const out: Site[] = []
+    const half = () => V.d / 2
+    for (let id = 0; id < n; id++) {
+      const q = pos(id)
+      const aligned = Math.abs(q.x - s.pos.x) < 1e-6 || Math.abs(q.y - s.pos.y) < 1e-6
+      const len = dist(q, s.pos)
+      if (!aligned || len < V.minDist - 1e-9 || room[id]! < V.d / 2 + clr - 1e-9 || !onCopper(q)) continue
+      let covered = true
+      for (let t = 0.2; t < len && covered; t += 0.2) covered = onCopper({ x: s.pos.x + ((q.x - s.pos.x) * t) / len, y: s.pos.y + ((q.y - s.pos.y) * t) / len })
+      if (!covered || !V.ok(q)) continue
+      out.push({ pos: q, half, node: id, legFree: legFreeFrom(s, id, q, half), extra: V.cost, via: true })
+    }
+    if (!out.length) throw new TreePlanError(s.key, `no place on the copper of ${s.key} for a via`)
+    return out
+  })
 
   // The tree.
   const next = new Int32Array(n).fill(-1)
@@ -578,7 +616,7 @@ export function planTree(P: TreeProblem): TreePlan {
     const where = new Map<number, ReturnType<typeof locateTap>>()
     for (const L of placed) {
       const st = P.starts[L.start]!
-      const pl = locateTap(nodeLines, st.pos, pos(L.nodes[0]!))
+      const pl = locateTap(nodeLines, sites[L.start]![L.site]!.pos, pos(L.nodes[0]!))
       if (!pl) return { order: [], bad: L.start, reason: "tap" as const }
       where.set(L.start, pl)
       taps.push({ key: st.key, node: pl.node, s: pl.s, lat: pl.lat })
@@ -609,7 +647,7 @@ export function planTree(P: TreeProblem): TreePlan {
       const o = orders[pl.node]!
       const d = (o.indexOf(st.key) - (o.length - 1) / 2) * p
       const qLat = pl.lat - d
-      const half = st.half({ x: DX[L.e]!, y: DY[L.e]! })
+      const half = sites[L.start]![L.site]!.half({ x: DX[L.e]!, y: DY[L.e]! })
       const stub = Math.abs(qLat) - P.jog + P.jog * Math.SQRT2
       if (qLat * pl.lat <= 0 || Math.abs(qLat) < half + P.exitBase - 1e-9 || stub > P.maxUncoupled + 1e-9) {
         if (broken) broken.add(L.start)
@@ -649,12 +687,10 @@ export function planTree(P: TreeProblem): TreePlan {
     // Taps already broken stay someone else's problem; a candidate mustn't break any others.
     const broken = new Set<number>()
     evaluate(undefined, undefined, broken)
-    const s = P.starts[si]!
-    const home = startNode[si]!
     for (const t of touched) best[t] = Infinity
     touched.length = 0
     const heap = new Heap()
-    const legs = new Map<number, { e: number; len: number; leg: number[] }>()
+    const legs = new Map<number, { e: number; len: number; leg: number[]; site: number }>()
     let found: { cost: number; line: Line } | undefined
     const tailFrom = (z: number) => {
       const tail: number[] = []
@@ -720,7 +756,7 @@ export function planTree(P: TreeProblem): TreePlan {
       const { first, body } = bodyTo(state)
       for (let x = body[body.length - 1]!; nb(x, d) !== z; ) body.push((x = nb(x, d)))
       const lg = legs.get(first)!
-      candidate(cost, { start: si, e: lg.e, legLen: lg.len, leg: lg.leg, nodes: [...body, ...tailFrom(z)] }, `${z},${d},${lg.e},${Math.floor(first / S) % 4}`)
+      candidate(cost, { start: si, site: lg.site, e: lg.e, legLen: lg.len, leg: lg.leg, nodes: [...body, ...tailFrom(z)] }, `${lg.site},${z},${d},${lg.e},${Math.floor(first / S) % 4}`)
     }
     /**
      * Whether every straight of the run up to a state and on to z is long enough for m lanes. The last
@@ -786,36 +822,41 @@ export function planTree(P: TreeProblem): TreePlan {
       }
     }
 
+    sites[si]!.forEach((site, sk) => {
+    const home = site.node
+    // A via sits on no run, no exit and nothing's band.
+    if (site.via && (inTree(home) || blocked[home] || band[home] !== -1 || inEndZone[home])) return
     for (let e = 0; e < 4; e++) {
       const ev = { x: DX[e]!, y: DY[e]! }
-      const half = s.half(ev)
+      const half = site.half(ev)
       const leg: number[] = [home]
       for (let z = nb(home, e); z >= 0; z = nb(z, e)) {
-        const t = dist(pos(z), s.pos)
-        if (t > legFree[si]![e]! + 1e-9 || blocked[z] || (inEndZone[z] && !inTree(z))) break
+        const t = dist(pos(z), site.pos)
+        if (t > site.legFree[e]! + 1e-9 || blocked[z] || (inEndZone[z] && !inTree(z))) break
         // The shortest exit any lane could use; the exact one is checked once the tree is known.
         const minExit = half + P.exitBase
         if (inTree(z)) {
           const o = outDir(z)
           if (z !== root && perpendicular(o, e) && !bend[z] && !tapAt[z] && ahead[z]! >= P.tapRun(blockAfter[z]!) - 1e-9 && backToBend[z]! >= P.tapBack(blockAfter[z]!) - 1e-9 && accepts[z] && t >= minExit - 1e-9)
-            candidate(t + follow[z]!, { start: si, e, legLen: t, leg: [...leg], nodes: tailFrom(z) }, `tap ${z},${e}`)
+            candidate(t + site.extra + follow[z]!, { start: si, site: sk, e, legLen: t, leg: [...leg], nodes: tailFrom(z) }, `tap ${sk},${z},${e}`)
           break
         }
         if (band[z]! >= 0 && band[z] !== e) break
         if (t >= minExit - 1e-9 && t <= P.maxLeg + 1e-9 && band[z] === -1 && fits(z, 1))
           for (const hd of [(e + 1) % 4, (e + 3) % 4]) {
             const st = sid(z, hd, 0)
-            if (t < best[st]!) {
+            if (t + site.extra < best[st]!) {
               if (best[st] === Infinity) touched.push(st)
-              best[st] = t
+              best[st] = t + site.extra
               prev[st] = -1
-              legs.set(st, { e, len: t, leg: [...leg] })
-              jump(st, z, hd, t, false)
+              legs.set(st, { e, len: t, leg: [...leg], site: sk })
+              jump(st, z, hd, t + site.extra, false)
             }
           }
         leg.push(z)
       }
     }
+    })
 
     while (heap.size) {
       const [g, st] = heap.pop()
@@ -923,7 +964,12 @@ export function planTree(P: TreeProblem): TreePlan {
   const current = () => {
     const tapPoints: Record<string, Pt> = {}
     for (const L of lines) if (L) tapPoints[P.starts[L.start]!.key] = pos(L.nodes[0]!)
-    return { ...chains(), tapPoints }
+    return { ...chains(), tapPoints, vias: viasOf() }
+  }
+  const viasOf = () => {
+    const vias: Record<string, Pt> = {}
+    for (const L of lines) if (L && sites[L.start]![L.site]!.via) vias[P.starts[L.start]!.key] = sites[L.start]![L.site]!.pos
+    return vias
   }
   /** Hand the settled tree to stage 1; move each line it refuses off that join, and settle again. */
   const validate = () => {
@@ -1036,12 +1082,13 @@ export function planTree(P: TreeProblem): TreePlan {
     const turn = j !== root && outDir(j) !== outDir(id)
     cost += (edgeLen(id, j) * guideFac[id * 4 + outDir(id)]! + (turn ? P.bendCost : 0)) * fa(flow[id]!)
   }
-  for (const L of lines) cost += L!.legLen
+  for (const L of lines) cost += L!.legLen + sites[L!.start]![L!.site]!.extra
 
   const { path, branches } = chains()
   const final = evaluate()
   if (final.bad !== undefined) throw new TreePlanError(P.starts[final.bad]!.key, `the tree wouldn't settle: line ${P.starts[final.bad]!.key} has no valid ${final.reason === "order" ? "place in the order" : "tap"}`, final.reason === "order" ? "order" : "route")
   const tapPoints: Record<string, Pt> = {}
   for (const L of lines) tapPoints[P.starts[L!.start]!.key] = pos(L!.nodes[0]!)
-  return { order: final.order, path, branches, tapPoints, cost, rounds }
+  const vias = viasOf()
+  return { order: final.order, path, branches, tapPoints, ...(Object.keys(vias).length ? { vias } : {}), cost, rounds }
 }

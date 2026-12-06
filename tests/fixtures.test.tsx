@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
 import { busBoard, groundPour } from "../examples/lib"
-import { Switch } from "../examples/matrix"
+import { PIN1, Switch, sx, sy } from "../examples/matrix"
 import { PLAIN_ORDER, SKETCH_ORDER, SUGGESTED_ORDER, directAutoFixture } from "../examples/direct"
 import { suggestPinOrder } from "../tools/pin-order"
 import { minSegmentLength } from "../src"
@@ -404,8 +404,39 @@ describe("MATRIX-SKETCH: the sketched tree on the key matrix", () => {
   })
 })
 
+describe("MATRIX-AUTO: the planner places the column vias", () => {
+  test("each column's via lands on that column's own copper; rows never change layer; DRC 0", async () => {
+    const r = await render("MATRIX-AUTO")
+    expectClean(r)
+    const bundle = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+    expect(bundle.length).toBe(8)
+    const vias = bundle.map((t) => t.route.filter((q: any) => q.route_type === "via"))
+    // Four lines (the columns) change layer, once; the four rows stay on top.
+    expect(vias.filter((v) => v.length === 1).length).toBe(4)
+    expect(vias.filter((v) => v.length === 0).length).toBe(4)
+    for (const t of bundle) {
+      const v = t.route.filter((q: any) => q.route_type === "via")
+      const layers = new Set(t.route.filter((q: any) => q.route_type === "wire").map((q: any) => q.layer))
+      expect(layers.size).toBe(v.length ? 2 : 1)
+      if (!v.length) expect([...layers]).toEqual(["top"])
+    }
+    // A column's copper is a vertical bottom run at its switches' pin 1 x; its via sits on it, off the pads.
+    const colX = [0, 1, 2, 3].map((c) => sx(c) + PIN1.x)
+    const cols = bundle.flatMap((t) => t.route.filter((q: any) => q.route_type === "via")).map((v: any) => v)
+    expect(cols.map((v: any) => colX.findIndex((x) => Math.abs(x - v.x) < 1e-3)).sort()).toEqual([0, 1, 2, 3])
+    for (const v of cols) {
+      const own = r.traces.filter((t) => String(t.pcb_trace_id).endsWith("_link")).flatMap((t) => t.route.filter((q: any) => q.route_type === "wire" && q.layer === "bottom"))
+      expect(own.some((q: any) => Math.abs(q.x - v.x) < 1e-3)).toBe(true)
+      // Within the column's span, and not on a switch pin.
+      expect(v.y).toBeLessThan(sy(0) + PIN1.y)
+      expect(v.y).toBeGreaterThan(sy(3) + PIN1.y)
+      for (let rr = 0; rr < 4; rr++) expect(Math.abs(v.y - (sy(rr) + PIN1.y))).toBeGreaterThan(1.1)
+    }
+  })
+})
+
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO"]
   for (const id of KEYBOARDS)
     test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)

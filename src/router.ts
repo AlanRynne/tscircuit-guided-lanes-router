@@ -532,10 +532,16 @@ export function planBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index =
   return planFor({ srj, routed }, cfg, rb, cfg.entry ?? "direct", index)
 }
 
+/** What stage 1 takes of a plan's vias: an explicit (empty) list, and each line's via by name. */
+const viaCfg = (v?: Record<string, Pt>) => (v ? { vias: [] as Pt[][], plannedVias: v } : {})
+
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
-  if (cfg.vias !== undefined || (cfg.approach && Object.keys(cfg.approach).length)) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take vias or approach waypoints yet')
+  if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
+    fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
+  if (cfg.vias !== undefined && cfg.vias !== "auto") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
+  if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("UNKNOWN_BUNDLE", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
   if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
   const opts: TreeOptions = cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree
   const guide = cleanPath(cfg.path!, rb)
@@ -551,8 +557,42 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   const clusterRadius = Math.max(3 * p, 2.5)
   const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
   const endPads: { key: string; pos: Pt }[] = []
+  // vias: "auto": a line whose net runs on the other layer starts from a via on that copper.
+  const viaD = parseLength(cfg.viaDiameter ?? 0.6, "viaDiameter")
+  const viaLayer = cfg.viaLayer ?? (rb.layer === "top" ? "bottom" : "top")
+  const sameNetOf = netMatcher(srj)
+  const viaSite = (name: string, pad: Pad): TreeStart["via"] => {
+    const layers = new Set<string>()
+    const segs: { a: Pt; b: Pt }[] = []
+    for (const t of srj.traces ?? [])
+      if (sameNetOf(t.connection_name ?? t.pcb_trace_id, name))
+        t.route.forEach((a, i) => {
+          const b = t.route[i + 1]
+          if (a.route_type === "wire") layers.add(String(a.layer))
+          if (a.route_type === "wire" && b?.route_type === "wire" && a.layer === viaLayer && b.layer === viaLayer) segs.push({ a: a as SrjWire, b: b as SrjWire })
+        })
+    if (pad.layers.includes(rb.layer) && !(layers.size > 0 && !layers.has(rb.layer))) return undefined
+    const room = viaD / 2 + rb.clearance
+    return {
+      d: viaD,
+      cost: parseLength(typeof cfg.tree === "object" ? cfg.tree.viaCost ?? 3 : 3, "viaCost"),
+      segs,
+      minDist: padHalfExtent(pad, { x: 1, y: 0 }) + room,
+      // On every layer the via crosses: clear of other nets' pads and copper.
+      ok: (q) =>
+        srj.obstacles.every((o) => o.isCopperPour || o.connectedTo.some((x) => sameNetOf(x, name)) || segShapeDist(q, q, obstacleShape(o)) - viaD / 2 >= rb.clearance - 1e-9) &&
+        (srj.traces ?? []).every(
+          (t) =>
+            sameNetOf(t.connection_name ?? t.pcb_trace_id, name) ||
+            t.route.every((a, i) => {
+              const b = t.route[i + 1]
+              return !(a.route_type === "wire" && b?.route_type === "wire") || pointSegDist(q, a as SrjWire, b as SrjWire) - (a as SrjWire).width / 2 - viaD / 2 >= rb.clearance - 1e-9
+            }),
+        ),
+    }
+  }
   const starts: TreeStart[] = rb.connections.map((conn) => {
-    const pads = padsOf(srj, conn, rb, "taps")
+    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto")
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
     endPads.push({ key: conn.name, pos: term.pos })
     const away = pads.filter((x) => dist(x.pos, term.pos) > clusterRadius)
@@ -563,7 +603,7 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
     obstacles.forEach((o, oi) => {
       if (o.connectedTo.some((x) => sameNet(x, conn.name))) own.add(oi)
     })
-    return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own }
+    return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined }
   })
   const copper: { a: Pt; b: Pt; half: number }[] = []
   for (const t of srj.traces ?? [])
@@ -631,7 +671,7 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       // With free pins stage 1 would refuse the order (the pins aren't wired for it yet): no check.
       validate: opts.pins === "free" ? undefined : (t) => {
         try {
-          routeBundle(ctx, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints }, index)
+          routeBundle(ctx, { ...cfg, tree: undefined, ...viaCfg(t.vias), path: t.path, branches: t.branches, tapPoints: t.tapPoints }, index)
           return undefined
         } catch (err) {
           if (!(err instanceof GuidedLanesError)) throw err
@@ -849,7 +889,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const entry = cfg.entry ?? "direct"
   if (cfg.tree) {
     const plan = planFor(ctx, cfg, rb, entry, index)
-    const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
+    const routed = routeBundle(ctx, { ...cfg, tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
     return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds } } }
   }
   const N = rb.connections.length
@@ -979,6 +1019,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       })
       viaFor.set(lane.conn.name, { vias: chain, runLayers })
     })
+    // Vias the planner placed: each belongs to its line by name.
+    for (const [name, v] of Object.entries(cfg.plannedVias ?? {})) {
+      const lane = lanes.find((l) => l.conn.name === name)
+      if (lane) viaFor.set(name, { vias: [v], runLayers: [viaLayer] })
+    }
     // vias: "auto": a line comes in on the other layer, through one via, when its pad isn't on the
     // bundle layer or when every bit of its net's existing copper runs on the other layer.
     const sameNet = netMatcher(srj)

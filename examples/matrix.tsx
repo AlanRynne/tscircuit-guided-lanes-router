@@ -128,7 +128,7 @@ export const straightLinks = (opts: { jump?: number } = {}) => async (srj: any) 
  *   pins 5–8, one bundle tucked under the other.
  * Within a bundle, lines join in order along its path; the first to join runs farthest from the pads.
  */
-type Corner = "bottom-right" | "top-right" | "gap" | "sketch"
+type Corner = "bottom-right" | "top-right" | "gap" | "sketch" | "auto"
 interface MatrixBundle {
   bus: string
   /** U1 pin order, pin 1 first. */
@@ -138,6 +138,7 @@ interface MatrixBundle {
   maxUncoupled?: string
   approach?: { x: number; y: number }[][]
   branches?: { x: number; y: number }[][]
+  tree?: "auto"
 }
 const COL_NAMES = Array.from({ length: COLS }, (_, c) => `COL${c + 1}`)
 const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
@@ -202,6 +203,21 @@ const layouts: Record<Corner, Layout> = {
       },
     ],
   },
+  auto: {
+    u1: { x: 36, y: GAP_Y },
+    colStartRow: 1,
+    bundles: [
+      {
+        bus: "MATRIX",
+        members: ["ROW1", ...COL_NAMES, "ROW2", "ROW3", "ROW4"],
+        // One guide line through the gap; the planner finds the tree, and each column's via on its own copper.
+        path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
+        tree: "auto",
+        vias: "auto",
+        maxUncoupled: "20mm",
+      },
+    ],
+  },
   sketch: {
     u1: { x: 36, y: GAP_Y },
     matrixOnBottom: true,
@@ -254,7 +270,7 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
     title: L.matrixOnBottom
       ? `4 × 4 key matrix all on the bottom, rows hopping the columns, collected on top into the MCU (${corner})`
       : `4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU (${corner})`,
-    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: b.maxUncoupled ?? "20mm", path: b.path, approach: b.approach, branches: b.branches })),
+    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: b.maxUncoupled ?? "20mm", path: b.path, approach: b.approach, branches: b.branches, tree: b.tree })),
     board: (phase) => (
       <board width="170mm" height="110mm">
         <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks({ jump: L.matrixOnBottom ? JUMP : undefined })} />
@@ -277,3 +293,4 @@ export const matrixFixture = makeMatrixFixture("MATRIX", "bottom-right")
 export const matrixTopRightFixture = makeMatrixFixture("MATRIX-TR", "top-right")
 export const matrixGapFixture = makeMatrixFixture("MATRIX-GAP", "gap")
 export const matrixSketchFixture = makeMatrixFixture("MATRIX-SKETCH", "sketch")
+export const matrixAutoFixture = makeMatrixFixture("MATRIX-AUTO", "auto")

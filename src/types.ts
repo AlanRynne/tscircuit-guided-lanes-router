@@ -146,6 +146,8 @@ export interface BundleConfig {
    * this point instead of the nearest one. Set by `tree: "auto"`.
    */
   tapPoints?: Record<string, Pt>
+  /** Set by `tree: "auto"` with `vias: "auto"`: the via each line starts from, by connection name. Not for direct use. */
+  plannedVias?: Record<string, Pt>
   /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
   /** Via pad diameter. Default 0.6 mm. */
@@ -180,6 +182,8 @@ export interface TreeOptions {
   thorough?: boolean
   /** Cost of a bend, in mm of run. Default 2 mm. */
   bendCost?: Length
+  /** vias: "auto": what a line's via costs the planner, in mm of run. Default 3 mm. */
+  viaCost?: Length
   /** Planning grid spacing. Pads, guide vertices and the end always sit on grid lines. Default 0.5 mm. */
   gridStep?: Length
   /** Rip-up-and-reroute rounds. Default 4. */
