@@ -63,9 +63,15 @@ for (const planner of ["search", "guides"] as const) {
         }, 30_000)
     })
 
-    // Found by the neck board below with 10 lines: the free plan's own order, wired onto the pins, is refused
-    // with LANE_ORDER_MISMATCH. Not fixed here (it is in the search itself).
-    if (planner === "search") test.todo("a free plan's order, wired onto the pins, plans again (10 lines under a wide neck)")
+    // The free plan's order, wired onto the end pins, must plan again with fixed pins (10 lines under a wide neck).
+    if (planner === "search")
+      test("a free plan's order, wired onto the pins, plans again (10 lines under a wide neck)", () => {
+        const lines = Array.from({ length: 10 }, (_, k) => start(`n${k}`, [-20 + k * 1.8, -20]))
+        const wall = [[-40, -17], [-3, 40]].map(([l, r]) => ({ at: [(l! + r!) / 2, -8] as P, w: r! - l!, h: 0.4 }))
+        const c10 = cfg(planner, { branches: [] })
+        const s = wired({ starts: lines, obstacles: wall }, c10)
+        checkPlan(renderBoard(s), c10)
+      }, 30_000)
 
     describe("scenarios", () => {
       const two: Spec = { starts: [start("a", [-14, -20]), start("b", [-6, -20]), start("c", [-12, 12])] }

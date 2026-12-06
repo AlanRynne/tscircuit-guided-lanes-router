@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
 import { checkTree } from "./helpers/plan"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
-import { GuidedLanesError, defaultCornerLength, guidedLanes, minSegmentLength, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
+import { GuidedLanesError, guidedLanes, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
 /** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
 function srj(o: {
@@ -489,10 +489,10 @@ describe("taps: edge cases", () => {
     const cfg = taps({ tree: "auto", maxUncoupled: "6mm" })[0]!
     const extra = [...wall(-10, -8), ...wall(-6, -4)]
     const plan = planBundle(tapProblem({ starts, extra }), { ...cfg, tree: { pins: "free" } })
-    // What a straight between two corners needs for 8 lanes at this pitch (see minRun in the planner).
-    const all8 = 2 * Math.SQRT1_2 * defaultCornerLength((7 * 0.6) / 2, 0.2) + minSegmentLength(0.2)
-    const straights = plan.branches.flatMap((b) => b.slice(1).map((q, i) => Math.hypot(q.x - b[i]!.x, q.y - b[i]!.y)))
-    expect(Math.min(...straights)).toBeLessThan(all8)
+    // Corners now need room for the block they join, so this plan no longer has to dogleg with short
+    // straights (it once did, with the first of a, b going round a corner a trunk's lanes couldn't take):
+    // what must hold is that the free plan is a tree and that its order wires and routes.
+    checkTree(plan)
     const r = solve(tapProblem({ starts, extra, endOrder: [...plan.order].reverse() }), [cfg])
     expect(r.traces.length).toBe(8)
   }, 30000)

@@ -677,12 +677,20 @@ export function planTree(P: TreeProblem): TreePlan {
    * lines as fit where it is, down to its own line alone (it then takes only what its straights allow).
    */
   let runFor = 0
+  /** The lanes a corner of the run being routed must have room for. */
+  let cornerLanes = 1
   const sizes = [...new Set([N, Math.ceil(N / 2), Math.ceil(N / 4), Math.ceil(N / 8), 1])].filter((k) => k >= 1)
   const route = (si: number): Line | undefined => {
-    for (const k of sizes) {
-      runFor = P.minRun(k)
-      const L = routeSized(si)
-      if (L) return L
+    // Stage 1 cuts every corner of the trunk for all its lanes, and the outer lane swings out at a cut,
+    // so a corner needs the room for them (a free plan that turns closer to an obstacle than that is a
+    // tree stage 1 refuses, whatever the pins). Look for a way whose corners have it, then for any way.
+    for (const lanes of N > 1 ? [N, 1] : [1]) {
+      cornerLanes = lanes
+      for (const k of sizes) {
+        runFor = P.minRun(k)
+        const L = routeSized(si)
+        if (L) return L
+      }
     }
     return undefined
   }
@@ -810,6 +818,7 @@ export function planTree(P: TreeProblem): TreePlan {
      * Nothing may turn or join on the way; the first step is a turn when `turn` is set (it can't join).
      */
     const jump = (from: number, id: number, d: number, g: number, turn: boolean) => {
+      if (turn && !fits(id, cornerLanes)) return
       let cost = g + (turn ? P.bendCost : 0)
       let run = 0
       for (let x = id, step = 0; ; step++) {
