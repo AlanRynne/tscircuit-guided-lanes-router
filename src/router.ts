@@ -184,11 +184,56 @@ const centroid = (pts: Pt[]): Pt => ({
 export const bundleLabel = (cfg: BundleConfig, index: number) =>
   cfg.bus ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
 
+/** Reject config that would otherwise surface as a TypeError, a NaN-driven hang or a bare Error. */
+function validateConfig(cfg: BundleConfig, b: { label: string }) {
+  const bad = (detail: string): never => fail("UNKNOWN_BUNDLE", b, detail)
+  const length = (v: unknown, what: string, min: "positive" | "nonneg") => {
+    if (v === undefined) return
+    if (typeof v !== "number" && typeof v !== "string") bad(`${what} must be a number or a length string, got ${typeof v}`)
+    let n: number
+    try {
+      n = parseLength(v as number | string, what)
+    } catch (e) {
+      return bad((e as Error).message.replace(/^guided-lanes: /, ""))
+    }
+    if (!Number.isFinite(n) || (min === "positive" ? n <= 0 : n < 0)) bad(`${what} must be ${min === "positive" ? "greater than 0" : "0 or more"}, got ${String(v)}`)
+  }
+  const points = (pts: unknown, what: string, minCount: number) => {
+    if (!Array.isArray(pts)) return bad(`${what} must be a list of points`)
+    if (pts.length < minCount) fail("UNSUPPORTED_ANGLE", b, `${what} needs at least ${minCount} points, got ${pts.length}`)
+    pts.forEach((q, i) => {
+      if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) bad(`${what} point ${i} isn't a finite {x, y}`)
+    })
+  }
+  length(cfg.maxUncoupled, "maxUncoupled", "nonneg")
+  length(cfg.maxUncoupledLength, "maxUncoupledLength", "nonneg")
+  if (cfg.path !== undefined) points(cfg.path, "path", 2)
+  if (cfg.branches !== undefined) {
+    if (!Array.isArray(cfg.branches)) bad("branches must be a list of paths")
+    cfg.branches!.forEach((br, i) => points(br, `branch ${i}`, 2))
+  }
+  const t = cfg.tree
+  if (t === undefined || t === "auto") return
+  if (typeof t !== "object" || t === null) return bad('tree must be "auto" or an options object')
+  if (t.planner !== undefined && t.planner !== "search" && t.planner !== "guides") bad(`tree.planner must be "search" or "guides", got ${JSON.stringify(t.planner)}`)
+  if (t.pins !== undefined && t.pins !== "fixed" && t.pins !== "free") bad(`tree.pins must be "fixed" or "free", got ${JSON.stringify(t.pins)}`)
+  length(t.gridStep, "tree.gridStep", "positive")
+  length(t.bendCost, "tree.bendCost", "nonneg")
+  length(t.viaCost, "tree.viaCost", "nonneg")
+  const num = (v: unknown, what: string, ok: (n: number) => boolean, need: string) => {
+    if (v !== undefined && !(typeof v === "number" && Number.isFinite(v) && ok(v))) bad(`${what} must be ${need}, got ${String(v)}`)
+  }
+  num(t.rounds, "tree.rounds", (n) => n >= 0 && Number.isInteger(n), "a whole number, 0 or more")
+  num(t.merge, "tree.merge", (n) => n >= 0 && n <= 1, "between 0 and 1")
+  num(t.guideWeight, "tree.guideWeight", (n) => n > 0, "greater than 0")
+}
+
 export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): ResolvedBundle {
   const label = bundleLabel(cfg, index)
   const b = { label }
   if (cfg.bus !== undefined && cfg.pair !== undefined) fail("UNKNOWN_BUNDLE", b, "a bundle names both a bus and a pair")
   if (cfg.guardLanes) fail("UNKNOWN_BUNDLE", b, "guardLanes is a later option and isn't implemented in v1")
+  validateConfig(cfg, b)
   const buses = srj.buses ?? []
   const pairs = srj.differentialPairs ?? []
   const connByName = new Map(srj.connections.map((c) => [c.name, c]))
@@ -200,6 +245,12 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
 
   const pickConns = (names: string[]) =>
     names.map((n) => connByName.get(n) ?? fail("UNKNOWN_BUNDLE", b, `connection ${n} isn't in this phase`))
+
+  const checkMembers = (names: string[], min: number) => {
+    if (names.length < min) fail("UNKNOWN_BUNDLE", b, `the bundle has ${names.length} connection(s); it needs ${min} or more`)
+    const dup = names.find((n, i) => names.indexOf(n) !== i)
+    if (dup !== undefined) fail("UNKNOWN_BUNDLE", b, `connection ${dup} is listed twice`)
+  }
 
   const isPair = cfg.pair !== undefined || (cfg.bus === undefined && buses.length === 0)
   if (!isPair) {
@@ -216,6 +267,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         `bus "${cfg.bus}" isn't in this phase; buses here: ${buses.map((x) => x.busId).join(", ") || "none"}`,
       )
     const connections = pickConns(bus.connectionNames)
+    checkMembers(bus.connectionNames, 1)
     const width =
       bus.traceWidth ??
       (cfg.pcbTraceWidth !== undefined ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth") : srj.minTraceWidth)
@@ -256,6 +308,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         : `pair ${cfg.pair ?? "(default)"} isn't in this phase; it holds ${pairs.length} pairs`,
     )
   const connections = pickConns(pair.connectionNames)
+  checkMembers(pair.connectionNames, 2)
   const width =
     cfg.pcbTraceWidth !== undefined
       ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth")

@@ -64,6 +64,8 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps used only when tscircuit's value is missing |
 
+Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
+
 ### Taps: collecting lines along the way
 
 With `entry: "taps"` the start pads don't have to sit together at the path's start. Each one joins the bundle beside where it is: its lane leaves the pad square to the path and makes one 45° jog of about a pitch onto its lane. Lanes are ordered by where they join: on each side of the path, the first to join runs farthest out, so no stub ever crosses a lane that is already running. The far end is an ordinary end (a pad group at the path's end).
@@ -94,6 +96,21 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 - The bottom ground pour fills around the matrix and through the hops, which leave room for it beside each column.
 - Rows 2–4 leave from the diode nearest a climb. The runs under the rows end up unused, because every line has a climb closer.
 - The last climb is 4 mm longer than drawn, to reach row 4.
+
+### `tree` options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `planner` | `"search"` | `"search"` grows the tree over a grid; `"guides"` takes the drawn guides as the tree (below) |
+| `pins` | `"fixed"` | `"fixed"`: the end pads' order is the circuit's; `"free"`: the tree picks the order |
+| `merge` | 0.5 | 0–1: how much cheaper a shared run is |
+| `guideWeight` | 0.5 | Cost of a run along a guide relative to elsewhere |
+| `bendCost` | 2 mm | Cost of a bend, in mm of run |
+| `viaCost` | 3 mm | With `vias: "auto"`: what a via costs |
+| `gridStep` | 0.5 mm | Planning grid spacing (must be above 0) |
+| `rounds` | 4 | Rip-up-and-reroute rounds (0 or more) |
+| `thorough` | `true` | Build the tree twice (farthest first, nearest first), keep the cheaper, and reroute in reverse build order: about twice the time. `false` for one build |
+| `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
 
 ### `tree: "auto"`: the router finds the tree
 
