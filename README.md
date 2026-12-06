@@ -413,7 +413,12 @@ bun run render       # renders every fixture to snapshots/*.svg and screenshots/
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
 bun run build
 bun run site         # the documentation site (site/dist); slow the first time
+bun run bench        # the benchmark: every board against tscircuit's default router, with each phase's gate
 ```
+
+### Benchmark
+
+`bun run bench` renders the same boards as the site (cached in `site/.cache`, so a second run is quick), measures the benchmark boards (mixer p1–p7, the DIRECT and MATRIX keyboards, F1, F2 and the hand-off board) against tscircuit's default router, and prints each phase's gate: completion, DRC, length ratio to the default router, worst-line detour, bends and runtime. It writes `bench/latest.json`; `--baseline` also writes [`bench/baseline.json`](bench/baseline.json), the committed baseline with the tscircuit versions it was measured on, and `--gate <phase>` exits 1 unless that phase's gate passes. The nightly run uses `--gate 1`; the site's Benchmark page shows the latest numbers next to the baseline.
 
 CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
