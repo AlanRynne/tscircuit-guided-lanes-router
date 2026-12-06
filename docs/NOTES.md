@@ -37,6 +37,9 @@ Board rules (core 0.0.2506): the `<board>` record always carries tscircuit's def
 - **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.
 - **135° turns** in the path are refused as `UNSUPPORTED_ANGLE`; they would leave an acute corner.
 - **Multi-pad lanes (USB-C doubled pads)** are supported. Extra pads within max(3p, 2.5 mm) of a lane's end pad are joined to it with a straight link. Pads farther out raise `MULTI_DROP_NET`.
+- **Relax back-off (Phase 2, brief C).** The brief asks to move failing vertices back towards stage 1 by bisecting per vertex. A relaxed guide can have more vertices than stage 1's (a 90° corner becomes two 45° turns), and a straight blend of two 45° paths isn't at 45°, so vertices are not blended. The pipeline backs off through the relaxer instead: it pins the stage-1 corners within 1.5 envelope widths of the coordinates the recheck's error names, then raises the guide stiffness towards stage 1's guide (1, 4, 16), and keeps stage 1's route if none passes. A recheck that comes out longer or with more bends counts as a failure. Planned trees are rechecked as planned (`routePlan`): tap points move to the nearest point of the same line, and a same-net join that no longer meets its lane is a failure.
+- **Relax envelope.** The brief gives `halfWidth` as lanes × pitch / 2 + clearance; `relaxTree` keeps `halfWidth + obstacle.clearance` from each shape, so counting clearance in both would keep it twice. The pipeline splits it: `halfWidth` is the copper's half width, (lanes − 1) × pitch / 2 + width / 2, with lanes counted where stage 1's lanes cross each straight's midpoint, and each obstacle carries its own clearance (the hole clearance for holes, the trace clearance otherwise). The recheck, not the envelope, decides what is kept.
+
 
 ## Relaxation core (W2, `src/relax.ts`)
 
