@@ -45,12 +45,16 @@ export interface TreeProblem {
   clearance: number
   /** Longest square exit from a pad (its uncoupled stub). */
   maxLeg: number
-  /** Shortest straight between bends, and between a bend and a merge. */
-  minRun: number
-  /** Shortest straight ahead of a tap: the jog onto the lane and a minimum segment. */
-  tapRun: number
-  /** Shortest straight behind a tap, back to a bend (half a corner cut). */
-  tapBack: number
+  /**
+   * Shortest straight between bends, and between a bend and a merge, on a run whose block carries n
+   * lanes. Stage 1 cuts every corner of a branch for its whole block (the trunk for all lanes), so a
+   * branch of a few lines turns in far less room than the trunk.
+   */
+  minRun: (n: number) => number
+  /** Shortest straight ahead of a tap (the jog onto the lane and a minimum segment), for n lanes. */
+  tapRun: (n: number) => number
+  /** Shortest straight behind a tap, back to a bend (half a corner cut), for n lanes. */
+  tapBack: (n: number) => number
   /** Shortest exit beyond the pad edge, to the lane: a minimum segment and the 45° jog. */
   exitBase: number
   /** The 45° jog onto the lane, and the longest a stub may run outside the bundle. */
@@ -71,6 +75,10 @@ export interface TreeProblem {
   validate?: (plan: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt> }) => string | undefined
   merge: number
   guideWeight: number
+  /** Place lines nearest the end first instead of farthest first. */
+  nearestFirst?: boolean
+  /** Reroute in the reverse order of placement (see `TreeOptions.thorough`). */
+  thorough?: boolean
   bendCost: number
   step: number
   rounds: number
@@ -83,6 +91,8 @@ export interface TreePlan {
   branches: Pt[][]
   /** Where each line taps the tree, by connection name. */
   tapPoints: Record<string, Pt>
+  /** Bends on the way to a tap, by connection name (the guides planner's L-shaped joins). */
+  approach?: Record<string, Pt[]>
   /** Total cost of the tree, in mm-equivalents. */
   cost: number
   /** Rip-up rounds run. */
@@ -358,6 +368,11 @@ export function planTree(P: TreeProblem): TreePlan {
   const band = new Int8Array(n)
   const blocked = new Uint8Array(n)
   const tapAt = new Uint8Array(n)
+  /** Per node: the lanes its branch's block will carry with one more line through it, and whether every straight of that branch is long enough for them. */
+  const blockAfter = new Int32Array(n)
+  const chainOK = new Uint8Array(n)
+  const trunk = new Uint8Array(n)
+  const chainIsTrunk = (id: number) => trunk[id] === 1
 
   const rebuild = () => {
     for (const id of treeNodes) {
@@ -391,6 +406,47 @@ export function planTree(P: TreeProblem): TreePlan {
       }
       ahead[id] = id === root ? 0 : a
     }
+    // Branches as stage 1 takes them (see chains): the trunk's block is every lane; a branch's is the
+    // lines it carries where it merges, one more with a newcomer.
+    {
+      const taps = new Set<number>()
+      for (const L of lines) if (L) taps.add(L.nodes[0]!)
+      const walk = (top: number, size: (last: number) => number, mergeAt: number | undefined) => {
+        const pts = [top]
+        const others: number[] = []
+        for (let cur = top; ; ) {
+          const kk = kids.get(cur) ?? []
+          if (!kk.length) break
+          const main = kk.find((c) => outDir(c) === outDir(cur)) ?? kk.reduce((m, c) => (flow[c]! > flow[m]! || (flow[c] === flow[m] && c < m) ? c : m))
+          for (const c of kk) if (c !== main) others.push(c)
+          pts.push(main)
+          cur = main
+        }
+        const m = size(top)
+        const poly = removeCollinear([...pts.map(pos).reverse(), ...(mergeAt !== undefined ? [pos(mergeAt)] : [])])
+        let shortest = Infinity
+        for (let i = 0; i + 1 < poly.length; i++) shortest = Math.min(shortest, dist(poly[i]!, poly[i + 1]!))
+        let ok = poly.length < 3 || shortest >= P.minRun(m) - 1e-9 ? 1 : 0
+        // Its merges and taps must stay clear of its bends for the bigger block too.
+        for (const id of pts) {
+          if (!ok || id === root) break
+          const side = (kids.get(id) ?? []).some((c) => outDir(c) !== outDir(id))
+          if (!bend[id] && side && (behind[id]! < P.minRun(m) - 1e-9 || ahead[id]! < P.minRun(m) - 1e-9)) ok = 0
+          if (!bend[id] && taps.has(id) && (ahead[id]! < P.tapRun(m) - 1e-9 || backToBend[id]! < P.tapBack(m) - 1e-9)) ok = 0
+        }
+        for (const id of pts) {
+          trunk[id] = mergeAt === undefined ? 1 : 0
+          blockAfter[id] = m
+          chainOK[id] = ok
+        }
+        return others
+      }
+      const queue = walk(root, () => N, undefined)
+      while (queue.length) {
+        const c = queue.shift()!
+        queue.push(...walk(c, (top) => Math.min(N, flow[top]! + 1), next[c]!))
+      }
+    }
     // The cost of one more line from a node to the end, and whether every run on the way has room for it.
     const done = new Uint8Array(n)
     const visit = (id: number) => {
@@ -405,7 +461,7 @@ export function planTree(P: TreeProblem): TreePlan {
       visit(j)
       const turn = j !== root && outDir(j) !== outDir(id)
       follow[id] = follow[j]! + (edgeLen(id, j) * guideFac[id * 4 + outDir(id)]! + (turn ? P.bendCost : 0)) * mc(flow[id]!)
-      accepts[id] = accepts[j]! && (pinned[id] || fits(id, flow[id]! + 1)) ? 1 : 0
+      accepts[id] = accepts[j]! && (pinned[id] || (fits(id, flow[id]! + 1) && chainOK[id])) ? 1 : 0
       done[id] = 1
     }
     for (const id of treeNodes) visit(id)
@@ -572,7 +628,21 @@ export function planTree(P: TreeProblem): TreePlan {
   const touched: number[] = []
   const sid = (id: number, d: number, b: number) => (id * 4 + d) * S + b
 
+  /**
+   * A new run's straights are sized for the block it may grow into: the whole bundle first, as many
+   * lines as fit where it is, down to its own line alone (it then takes only what its straights allow).
+   */
+  let runFor = 0
+  const sizes = [...new Set([N, Math.ceil(N / 2), Math.ceil(N / 4), Math.ceil(N / 8), 1])].filter((k) => k >= 1)
   const route = (si: number): Line | undefined => {
+    for (const k of sizes) {
+      runFor = P.minRun(k)
+      const L = routeSized(si)
+      if (L) return L
+    }
+    return undefined
+  }
+  const routeSized = (si: number): Line | undefined => {
     if (enforce && --budget < 0) throw new TreePlanError(P.starts[si]!.key, "ran out of reroutes fitting the tree to the pins", "order")
     rebuild()
     rejected.order = rejected.tap = rejected.tree = 0
@@ -652,6 +722,17 @@ export function planTree(P: TreeProblem): TreePlan {
       const lg = legs.get(first)!
       candidate(cost, { start: si, e: lg.e, legLen: lg.len, leg: lg.leg, nodes: [...body, ...tailFrom(z)] }, `${z},${d},${lg.e},${Math.floor(first / S) % 4}`)
     }
+    /**
+     * Whether every straight of the run up to a state and on to z is long enough for m lanes. The last
+     * carries on into the tree, so it counts only when it ends at a merge (`last`).
+     */
+    const straightsFit = (state: number, m: number, z: number, last = false) => {
+      if (P.minRun(m) <= runFor + 1e-9 && !last) return true
+      const { body } = bodyTo(state)
+      const poly = removeCollinear([...body.map(pos), pos(z)])
+      for (let i = 0; i + (last ? 1 : 2) < poly.length; i++) if (dist(poly[i]!, poly[i + 1]!) < P.minRun(m) - 1e-9) return false
+      return true
+    }
     /** Meet the tree at z square, on a straight, away from its bends; or carry on straight into the start of a run. */
     const join = (cost: number, state: number, d: number, z: number) => {
       if (z === root || !accepts[z]) return
@@ -659,10 +740,18 @@ export function planTree(P: TreeProblem): TreePlan {
       if (o === d) {
         // Straight into the start of a run, or into a lone bend (whose line then merges here).
         const ks = kids.get(z) ?? []
-        if (ks.length > 1 || (ks.length === 1 && (tapAt[z] || ahead[z]! < P.minRun - 1e-9))) return
+        if (ks.length > 1 || (ks.length === 1 && (tapAt[z] || ahead[z]! < P.minRun(blockAfter[z]!) - 1e-9))) return
+        // The newcomer carries this branch on upstream: its own straights join its block.
+        if (!straightsFit(state, blockAfter[z]!, z, ks.length === 1)) return
         offer(cost + follow[z]!, state, d, z)
       } else if (perpendicular(o, d)) {
-        if (bend[z] || tapAt[z] || behind[z]! < P.minRun - 1e-9 || ahead[z]! < P.minRun - 1e-9) return
+        const need = P.minRun(blockAfter[z]!)
+        // Onto the loose end of a run: the newcomer turns there, a corner of its block.
+        if (!(kids.get(z) ?? []).length) {
+          if (tapAt[z] || ahead[z]! < need - 1e-9 || !straightsFit(state, blockAfter[z]!, z)) return
+          return offer(cost + P.bendCost + follow[z]!, state, d, z)
+        }
+        if (bend[z] || tapAt[z] || behind[z]! < need - 1e-9 || ahead[z]! < need - 1e-9) return
         offer(cost + P.bendCost + follow[z]!, state, d, z)
       }
     }
@@ -688,11 +777,11 @@ export function planTree(P: TreeProblem): TreePlan {
         cost += L * guideFac[x * 4 + d]!
         run += L
         if (inTree(z)) {
-          if (!(turn && step === 0) && run >= P.minRun - 1e-9) join(cost, from, d, z)
+          if (!(turn && step === 0) && run >= runFor - 1e-9) join(cost, from, d, z)
           return
         }
         if (!free(z, d)) return
-        if (run >= P.minRun - 1e-9) return relax(sid(z, d, 1), cost, from)
+        if (run >= runFor - 1e-9) return relax(sid(z, d, 1), cost, from)
         x = z
       }
     }
@@ -708,7 +797,7 @@ export function planTree(P: TreeProblem): TreePlan {
         const minExit = half + P.exitBase
         if (inTree(z)) {
           const o = outDir(z)
-          if (z !== root && perpendicular(o, e) && !bend[z] && !tapAt[z] && ahead[z]! >= P.tapRun - 1e-9 && backToBend[z]! >= P.tapBack - 1e-9 && accepts[z] && t >= minExit - 1e-9)
+          if (z !== root && perpendicular(o, e) && !bend[z] && !tapAt[z] && ahead[z]! >= P.tapRun(blockAfter[z]!) - 1e-9 && backToBend[z]! >= P.tapBack(blockAfter[z]!) - 1e-9 && accepts[z] && t >= minExit - 1e-9)
             candidate(t + follow[z]!, { start: si, e, legLen: t, leg: [...leg], nodes: tailFrom(z) }, `tap ${z},${e}`)
           break
         }
@@ -762,9 +851,11 @@ export function planTree(P: TreeProblem): TreePlan {
     for (const id of treeNodes) {
       const ks = kids.get(id) ?? []
       const side = ks.filter((c) => outDir(c) !== outDir(id))
+      // Sized for the block as it stands (blockAfter counts one more line on a branch).
+      const m = id === root ? N : Math.max(1, blockAfter[id]! - (chainIsTrunk(id) ? 0 : 1))
       const bad = bend[id]
         ? ks.length > 1 || tapAt[id]
-        : (side.length > 0 && (behind[id]! < P.minRun - 1e-9 || ahead[id]! < P.minRun - 1e-9)) || (tapAt[id] && id !== root && (ahead[id]! < P.tapRun - 1e-9 || backToBend[id]! < P.tapBack - 1e-9))
+        : (side.length > 0 && (behind[id]! < P.minRun(m) - 1e-9 || ahead[id]! < P.minRun(m) - 1e-9)) || (tapAt[id] && id !== root && (ahead[id]! < P.tapRun(m) - 1e-9 || backToBend[id]! < P.tapBack(m) - 1e-9))
       if (!bad) continue
       const through = (L: Line) => (side.length ? side.some((c) => L.nodes.includes(c)) && !(bend[id] && ks.length > 1 && L.nodes.includes(ks.reduce((m, c) => (flow[c]! > flow[m]! ? c : m)))) : L.nodes[0] === id)
       const out = lines.filter((L): L is Line => !!L && through(L)).map((L) => L.start)
@@ -861,7 +952,9 @@ export function planTree(P: TreeProblem): TreePlan {
     }
     for (rounds = 0; rounds < P.rounds; rounds++) {
       let changed = false
-      for (const si of sequence) {
+      // Thorough: rip up and reroute in the reverse order of the build, so the lines placed last, which
+      // had to take whatever way in was left, get the first chance at a better one.
+      for (const si of P.thorough ? [...sequence].reverse() : sequence) {
         const old = lines[si]!
         const before = lines.map((L) => L && L.nodes.join(",") + "|" + L.leg.join(","))
         remove(old)
@@ -874,7 +967,7 @@ export function planTree(P: TreeProblem): TreePlan {
   const farthestFirst = P.starts.map((_, i) => i).sort((a, b) => {
     const m = (i: number) => Math.abs(P.starts[i]!.pos.x - P.end.x) + Math.abs(P.starts[i]!.pos.y - P.end.y)
     // Ties by position, not by index: the plan mustn't depend on how the pins happen to be wired.
-    return m(b) - m(a) || P.starts[a]!.pos.x - P.starts[b]!.pos.x || P.starts[a]!.pos.y - P.starts[b]!.pos.y
+    return (P.nearestFirst ? m(a) - m(b) : m(b) - m(a)) || P.starts[a]!.pos.x - P.starts[b]!.pos.x || P.starts[a]!.pos.y - P.starts[b]!.pos.y
   })
   // A: build freely (farthest first), then hold the tree to the pins: reroute lines it delivers out of
   // order until none are. B, C: if that can't be untangled, build again holding the order from the

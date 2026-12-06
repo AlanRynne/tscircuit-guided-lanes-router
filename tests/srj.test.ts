@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
-import { GuidedLanesError, guidedLanes, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
+import { GuidedLanesError, defaultCornerLength, guidedLanes, minSegmentLength, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
 /** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
 function srj(o: {
@@ -470,6 +470,32 @@ describe("taps: edge cases", () => {
     expect(climb.some((q) => Math.abs(q.x + 10) < 1e-9)).toBe(true)
   })
 
+  test("auto tree: thorough (the default) is never costlier than the quick single build, and both route", () => {
+    const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }, { name: "b", at: [-6, -20] }, { name: "c", at: [-12, 12] }], endOrder: ["c", "a", "b"] })
+    const cost = (tree: BundleConfig["tree"]) => {
+      const r = solve(p, taps({ tree, maxUncoupled: "5mm" }))
+      expect(r.traces.length).toBe(3)
+      return r.report.bundles[0]!.tree!.cost
+    }
+    expect(cost("auto")).toBeLessThanOrEqual(cost({ thorough: false }) + 1e-9)
+  }, 20000)
+
+  test("auto tree: a branch's straights are sized for the lanes it carries, not for the whole bundle", () => {
+    // Six lines tap the trunk from above. a and b reach it from below through two offset gaps in two
+    // walls, so their shared branch has to dogleg with straights too short for all eight lanes.
+    const wall = (gapX: number, y: number) => [-1, 1].map((side) => ({ type: "rect", layers: ["top"], center: { x: gapX + side * 14, y }, width: 25, height: 0.4, connectedTo: [] }))
+    const starts = [...[-20, -16, -12, -4, 0, 4].map((x, i) => ({ name: `t${i}`, at: [x, 6] as P })), { name: "a", at: [-14, -20] as P }, { name: "b", at: [-6, -20] as P }]
+    const cfg = taps({ tree: "auto", maxUncoupled: "6mm" })[0]!
+    const extra = [...wall(-10, -8), ...wall(-6, -4)]
+    const plan = planBundle(tapProblem({ starts, extra }), { ...cfg, tree: { pins: "free" } })
+    // What a straight between two corners needs for 8 lanes at this pitch (see minRun in the planner).
+    const all8 = 2 * Math.SQRT1_2 * defaultCornerLength((7 * 0.6) / 2, 0.2) + minSegmentLength(0.2)
+    const straights = plan.branches.flatMap((b) => b.slice(1).map((q, i) => Math.hypot(q.x - b[i]!.x, q.y - b[i]!.y)))
+    expect(Math.min(...straights)).toBeLessThan(all8)
+    const r = solve(tapProblem({ starts, extra, endOrder: [...plan.order].reverse() }), [cfg])
+    expect(r.traces.length).toBe(8)
+  }, 30000)
+
   describe("auto tree: fixed pins", () => {
     // Four pads below the trunk and one above it; the end pads in a given order (top first).
     const five = [
@@ -491,7 +517,7 @@ describe("taps: edge cases", () => {
         // Stage 1 accepted every tap: the planner's exits and stubs were exact.
         expect(r.traces.length).toBe(5)
       }
-    })
+    }, 20000)
 
     test("the planner's order is stage 1's, and every plan routes or fails with a named mismatch", () => {
       const perms = (a: string): string[] => (a.length <= 1 ? [a] : [...a].flatMap((x, i) => perms(a.slice(0, i) + a.slice(i + 1)).map((r) => x + r)))
@@ -521,7 +547,7 @@ describe("taps: edge cases", () => {
       }
       expect(err?.code).toBe("LANE_ORDER_MISMATCH")
       expect(err.message).toMatch(/with free pins the tree delivers [a-e](, [a-e]){4}/)
-    })
+    }, 20000)
 
     test("free pins: the planner picks the order, and wiring the pins that way routes", () => {
       const plan = planBundle(wired("abcde"), { ...cfg[0]!, tree: { pins: "free" } })
@@ -538,7 +564,7 @@ describe("taps: edge cases", () => {
       const b = planBundle(shuffled, cfg[0]!)
       expect(b.path).toEqual(a.path)
       expect(b.cost).toBeCloseTo(a.cost, 9)
-    })
+    }, 20000)
   })
 
   test("auto tree errors", () => {

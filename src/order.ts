@@ -69,7 +69,7 @@ export function locateTap(lines: Pt[][], T: Pt, hint?: Pt): TapPlace | undefined
       const t = dot(sub(T, C), u)
       const lat = dot(sub(T, C), perpLeft(u))
       const ok = !hint || pointSegDist(hint, C, D) <= 1e-6
-      if (ok && t >= -1e-9 && t <= L + 1e-9 && Math.abs(lat) > 1e-6 && (!best || Math.abs(lat) < Math.abs(best.lat)))
+      if (ok && t >= -1e-6 && t <= L + 1e-6 && Math.abs(lat) > 1e-6 && (!best || Math.abs(lat) < Math.abs(best.lat)))
         best = { node, k, segA: C, segB: D, s: acc + t, lat }
       acc += L
     }

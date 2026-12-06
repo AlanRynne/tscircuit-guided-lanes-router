@@ -27,7 +27,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
-import { locateTap, nodeOrders, treeParents } from "./order"
+import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
@@ -534,7 +534,7 @@ export function planBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index =
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
-  if (cfg.vias !== undefined || cfg.approach?.length) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take vias or approach waypoints yet')
+  if (cfg.vias !== undefined || (cfg.approach && Object.keys(cfg.approach).length)) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take vias or approach waypoints yet')
   if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
   const opts: TreeOptions = cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree
   const guide = cleanPath(cfg.path!, rb)
@@ -546,7 +546,6 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   const p = rb.pitch
   const N = rb.connections.length
   const lmin = minSegmentLength(w)
-  const c0 = defaultCornerLength(((N - 1) * p) / 2, w)
   const jog = Math.max(lmin, p)
   const clusterRadius = Math.max(3 * p, 2.5)
   const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
@@ -573,15 +572,35 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       if (a.route_type === "wire" && b?.route_type === "wire" && a.layer === rb.layer && b.layer === rb.layer) copper.push({ a: a as SrjWire, b: b as SrjWire, half: (a as SrjWire).width / 2 })
     })
   for (const c of ctx.routed) if (c.layer === rb.layer) copper.push({ a: c.a, b: c.b, half: c.width / 2 })
-  const minRun = 2 * Math.SQRT1_2 * c0 + lmin
+  // Corners and straights for a block of n lanes (a branch is cut for its own block, the trunk for all).
+  const cornerFor = (n: number) => defaultCornerLength(((Math.max(1, Math.min(N, n)) - 1) * p) / 2, w)
+  const minRun = (n: number) => 2 * Math.SQRT1_2 * cornerFor(n) + lmin
   // The connections in the order of their end pads, as stage 1 reads them.
   const slots = orderAtEnd(endPads, end, mul(endDir, -1)).reverse()
+  if (opts.planner === "guides")
+    return guidesPlan(rb, [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))], starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots }, (t) => {
+      try {
+        // Always with the tree's own order on the end pads, so free and fixed pins refine the same
+        // tree; whether the pins are wired for it is the final routing's check.
+        const free = { freeEnds: { order: t.order, slots } }
+        routeBundle(ctx, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
+        return undefined
+      } catch (err) {
+        if (!(err instanceof GuidedLanesError)) throw err
+        // An order the pins aren't wired for is no single line's fault: routing reports it as it is.
+        if (err.code === "LANE_ORDER_MISMATCH") return undefined
+        // Every line the error names, the first named first.
+        const text = `${err.at ?? ""} ${err.message}`
+        const hit = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
+        return hit.length ? hit : undefined
+      }
+    })
   try {
-    const plan = planTree({
+    const problem: Parameters<typeof planTree>[0] = {
       starts,
       end,
       endDir,
-      tail: Math.min(dist(guide[guide.length - 2]!, end), 2 * minRun),
+      tail: Math.min(dist(guide[guide.length - 2]!, end), 3 * minRun(N)),
       // Holes may need more clearance than pads: grow them by the difference.
       obstacles: obstacles.map((o) => {
         const sh = obstacleShape(o)
@@ -595,8 +614,8 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       clearance: rb.clearance,
       maxLeg: rb.maxUncoupled - jog * (Math.SQRT2 - 1),
       minRun,
-      tapRun: jog + lmin + Math.SQRT1_2 * c0,
-      tapBack: Math.SQRT1_2 * c0 + lmin,
+      tapRun: (n) => jog + lmin + Math.SQRT1_2 * cornerFor(n),
+      tapBack: (n) => Math.SQRT1_2 * cornerFor(n) + lmin,
       exitBase: lmin + jog,
       jog,
       maxUncoupled: rb.maxUncoupled,
@@ -626,12 +645,182 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       bendCost: parseLength(opts.bendCost ?? 2, "bendCost"),
       step: parseLength(opts.gridStep ?? 0.5, "gridStep"),
       rounds: opts.rounds ?? 4,
-    })
+    }
+    // Which lines go first decides which takes a contested way in. Thorough: build the tree both ways
+    // (farthest lines first, then nearest first) and keep the cheaper; a failure counts only if both fail.
+    let plan: TreePlan | undefined
+    let first: unknown
+    const thorough = opts.thorough ?? true
+    for (const nearestFirst of thorough ? [false, true] : [false]) {
+      try {
+        const p = planTree({ ...problem, nearestFirst, thorough })
+        if (!plan || p.cost < plan.cost - 1e-6) plan = p
+      } catch (err) {
+        if (!(err instanceof TreePlanError)) throw err
+        first ??= err
+      }
+    }
+    if (!plan) throw first
     return { ...plan, slots }
   } catch (err) {
     if (err instanceof TreePlanError) return fail(err.kind === "order" ? "LANE_ORDER_MISMATCH" : "TREE_NO_ROUTE", rb, err.message, err.key)
     throw err
   }
+}
+
+/**
+ * The guides planner: the drawn lines are the tree. Connect each line to the nearest straight it can
+ * reach square (room for its exit and jog beside the lanes there, no pad in the way, no other guide
+ * crossed, within maxUncoupled, clear of corners), count each arm's lanes, and reconnect with corners
+ * sized for those counts until nothing moves. The order then follows leaves-up from the taps.
+ */
+function guidesPlan(
+  rb: ResolvedBundle,
+  lines: Pt[][],
+  starts: TreeStart[],
+  shapes: RectShape[],
+  k: { cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[] },
+  validate?: (plan: TreePlan) => string[] | undefined,
+): TreePlan {
+  /**
+   * What stage 1 refused: a line's tap at one spot of a straight ("line|node|straight|t"), then, the
+   * second time on that straight, the whole straight ("line|node|straight").
+   */
+  const banned = new Set<string>()
+  const pickOf = new Map<string, { node: number; i: number; cost: number; spot: string }>()
+  const spotOf = (key: string, node: number, i: number, t: number) => `${key}|${node}|${i}|${t.toFixed(3)}`
+  const tree = treeParents(lines)
+  if ("error" in tree) return fail("TAP_OFF_PATH", rb, `branch ${tree.line - 1} doesn't end on the path or another branch`, `branch ${tree.line - 1}`)
+  const parents = tree.parents
+  const w = rb.width
+  const p = rb.pitch
+  const straights = lines.flatMap((line, node) => line.slice(0, -1).map((C, i) => ({ node, i, C, D: line[i + 1]! })))
+  /** A line's way onto the tree: optionally out along the straight to a bend B, then square to F on it. */
+  type Pick = { node: number; i: number; F: Pt; lat: number; B?: Pt; cost: number }
+  // Lanes each line carries: its own taps plus every branch below it.
+  const counts = (picks: (Pick | undefined)[]) => {
+    const own = lines.map((_, n) => picks.filter((q) => q?.node === n).length)
+    const total = (n: number): number => own[n]! + lines.reduce((a, _, c) => a + (parents[c] === n ? total(c) : 0), 0)
+    return lines.map((_, n) => total(n))
+  }
+  /** Stubs already placed this round (other lines' copper to keep clear of). */
+  let placed: { key: string; a: Pt; b: Pt }[] = []
+  const clearOf = (s: TreeStart, a: Pt, b: Pt, st: (typeof straights)[number]) =>
+    !placed.some((q) => q.key !== s.key && segSegDist(a, b, q.a, q.b) - w < rb.clearance - 1e-6) &&
+    !shapes.some((sh, oi) => !s.own.has(oi) && segShapeDist(a, b, sh) - w / 2 < rb.clearance - 1e-6) &&
+    !straights.some((o) => o !== st && segSegDist(a, b, o.C, o.D) < 1e-6 && pointSegDist(b, o.C, o.D) > 1e-6)
+  // A bend costs this much more than its length; the out-run is tried in these steps.
+  const bendCost = 2
+  const outs = [0, ...Array.from({ length: 16 }, (_, j) => (j + 1) * 0.5).flatMap((a) => [a, -a])]
+  const pick = (s: TreeStart, carry: number[]): Pick | undefined => {
+    let best: Pick | undefined
+    for (const st of straights) {
+      const { node, i, C, D } = st
+      const L = dist(C, D)
+      if (L < 1e-9 || banned.has(`${s.key}|${node}|${i}`)) continue
+      const u = dir(C, D)
+      const t0 = dot(sub(s.pos, C), u)
+      const lat = dot(sub(s.pos, C), perpLeft(u))
+      const n = Math.max(1, carry[node]!)
+      // Clear of the corner cuts at either end (a line's own first point has none).
+      const cut = Math.SQRT1_2 * k.cornerFor(node === 0 ? k.N : n) + k.lmin
+      const line = lines[node]!
+      const lo = i === 0 ? 0 : cut
+      // A branch's last straight also loses the parent's lanes it merges into, and its tap's jog.
+      const merge = node > 0 && i === line.length - 2 ? ((Math.max(1, carry[parents[node]!]!) - 1) * p) / 2 + k.jog : 0
+      const hi = L - (i === line.length - 2 && node === 0 ? 0 : cut + merge)
+      const e = mul(perpLeft(u), -Math.sign(lat))
+      // Room for the exit and jog only: how far out the lane sits is stage 1's check.
+      const band = k.lmin + k.jog
+      if (Math.abs(lat) > rb.maxUncoupled) continue
+      for (const a of outs) {
+        const t = t0 + a
+        const cost = Math.abs(lat) + Math.abs(a) + (a ? bendCost : 0)
+        if (t < lo || t > hi || (best && cost >= best.cost) || banned.has(spotOf(s.key, node, i, t))) continue
+        const F = add(C, mul(u, t))
+        if (!a) {
+          if (Math.abs(lat) < s.half(e) + band || !clearOf(s, s.pos, F, st)) continue
+          best = { node, i, F, lat, cost }
+          continue
+        }
+        // Out along the straight first: the pad's own exit, then a bend, then square onto the straight.
+        const B = add(s.pos, mul(u, a))
+        if (Math.abs(a) < s.half(mul(u, Math.sign(a))) + k.lmin || Math.abs(lat) < w / 2 + band) continue
+        if (!clearOf(s, s.pos, B, st) || !clearOf(s, B, F, st)) continue
+        best = { node, i, F, lat, B, cost }
+      }
+    }
+    return best
+  }
+  const build = (): TreePlan => {
+    let carry = lines.map(() => 1)
+    let picks: (Pick | undefined)[] = []
+    for (let round = 0; round < 4; round++) {
+      // Hardest first: the lines farthest from any arm place their stubs before the easy ones.
+    placed = []
+    const alone = starts.map((s) => pick(s, carry)?.cost ?? Infinity)
+    const seq = starts.map((_, si) => si).sort((x, y) => alone[y]! - alone[x]!)
+    picks = starts.map(() => undefined)
+    for (const si of seq) {
+      const s = starts[si]!
+      const q = pick(s, carry)
+      // The last leg stops short of the guide: lanes run beside it, and stage 1 checks what's there.
+      if (q) {
+        const from = q.B ?? s.pos
+        const F = add(q.F, mul(dir(q.F, from), Math.min(dist(q.F, from), 2 * k.jog + k.lmin)))
+        for (const [a, b] of q.B ? [[s.pos, q.B], [q.B, F]] : [[s.pos, F]]) placed.push({ key: s.key, a: a!, b: b! })
+      }
+      picks[si] = q
+    }
+      const next = counts(picks)
+      if (next.every((c, n) => c === carry[n])) break
+      carry = next
+    }
+    const lost = starts.find((_, si) => !picks[si])
+    if (lost) fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${lost.key} has room for its tap; draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, lost.key)
+    // Drop arms nothing reaches and the leading straights of each arm before its first joiner.
+    const used = counts(picks).map((c) => c > 0)
+    const firstUse = lines.map((line, n) => {
+      let f = line.length - 2
+      picks.forEach((q) => { if (q!.node === n) f = Math.min(f, q!.i) })
+      lines.forEach((bl, c) => {
+        if (parents[c] === n && used[c]) f = Math.min(f, along(line, bl[bl.length - 1]!).k)
+      })
+      return n === 0 ? 0 : f
+    })
+    const tapPoints: Record<string, Pt> = {}
+    starts.forEach((s, si) => (tapPoints[s.key] = picks[si]!.F))
+    const branches = lines.slice(1).map((l, b) => l.slice(firstUse[b + 1]!)).filter((_, b) => used[b + 1])
+    const kept = [lines[0]!, ...branches]
+    const kp = treeParents(kept) as { parents: number[] }
+    pickOf.clear()
+    starts.forEach((x, si) => {
+      const q = picks[si]!
+      const st = straights.find((o) => o.node === q.node && o.i === q.i)!
+      pickOf.set(x.key, { ...q, spot: spotOf(x.key, q.node, q.i, dot(sub(q.F, st.C), dir(st.C, st.D))) })
+    })
+    const approach: Record<string, Pt[]> = {}
+    starts.forEach((s, si) => { if (picks[si]!.B) approach[s.key] = [picks[si]!.B!] })
+    const taps = starts.map((s) => ({ key: s.key, ...locateTap(kept, picks[starts.indexOf(s)]!.B ?? s.pos, tapPoints[s.key])! }))
+    const order = nodeOrders(kept, kp.parents, taps)[0]!
+    const cost = picks.reduce((a, q) => a + q!.cost, 0)
+  return { order, path: lines[0]!, branches, tapPoints, approach, cost, rounds: 0, slots: k.slots }
+  }
+  // Route each tree with stage 1; a line it refuses gives up that straight and the tree is rebuilt.
+  for (let tries = 0; ; tries++) {
+    const plan = build()
+    const named = validate && tries < 8 * starts.length ? validate(plan) : undefined
+    if (!named) return plan
+    // Of the lines it names, the one with the longest way in gives up its straight.
+    const costOf = (n: string) => pickOf.get(n)?.cost ?? -1
+    const bad = named.reduce((m, n) => (costOf(n) > costOf(m) ? n : m))
+    const si = starts.findIndex((x) => x.key === bad)
+    const q = pickOf.get(bad)
+    if (si < 0 || !q) return plan
+    const whole = `${bad}|${q.node}|${q.i}`
+    banned.add([...banned].some((b) => b.startsWith(`${whole}|`)) ? whole : q.spot)
+  }
+
 }
 
 /** The connection a stage-1 error is about: the first one named where it happened (else in the message). */
@@ -659,7 +848,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const entry = cfg.entry ?? "direct"
   if (cfg.tree) {
     const plan = planFor(ctx, cfg, rb, entry, index)
-    const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints }, index)
+    const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
     return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds } } }
   }
   const N = rb.connections.length
@@ -722,6 +911,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           fail("MULTI_DROP_NET", rb, `pad ${x.label} is ${dist(x.pos, term.pos).toFixed(2)} mm from the lane's end pad, not at either end`, x.label)
     return { conn, startPads, endPads, start, end }
   })
+  // Free pins (the planner checking a tree): line freeEnds.order[i] lands on the pad slots[i] is wired to.
+  const free = (cfg as { freeEnds?: { order: string[]; slots: string[] } }).freeEnds
+  if (free) {
+    const was = new Map(lanes.map((l) => [l.conn.name, { ...l }]))
+    free.order.forEach((name, i) => {
+      const l = lanes.find((x) => x.conn.name === name)!
+      const o = was.get(free.slots[i]!)!
+      Object.assign(l, { end: o.end, endPads: o.endPads })
+    })
+  }
 
   // Each pad's exit direction, checked before ordering: an ambiguous pad cluster has no meaningful order.
   const u0 = dir(path[0]!, path[1]!)
@@ -792,7 +991,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
     // Approach waypoints: each list belongs to the start pad nearest its first point.
     const approachFor = new Map<string, Pt[]>()
-    ;(cfg.approach ?? []).forEach((pts, ai) => {
+    if (cfg.approach && !Array.isArray(cfg.approach)) for (const [name, pts] of Object.entries(cfg.approach)) if (pts.length) approachFor.set(name, pts)
+    ;(Array.isArray(cfg.approach) ? cfg.approach : []).forEach((pts, ai) => {
       if (!pts.length) return
       const lane = lanes.reduce((m, l) => (dist(l.start.pos, pts[0]!) < dist(m.start.pos, pts[0]!) ? l : m))
       if (approachFor.has(lane.conn.name)) fail("MULTI_DROP_NET", rb, `two approach lists are nearest to ${lane.start.label}`, `approach ${ai}`)
@@ -941,7 +1141,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         const uv = dir(a, V[i + 1]!)
         if (dot(uv, ud) < 1 - 1e-9 || Math.abs(dot(sub(a, tap!.segA), perpLeft(ud))) > 1e-6) return false
         const t = dot(sub(tap!.T, a), uv)
-        return t >= -1e-9 && t <= dist(a, V[i + 1]!) + 1e-9
+        return t >= -1e-6 && t <= dist(a, V[i + 1]!) + 1e-6
       })
       if (k < 0) fail("TAP_OFF_PATH", rb, `pad ${lane.start.label} sits beside a stretch of the path that corner cuts or a merge took away`, `lane ${name}`)
       tap = { ...tap, k }
@@ -1125,7 +1325,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
 
   // Step 8: clearance.
-  checkClearance(ctx, rb, copper, ordered)
+  checkClearance(ctx, rb, copper, ordered, !!free)
 
   // Bus skew limit (buses are not length-tuned in v1).
   const lengths = lanesPts.map((pts) => polylineLength(pts))
@@ -1206,8 +1406,9 @@ function netMatcher(srj: SimpleRouteJsonInput) {
   return (x: string, y: string) => x === y || find(x) === find(y)
 }
 
-function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[]) {
+function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false) {
   const { srj } = ctx
+  const endPorts = new Set(lanes.flatMap((l) => l.endPads.map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
   const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
@@ -1230,6 +1431,7 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
       const d = segShapeDist(c.a, c.b, shape) - c.width / 2
       if (d < need - 1e-6) {
         const port = o.circuitJsonMetadata?.pcb_port_id
+        if (freeEnds && port !== undefined && endPorts.has(port)) continue
         const bundlePad = port !== undefined && ownPadPorts.has(port)
         fail(
           bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",

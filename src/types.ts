@@ -125,9 +125,10 @@ export interface BundleConfig {
   /**
    * Taps only: waypoints a start pad's lane follows on the bundle layer before it joins, e.g. out of
    * a row and up the side of a keyboard. The last waypoint is where the lane leaves square to the
-   * path. 90° corners are cut to 45°. Each list belongs to the start pad nearest its first point.
+   * path. 90° corners are cut to 45°. Each list belongs to the start pad nearest its first point;
+   * or give them by connection name.
    */
-  approach?: Pt[][]
+  approach?: Pt[][] | Record<string, Pt[]>
   /**
    * Taps only: more paths, making the guide a tree. Each branch ends on the trunk or on another
    * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
@@ -171,6 +172,12 @@ export interface TreeOptions {
   merge?: number
   /** Cost of a run along a guide, per mm, relative to anywhere else. Default 0.5. */
   guideWeight?: number
+  /**
+   * Try harder for short, direct connections: build the tree twice (farthest lines first, then nearest
+   * first) and keep the cheaper, and reroute each in the reverse order it was built. About twice the time.
+   * Default true; false for the quicker single build.
+   */
+  thorough?: boolean
   /** Cost of a bend, in mm of run. Default 2 mm. */
   bendCost?: Length
   /** Planning grid spacing. Pads, guide vertices and the end always sit on grid lines. Default 0.5 mm. */
@@ -183,6 +190,13 @@ export interface TreeOptions {
    * choosing pins; routing still checks it against the pads.
    */
   pins?: "fixed" | "free"
+  /**
+   * "search" (default): grow the tree over a grid, guides only make runs along them cheaper.
+   * "guides": the path and branches are the tree. Each line taps the nearest straight it can reach
+   * square; arms nothing taps are dropped; lanes sort leaves-up (each arm by its taps, a branch
+   * joining as one block), and corners are sized by the lanes each part carries. No search.
+   */
+  planner?: "search" | "guides"
 }
 
 export interface GuidedLanesConfig {
