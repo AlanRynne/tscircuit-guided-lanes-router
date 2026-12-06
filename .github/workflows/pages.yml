@@ -29,6 +29,8 @@ jobs:
           key: site-cache-${{ hashFiles('src/**', 'examples/**', 'mixer/**', 'tests/fixtures/**', 'scripts/site/worker.tsx', 'scripts/site/plan.tsx', 'scripts/site/measure.ts', 'scripts/site/extra.tsx', 'bun.lock') }}
       - run: bun run site
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/dist
