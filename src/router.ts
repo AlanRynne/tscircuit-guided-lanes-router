@@ -30,6 +30,7 @@ import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
+import { diagnoseNoRoute } from "./diagnose"
 import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
@@ -627,6 +628,9 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   }
 }
 
+/** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
+let diagnosing = false
+
 function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides"): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
@@ -759,7 +763,25 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       } catch (err) {
         // A merged net whose tap pad no straight can take: tap at its next pad.
         const m = err instanceof GuidedLanesError && err.code === "TREE_NO_ROUTE" && err.at !== undefined ? merged.get(err.at) : undefined
-        if (!m || m.at + 1 >= m.cands.length) throw err
+        if (!m || m.at + 1 >= m.cands.length) {
+          // Asked for the guides planner (no fallback follows): say what would help.
+          if (!(err instanceof GuidedLanesError && err.code === "TREE_NO_ROUTE" && typeof cfg.tree === "object" && cfg.tree.planner === "guides" && !diagnosing)) throw err
+          throw diagnoseNoRoute(err, {
+            guides, starts, shapes: obstacles.map(obstacleShape), maxUncoupled: rb.maxUncoupled, band: lmin + jog, width: w, clearance: rb.clearance,
+            replan: (v) => {
+              diagnosing = true
+              try {
+                const c = { ...cfg, maxUncoupled: v }
+                planForWith(ctx, c, resolveBundle(srj, c, index), entry, index, "guides")
+                return true
+              } catch {
+                return false
+              } finally {
+                diagnosing = false
+              }
+            },
+          })
+        }
         m.at++
         const si = starts.findIndex((x) => x.key === (err as GuidedLanesError).at)
         starts[si] = startFor(rb.connections.find((c) => c.name === starts[si]!.key)!, m.cands[m.at]!)
