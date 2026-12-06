@@ -2,7 +2,7 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import type { ReactElement } from "react"
 import { guidedLanes } from "../../src"
-import type { BundleConfig, GuidedLanesReport } from "../../src"
+import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesReport, SimpleRouteJsonInput } from "../../src"
 
 export interface RenderResult {
   circuitJson: any[]
@@ -11,18 +11,22 @@ export interface RenderResult {
   errors: any[]
   traces: any[]
   drc: any[]
+  /** The routing data tscircuit handed the lanes phase. */
+  srj?: SimpleRouteJsonInput
 }
 
 /** Render a board whose phase 1 is routed by guided-lanes, then run tscircuit's routing DRC. */
 export async function renderWithLanes(
-  board: (lanesPhase: ReactElement) => ReactElement,
+  board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement,
   bundles: BundleConfig[],
 ): Promise<RenderResult> {
   let report: GuidedLanesReport | undefined
-  const algorithmFn = guidedLanes({ bundles, onReport: (r) => (report = r) })
+  let srj: SimpleRouteJsonInput | undefined
+  const lanes = guidedLanes({ bundles, onReport: (r) => (report = r) })
+  const algorithmFn = (s: any) => ((srj = s), lanes(s))
   const phase = <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />
   const c = new RootCircuit()
-  c.add(board(phase))
+  c.add(board(phase, lanes))
   await c.renderUntilSettled()
   const circuitJson = c.getCircuitJson() as any[]
   const drc = await runAllRoutingChecks(circuitJson as any)
@@ -32,5 +36,6 @@ export async function renderWithLanes(
     errors: circuitJson.filter((e) => String(e.type).endsWith("_error")),
     traces: circuitJson.filter((e) => e.type === "pcb_trace"),
     drc,
+    srj,
   }
 }

@@ -1,0 +1,52 @@
+import { circuitJsonOf } from "./names"
+import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
+import type { Declarations } from "./wrapper"
+
+/**
+ * The bundles as the router reads them: each with what its `<GuidedBus>`/`<GuidedPair>` declared, and a
+ * named pair with its index in the phase when the circuit says which one it is (the routing data carries
+ * no pair names).
+ */
+export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations): BundleConfig[] {
+  const buses = srj.buses ?? []
+  const pairs = srj.differentialPairs ?? []
+  let pairIndexByName: Map<string, number> | undefined
+  const pairIndex = (name: string) => {
+    if (!config.circuit) return undefined
+    pairIndexByName ??= pairIndices(srj, circuitJsonOf(config.circuit))
+    return pairIndexByName.get(name)
+  }
+  return config.bundles.map((b) => {
+    const isPair = b.pair !== undefined || (b.bus === undefined && buses.length === 0)
+    if (!isPair) {
+      const name = b.bus ?? (buses.length === 1 ? buses[0]!.busId : undefined)
+      const declared = name !== undefined ? declarations?.buses.get(name) : undefined
+      return declared && !b.declared ? { ...b, declared } : b
+    }
+    let out = b
+    if (typeof b.pair === "string" && b.pairIndex === undefined && pairs.length > 1) {
+      const i = pairIndex(b.pair)
+      if (i !== undefined) out = { ...out, pairIndex: i }
+    }
+    const declared =
+      typeof b.pair === "string"
+        ? declarations?.pairs.get(b.pair)
+        : declarations?.pairs.size === 1 && pairs.length === 1
+          ? [...declarations.pairs.values()][0]
+          : undefined
+    return declared && !out.declared ? { ...out, declared } : out
+  })
+}
+
+/** Pair name → index in the phase's pairs, from the circuit's source_bus records. */
+function pairIndices(srj: SimpleRouteJsonInput, circuitJson: readonly unknown[]): Map<string, number> {
+  const traceOfConn = new Map(srj.connections.map((c) => [c.name, c.source_trace_id ?? c.name]))
+  const out = new Map<string, number>()
+  for (const e of circuitJson as any[]) {
+    if (e?.type !== "source_bus" || !e.name || !e.differential_pair) continue
+    const pos = e.differential_pair.positive_source_trace_id
+    const i = (srj.differentialPairs ?? []).findIndex((p) => traceOfConn.get(p.connectionNames[0]) === pos)
+    if (i >= 0) out.set(e.name, i)
+  }
+  return out
+}

@@ -2,6 +2,8 @@ import type { ReactElement } from "react"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { bundleLabel, planBundle } from "./router"
 import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
+import { applyDeclarations } from "./declared"
+import type { Declarations } from "./wrapper"
 
 export interface PinOrderSuggestion {
   /** The trace names in the order to wire them to the far-end pins, `wiring[i].pin` first to last. */
@@ -26,7 +28,7 @@ export async function suggestPinOrder(
   board: ReactElement,
   bundle?: string | BundleConfig,
 ): Promise<PinOrderSuggestion> {
-  let found: { srj: SimpleRouteJsonInput; cfg: BundleConfig; index: number } | undefined
+  let found: { srj: SimpleRouteJsonInput; cfg: BundleConfig; index: number; declarations?: Declarations } | undefined
   const pick = (config: GuidedLanesConfig) => {
     const bundles = config.bundles ?? []
     const match = (b: BundleConfig, i: number) =>
@@ -34,11 +36,11 @@ export async function suggestPinOrder(
     const index = bundles.findIndex(match)
     return index >= 0 ? { cfg: typeof bundle === "object" ? bundle : bundles[index]!, index } : undefined
   }
-  const hook: CaptureHook = (srj, config) => {
+  const hook: CaptureHook = (srj, config, declarations) => {
     if (found) return false
     const hit = pick(config)
     if (!hit) return false
-    found = { srj, ...hit }
+    found = { srj, ...hit, declarations }
     return true
   }
 
@@ -61,7 +63,9 @@ export async function suggestPinOrder(
     throw new Error(
       `suggestPinOrder: no guidedLanes() phase on the board holds ${typeof bundle === "string" ? `bundle "${bundle}"` : bundle ? `bundle "${bundleLabel(bundle, 0)}"` : "a bundle with a tree"}`,
     )
-  const { srj, cfg, index } = found
+  const { srj, index, declarations } = found
+  // What the board's <GuidedBus>/<GuidedPair> declared for the bundle (its pitch, say).
+  const cfg = applyDeclarations(srj, { bundles: [found.cfg] }, declarations)[0]!
   if (!cfg.path?.length) throw new Error(`suggestPinOrder: bundle "${bundleLabel(cfg, index)}" needs a path (its last point is the far end)`)
 
   const plan = planBundle(srj, { ...cfg, tree: { ...(typeof cfg.tree === "object" ? cfg.tree : {}), pins: "free" } }, index)

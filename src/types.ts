@@ -51,6 +51,8 @@ export interface SrjBus {
   maxLengthSkew?: number
   traceWidth?: number
   allowedLayers?: string[]
+  preferredLayer?: string
+  preferredLayers?: string[]
 }
 
 export interface SrjDifferentialPair {
@@ -84,6 +86,16 @@ export interface SimpleRouteJsonInput {
   defaultObstacleMargin?: number
   minTraceToPadEdgeClearance?: number
   minTraceToHoleEdgeClearance?: number
+  minViaEdgeToPadEdgeClearance?: number
+  minViaHoleEdgeToViaHoleEdgeClearance?: number
+  minPadEdgeToPadEdgeClearance?: number
+  minBoardEdgeClearance?: number
+  minViaPadDiameter?: number
+  minViaDiameter?: number
+  minViaHoleDiameter?: number
+  allowViaInPad?: boolean
+  /** The board outline; tscircuit omits it when the board is a rectangle equal to `bounds`. */
+  outline?: Pt[]
   obstacles: SrjObstacle[]
   connections: SrjConnection[]
   bounds: { minX: number; maxX: number; minY: number; maxY: number }
@@ -160,20 +172,46 @@ export interface BundleConfig {
   plannedVias?: Record<string, Pt>
   /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
-  /** Via pad diameter. Default 0.6 mm. */
+  /** Via pad diameter. Default: the board's smallest via pad (`minViaPadDiameter`); a smaller value is refused. */
   viaDiameter?: Length
-  /** Via hole diameter. Default 0.3 mm. */
+  /** Via hole diameter. Default: the board's smallest via hole (`minViaHoleDiameter`); a smaller value is refused. */
   viaHoleDiameter?: Length
 
-  /* Stopgaps for values the routing data doesn't carry yet. tscircuit's own value wins when present. */
+  /*
+   * Stopgaps for routing data that doesn't carry a value. Where tscircuit has one (on the <board>, <bus>,
+   * <differentialpair>, <trace>, or a <GuidedBus>/<GuidedPair>), it is used, and a different value here is
+   * refused with CONFIG_CONFLICT: the router never drifts from what tscircuit and its DRC use.
+   */
   pcbTraceWidth?: Length
-  /** Bus centre-to-centre pitch, a length or a width multiple such as "3w". Default "3w". */
+  /** Bus centre-to-centre pitch, a length or a width multiple such as "3w". Default "3w". Prefer `<GuidedBus pcbTraceSpacing>`. */
   pcbTraceSpacing?: Length
-  /** Edge-to-edge clearance to copper outside the bundle. */
+  /** Edge-to-edge clearance to other nets' copper. tscircuit's is the board's `minTraceToPadEdgeClearance`. */
   clearance?: Length
   pcbTraceGap?: Length
   maxLengthSkew?: Length
   maxUncoupledLength?: Length
+
+  /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
+  declared?: DeclaredRules
+  /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
+  pairIndex?: number
+}
+
+/** The props a `<GuidedBus>` or `<GuidedPair>` declares that tscircuit doesn't send to a routing phase. */
+export interface DeclaredRules {
+  kind: "bus" | "pair"
+  name: string
+  /** Bus lane pitch (centre to centre), a length or a width multiple ("3w"). */
+  pcbTraceSpacing?: Length
+  /** Least centre-to-centre spacing to traces outside the bundle, a length or a width multiple ("4w", of the wider trace). */
+  pcbSpacingToOtherSignals?: Length
+  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Reported; not yet routed for. */
+  targetImpedance?: number | string
+  /** Pair differential impedance target, as written. Reported; not yet routed for. */
+  targetDifferentialImpedance?: number | string
+  /** Pairs: the trace names (or port selectors) as written on the pair. */
+  positiveConnection?: string
+  negativeConnection?: string
 }
 
 export interface TreeOptions {
@@ -264,9 +302,24 @@ export interface BundleReport {
   bends: number
   /** Length of the longest single line. */
   longestLine: number
+  /** The rules the bundle was routed by, after reading tscircuit (mm). */
+  rules: BundleRules
   warnings: string[]
   /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. `maxUncoupledUsed` (guides planner only) is the `maxUncoupled` in mm the plan was made with: wider than the default 5 mm when a bus that left `maxUncoupled` unset needed the planner's retry ladder (14, 20, 30 mm). Absent for the search planner. */
   tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number; maxUncoupledUsed?: number }
+}
+
+export interface BundleRules {
+  /** Edge-to-edge clearance to other nets' traces and pads. */
+  clearance: number
+  /** Least centre-to-centre spacing to traces outside the bundle, from `pcbSpacingToOtherSignals`, for a trace of the bundle's width. */
+  spacingToOtherSignals?: number
+  /** Clearance from copper to the board edge. */
+  boardEdge: number
+  viaDiameter: number
+  viaHoleDiameter: number
+  /** Impedance target as declared (bus single-ended, pair differential). */
+  targetImpedance?: number | string
 }
 
 export interface GuidedLanesReport {

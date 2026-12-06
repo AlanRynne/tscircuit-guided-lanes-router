@@ -12,8 +12,9 @@ import { writePcbSnapshot } from "../tests/fixtures/snapshot"
 
 const id = process.argv[2] ?? "MATRIX-SKETCH"
 const f = allFixtures.find((x) => x.id === id)!
+const lanes = guidedLanes({ bundles: f.bundles })
 const variants: [string, any][] = [
-  ["guided-lanes", <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={guidedLanes({ bundles: f.bundles })} />],
+  ["guided-lanes", <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />],
   ["tscircuit default", <autoroutingphase name="lanes" phaseIndex={1} />],
   ["tscircuit bus-lanes", <autoroutingphase name="lanes" phaseIndex={1} autorouter="bus-lanes" />],
 ]
@@ -21,7 +22,7 @@ const rows: Record<string, any>[] = []
 for (const [label, phase] of variants) {
   const t0 = performance.now()
   const c = new RootCircuit()
-  c.add(f.board(phase))
+  c.add(f.board(phase, label === "guided-lanes" ? lanes : undefined))
   let crashed = ""
   await c.renderUntilSettled().catch((e: any) => (crashed = String(e?.message ?? e)))
   const ms = Math.round(performance.now() - t0)

@@ -21,12 +21,15 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 | Hook | Core awaits `algorithmFn(srj)`, calls `start()`, and waits for `complete` or `error`; `GenericLocalAutorouter` is exported from `@tscircuit/core` |
 | `bus_lanes` on the same boards | Straight 8-lane bus: spacing 0.64–1.90 mm, lanes split across both layers. Offset ends: lanes spread to 11.9 mm. Hole in the way: 2 DRC errors. Pair: constant 0.30 mm, zero skew |
 
+Board rules (core 0.0.2506): the `<board>` record always carries tscircuit's defaults (`minTraceToPadEdgeClearance` 0.1, `minTraceToHoleEdgeClearance` 0.2, `minBoardEdgeClearance` 0.2, `minViaPadDiameter` 0.3, `minViaHoleDiameter` 0.2 mm), and they reach the phase. `outline` is sent only when the board isn't a rectangle equal to the routing bounds. A pair's name is in the circuit's `source_bus` (with `differential_pair.positive_source_trace_id`), not in the routing data.
+
 **Decision:** `bus_lanes` lanes are uneven and split, so this package uses its own exact-offset engine for buses, per the spec's M0 decision. `bus_lanes` routes pairs well, so guiding pairs is only worth it when you want to choose the path.
 
 ## Departures from the spec
 
 - **Bump leg rule.** The spec caps bump height at 2 × gap *and* asks for each 45° leg to be at least 3 × width. A 45° leg is h·√2, so both can hold only when gap ≥ 1.06 × width, which rules out every stackup in the spec (0.25/0.15, 0.24/0.13). Legs are therefore held to the general minimum segment, L_min. The flat top keeps the 3 × width rule.
-- **Pairs by index.** The routing data carries no pair names. `pair: "USB"` works only when the phase holds one pair, and adds a warning to the report.
+- **Pairs by index.** The routing data carries no pair names. `pair: "USB"` works when the phase holds one pair (with a warning in the report), or with `circuit` in the config, which finds the pair through the circuit's `source_bus`.
+- **Design rules (W1).** Every rule comes from tscircuit, with @tscircuit/checks' defaults where the routing data has none (`src/rules.ts`); a config value that disagrees is `CONFIG_CONFLICT`. The props tscircuit drops (bus pitch, spacing to other signals, impedance targets) come from `<GuidedBus>`/`<GuidedPair>` (`src/wrapper.ts`).
 - **Extra error codes:** `UNGUIDED_CONNECTION` (a connection in the phase belongs to no bundle, instead of being silently left unrouted), `PITCH_TOO_SMALL`, `LAYER_MISMATCH` and `MISSING_PAIR_GAP` (the spec says "Error: a pair needs a gap" without a code).
 - **Skew report.** Fan-in stubs add real pad-to-pad skew even on a straight bundle (G1: 1.67 mm). The report gives `skew` (pad to pad), `pathSkew` (along the guide path, the spec's "zero skew" for G1) and `localSkew`.
 - **Two-row headers (G8).** Staggered rows route. An aligned 2 × N pin header with direct entry doesn't: a back-row lane can't pass its front-row twin with one jog. Use `entry: "fanout"`.

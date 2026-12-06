@@ -1,6 +1,8 @@
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
-import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, type Fixture } from "./lib"
+import type { ReactElement } from "react"
+import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
+import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
 /**
  * Every board fixture from the spec's Test fixtures section. Each is a small synthetic board with
@@ -250,6 +252,65 @@ export const integrationFixtures: Fixture[] = [
     ),
   },
 ]
+
+/**
+ * A board with its own design rules and a chamfered outline, its bus and pair declared with
+ * <GuidedBus>/<GuidedPair>: the router reads every rule from tscircuit (tests/drift.test.tsx checks
+ * each against the DRC).
+ */
+export const RULES_BOARD = {
+  minTraceToPadEdgeClearance: "0.15mm",
+  minTraceToHoleEdgeClearance: "0.3mm",
+  minBoardEdgeClearance: "0.5mm",
+  minViaPadDiameter: "0.45mm",
+  minViaHoleDiameter: "0.25mm",
+  minViaEdgeToPadEdgeClearance: "0.2mm",
+  minPadEdgeToPadEdgeClearance: "0.12mm",
+} as const
+const octagon = (w: number, h: number, c: number) => [
+  { x: -w / 2 + c, y: -h / 2 }, { x: w / 2 - c, y: -h / 2 }, { x: w / 2, y: -h / 2 + c }, { x: w / 2, y: h / 2 - c },
+  { x: w / 2 - c, y: h / 2 }, { x: -w / 2 + c, y: h / 2 }, { x: -w / 2, y: h / 2 - c }, { x: -w / 2, y: -h / 2 + c },
+]
+export const rulesBoard =
+  (o: { spacing?: string; edge?: string } = {}) =>
+  (lanesPhase: ReactElement, phase: GuidedLanesAlgorithm = unusedPhase()) => (
+    <board width="70mm" height="36mm" outline={octagon(70, 36, 8)} {...RULES_BOARD} minBoardEdgeClearance={o.edge ?? RULES_BOARD.minBoardEdgeClearance}>
+      {lanesPhase}
+      <PadRow name="J1" n={4} x={-25} y={5} />
+      <PadRow name="J2" n={4} x={25} y={5} />
+      {laneTraces("D", 4, "J1", "J2")}
+      <GuidedBus phase={phase} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing={o.spacing ?? "0.6mm"}
+        pcbSpacingToOtherSignals="1mm" targetImpedance="50ohm" connections={laneNames("D", 4)} />
+      <PadRow name="U1" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={-25} y={-8} />
+      <PadRow name="U2" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={25} y={-8} />
+      <trace name="DP" from=".U1 > .pin1" to=".U2 > .pin1" routingPhaseIndex={1} />
+      <trace name="DM" from=".U1 > .pin2" to=".U2 > .pin2" routingPhaseIndex={1} />
+      <GuidedPair phase={phase} name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm"
+        maxLengthSkew="0.5mm" maxUncoupledLength="4mm" targetDifferentialImpedance="90ohm" />
+    </board>
+  )
+const rulesBundles = (bus: Partial<BundleConfig> = {}): BundleConfig[] => [
+  { bus: "DATA", path: [{ x: -20, y: 5 }, { x: 20, y: 5 }], ...bus },
+  { pair: "USB", path: [{ x: -20, y: -8 }, { x: 20, y: -8 }] },
+]
+integrationFixtures.push({ id: "R1", title: "Board rules, a chamfered outline, <GuidedBus> and <GuidedPair>", bundles: rulesBundles(), board: rulesBoard() })
+errorFixtures.push(
+  {
+    id: "R2",
+    title: "Config pitch that differs from the <GuidedBus> pcbTraceSpacing",
+    expect: "CONFIG_CONFLICT",
+    bundles: rulesBundles({ pcbTraceSpacing: "0.8mm" }),
+    board: rulesBoard(),
+  },
+  {
+    id: "R3",
+    title: "Bus inside the board's edge clearance",
+    expect: "OBSTACLE_COLLISION",
+    // The bus detours up to y = 15.5: its outer lane runs 1.5 mm from the top edge (y = 18), under the board's 2 mm edge clearance.
+    bundles: rulesBundles({ path: [{ x: -20, y: 5 }, { x: -10, y: 5 }, { x: -10, y: 15.5 }, { x: 10, y: 15.5 }, { x: 10, y: 5 }, { x: 20, y: 5 }] }),
+    board: rulesBoard({ edge: "2mm" }),
+  },
+)
 
 integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture)
 

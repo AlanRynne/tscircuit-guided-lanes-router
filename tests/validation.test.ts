@@ -12,7 +12,7 @@ const board = (names = ["a", "b"], connectionNames = names): SimpleRouteJsonInpu
     return { name: n, pointsToConnect: [{ x: -20, y: i * 1.27, layer: "top", pcb_port_id: `${n}_a` }, { x: 20, y: i * 1.27, layer: "top", pcb_port_id: `${n}_b` }] }
   })
   const buses = [{ busId: "BUS", name: "BUS", connectionNames, traceWidth: 0.2 }]
-  return { layerCount: 2, minTraceWidth: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses } as SimpleRouteJsonInput
+  return { layerCount: 2, minTraceWidth: 0.15, minTraceToPadEdgeClearance: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses } as SimpleRouteJsonInput
 }
 const trunk = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
 const cfg = (extra: Partial<BundleConfig> = {}): BundleConfig => ({ bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "10mm", tree: "auto", ...extra })
