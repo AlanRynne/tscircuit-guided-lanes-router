@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
+import { checkTree } from "./helpers/plan"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
 import { GuidedLanesError, defaultCornerLength, guidedLanes, minSegmentLength, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
@@ -534,6 +535,7 @@ describe("taps: edge cases", () => {
         // Index 0 is the trunk's right (here the bottom).
         expect([...plan.order].reverse().join("")).toBe(order)
         expect(plan.order).toEqual(plan.slots!)
+        checkTree(plan)
       }
       expect(met).toBeGreaterThan(2)
     }, 30_000)
