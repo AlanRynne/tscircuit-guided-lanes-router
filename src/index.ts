@@ -22,7 +22,22 @@ export {
   defaultCornerLength,
   planBumps,
   BUMP_GAIN,
+  routePlan,
 } from "./router"
+export {
+  routeBundleRelaxed,
+  relaxOptions,
+  identityRelax,
+  identityTune,
+  type RelaxFn,
+  type RelaxInput,
+  type RelaxResult,
+  type RelaxPt,
+  type RelaxObstacle,
+  type TuneFn,
+  type TuneInput,
+  type PipelineOptions,
+} from "./pipeline"
 export { parseLength, parseSpacing } from "./units"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
 export { nameTraces } from "./names"
@@ -74,7 +89,7 @@ export function solveGuidedLanes(
   const bundles = applyDeclarations(srj, config, declarations)
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit })
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
@@ -119,7 +134,7 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     const listeners: Record<string, Listener[]> = {}
     const emit = (event: string, payload: any) => (listeners[event] ?? []).forEach((cb) => cb(payload))
     let timer: ReturnType<typeof setTimeout> | undefined
-    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, unguided: config.unguided })
+    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, unguided: config.unguided, relax: config.relax, pipeline: config.pipeline })
     // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
     // A load failure only matters if something is handed on: it then lands in report.unguided.error.
     const autorouter: UnguidedRouter | undefined =

@@ -1233,19 +1233,27 @@ export interface RouteContext {
   routed: CopperSeg[]
 }
 
+/**
+ * Stage 1 on a tree a planner found (or a relaxed copy of one): the plan's path, branches, taps, vias and
+ * same-net joins become the bundle's, and the bundle is routed as drawn. `tweak` may change the bundle config
+ * stage 1 gets (the pipeline's tune step).
+ */
+export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, index: number, tweak: (c: BundleConfig) => BundleConfig = (c) => c): RoutedBundle {
+  const { srj } = ctx
+  const rb = resolveBundle(srj, cfg, index)
+  const joins = plan.joins ?? {}
+  const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
+  const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
+  const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }), index)
+  const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
+  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
+}
+
 export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
-  if (cfg.tree) {
-    const plan = planFor(ctx, cfg, rb, entry, index)
-    const joins = plan.joins ?? {}
-    const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
-    const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-    const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
-    const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
-  }
+  if (cfg.tree) return routePlan(ctx, cfg, planFor(ctx, cfg, rb, entry, index), index)
   const N = rb.connections.length
   const w = rb.width
   const p = rb.pitch

@@ -147,6 +147,21 @@ When the room is there but off to one side, the message gives the shift instead:
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
+## Relaxing the guide (Phase 2, opt-in)
+
+With `relax: true` (top level, or per bundle), each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
+
+1. **Route.** Stage 1 routes the bundle on its guide, exactly as above. Its failures are the bundle's failures.
+2. **Relax.** The guide stage 1 used (the drawn path and branches, or the tree the planner found) is pulled taut and smooth on the same side of every obstacle, with an envelope of lanes × pitch / 2 + clearance per straight. Only other nets' pads, holes and traces count; the path ends and branch starts stay put.
+3. **Tune.** A hook for stub tuning between relax and recheck (nothing yet).
+4. **Recheck.** Stage 1 again, on the relaxed guide, so a kept route passes every check stage 1's did.
+
+A relaxed route is kept only if it rechecks cleanly and neither its total length nor its bends rise. Otherwise the pipeline backs off: it pins the guide's stage-1 corners nearest the failure, then pulls the whole guide back towards stage 1's (stiffness 1, 4, 16), and in the end keeps stage 1's route. Relaxing never makes a routed bundle fail, longer or bendier. `report.bundles[i].relax` says what happened: `lengthBefore`/`lengthAfter`, `bendsBefore`/`bendsAfter`, `iterations`, `rechecks`, `backedOff`, `kept` (`"relaxed"` or `"stage1"`) and, when stage 1's route was kept, the `reason`.
+
+Options: `relax: { guideStiffness, geometry, maxIterations }`. `guideStiffness` (default 0) pulls the relaxed guide towards the drawn one; `geometry: "45"` (default) snaps it back to 45° runs; `"any-angle"` keeps its angles, which stage 1 refuses until any-angle routing lands (so it backs off to stage 1 today); `maxIterations` caps the relaxer (default 200). A bundle's own `relax` wins over the phase's, so `relax: false` on one bundle opts it out.
+
+The relaxer itself (`src/relax.ts`) is a separate Phase 2 piece. Until it lands, the built-in relaxer hands the guide back unchanged and every bundle keeps stage 1's route. `guidedLanes({ pipeline: { relax, tune } })` takes your own, with `relaxTree`'s interface (`RelaxInput` → `RelaxResult`, exported).
+
 ## Design rules
 
 The router routes by tscircuit's rules, never its own: wherever tscircuit has a value (including its defaults when the board leaves one unset), the router uses exactly that value, so a route it accepts passes tscircuit's DRC.
@@ -239,6 +254,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
+| `relax` | off | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2-opt-in)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
