@@ -48,6 +48,28 @@ import { guidedLanes } from "guided-lanes"
 
 Three things to remember: the phase (`algorithmFn`), every trace tagged with that `routingPhaseIndex`, and a `<bus>` that groups them. A pair's traces must carry `routingPhaseIndex` too: `<differentialpair>` has no phase prop of its own.
 
+### Getting the pin order
+
+With `entry: "taps"` the lines join the bundle along the way, and the order they arrive in at the far end is set by the tree, not by you. Wire the far end any way you like, then ask:
+
+```tsx
+import { suggestPinOrder } from "guided-lanes"
+
+const { order, wiring } = await suggestPinOrder(board, "KEYS")   // board: your <board> element, with its guidedLanes() phase
+// wiring: [{ pin: "J1.pin1", connection: "L_SW4" }, { pin: "J1.pin2", connection: "L_SW3" }, ...]
+```
+
+Wire each pin to its connection (`order` is the same names, pin by pin) and route. It renders the board once with tscircuit (`@tscircuit/core` is loaded only then) and plans the bundle with `pins: "free"`.
+
+If the pins are fixed and the order doesn't fit, you get `LANE_ORDER_MISMATCH` with the wiring that would: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
+
+```tsx
+const circuit = new RootCircuit()
+// ... guidedLanes({ bundles: [...], circuit })
+```
+
+or map a message yourself with `nameTraces(message, circuit.getCircuitJson())`.
+
 ## Which planner
 
 For a bundle that collects many lines (`entry: "taps"`, `branches`, or `tree`), stage 2 chooses where each line joins the tree. `tree.planner` picks how:
@@ -201,7 +223,7 @@ When the pins really are free (an MCU's GPIOs), ask for the cheapest tree's orde
 bun run pin-order DIRECT-AUTO    # prints U1.pin1 L_K8, U1.pin2 L_K12, ...
 ```
 
-`suggestPinOrder(board, bundle)` in `tools/pin-order.tsx` does the same from code. It plans with `pins: "free"`, which skips the order checks, and maps each connection to its trace name and pin. With free pins the plan isn't checked against stage 1 (the pins aren't wired for it yet). Route the board once it's rewired to check it.
+`suggestPinOrder(board, bundle)`, exported by the package, does the same from code (see [Getting the pin order](#getting-the-pin-order); `tools/pin-order.tsx` is the script's wrapper for fixtures). It plans with `pins: "free"`, which skips the order checks, and maps each connection to its trace name and pin. With free pins the plan isn't checked against stage 1 (the pins aren't wired for it yet). Route the board once it's rewired to check it.
 
 The report's `tree` field gives the trunk and branches found. A pad that can't reach the tree raises `TREE_NO_ROUTE`. `approach` isn't supported with it (the planner chooses where each line leaves its pad); `vias: "auto"` is: see below.
 

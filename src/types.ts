@@ -33,7 +33,15 @@ export interface SrjObstacle {
   connectedTo: string[]
   isCopperPour?: boolean
   isNonPlatedHole?: boolean
-  circuitJsonMetadata?: { pcb_port_id?: string; pcb_smtpad_id?: string; pcb_plated_hole_id?: string }
+  circuitJsonMetadata?: {
+    pcb_port_id?: string
+    pcb_smtpad_id?: string
+    pcb_plated_hole_id?: string
+    /** The pad's port name, e.g. "pin3" (tscircuit sets it). */
+    source_port_name?: string
+    /** The pad's part name, e.g. "J1", when tscircuit sends it. */
+    source_component_name?: string
+  }
 }
 
 export interface SrjBus {
@@ -215,6 +223,11 @@ export interface GuidedLanesConfig {
   bundles: BundleConfig[]
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
+  /**
+   * The circuit being rendered (the `RootCircuit`). The routing data only carries trace ids
+   * (`source_trace_7`); with the circuit, error messages name the traces as you wrote them (`L_SW4`).
+   */
+  circuit?: { getCircuitJson(): unknown[] }
 }
 
 /* ---- Output ---- */

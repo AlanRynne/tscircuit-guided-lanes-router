@@ -1,5 +1,7 @@
 import { GuidedLanesSolver } from "./solver"
 import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import { circuitJsonOf, nameTraces } from "./names"
+import { CAPTURE, type CaptureHook } from "./capture"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode } from "./errors"
@@ -19,6 +21,8 @@ export {
 } from "./router"
 export { parseLength, parseSpacing } from "./units"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
+export { nameTraces } from "./names"
+export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 
 type Listener = (ev: any) => void
 
@@ -37,7 +41,11 @@ export interface GuidedLanesAutorouter {
 export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesConfig) {
   const solver = new GuidedLanesSolver({ srj, bundles: config.bundles })
   solver.solve()
-  if (solver.failed) throw solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
+  if (solver.failed) {
+    const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
+    if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
+    throw err
+  }
   const report = solver.getReport()
   config.onReport?.(report)
   return { traces: solver.getOutput(), report, solver }
@@ -50,6 +58,9 @@ export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesC
 export function guidedLanes(config: GuidedLanesConfig) {
   return async (simpleRouteJson: any): Promise<GuidedLanesAutorouter> => {
     const srj = simpleRouteJson as SimpleRouteJsonInput
+    // suggestPinOrder is rendering the board: hand it the routing data and route nothing.
+    const capture = (globalThis as { [CAPTURE]?: CaptureHook })[CAPTURE]
+    if (capture?.(srj, config)) return idleRouter(srj, new GuidedLanesSolver({ srj, bundles: [] }))
     const listeners: Record<string, Listener[]> = {}
     const emit = (event: string, payload: any) => (listeners[event] ?? []).forEach((cb) => cb(payload))
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -84,5 +95,19 @@ export function guidedLanes(config: GuidedLanesConfig) {
       },
     }
     return router
+  }
+}
+
+/** A router that completes with no traces. */
+function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): GuidedLanesAutorouter {
+  const listeners: Record<string, Listener[]> = {}
+  return {
+    input: srj,
+    isRouting: false,
+    solver,
+    start: () => void setTimeout(() => (listeners.complete ?? []).forEach((cb) => cb({ type: "complete", traces: [] })), 0),
+    stop() {},
+    on: (event, callback) => void (listeners[event] ??= []).push(callback),
+    solveSync: () => [],
   }
 }

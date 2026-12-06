@@ -375,6 +375,14 @@ function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBund
   })
 }
 
+/** A pad as the designer knows it: "J1.pin3" (or "pin3" when the routing data has no part name), else its port id. */
+function pinLabel(srj: SimpleRouteJsonInput, pad: Pad): string {
+  const id = pad.point.pcb_port_id ?? pad.point.pointId
+  const m = id ? srj.obstacles.find((o) => o.circuitJsonMetadata?.pcb_port_id === id)?.circuitJsonMetadata : undefined
+  if (!m?.source_port_name) return pad.label
+  return m.source_component_name ? `${m.source_component_name}.${m.source_port_name}` : m.source_port_name
+}
+
 /* ------------------------------------------------------------------ */
 /* Step 2: clean the path                                              */
 /* ------------------------------------------------------------------ */
@@ -1333,7 +1341,18 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const endOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.end.pos })), Pn, uN).reverse()
   if (startOrder.join("|") !== endOrder.join("|")) {
     if (rb.kind === "pair") fail("PAIR_POLARITY_SWAP", rb, "the positive and negative traces swap sides between the ends")
-    fail("LANE_ORDER_MISMATCH", rb, `lane order at the start (${startOrder.join(", ")}) differs from the far end (${endOrder.join(", ")})`)
+    // The far end has to take the lanes in the start's order: lane startOrder[i] goes to the pad endOrder[i] holds now.
+    // Listed by pin label (pin1, pin2, ...), so the message needs no notion of which side is "first".
+    const endPad = new Map(lanes.map((l) => [l.conn.name, l.end]))
+    const wiring = startOrder
+      .map((k, i) => ({ pin: pinLabel(srj, endPad.get(endOrder[i]!)!), conn: k }))
+      .sort((a, b) => a.pin.localeCompare(b.pin, undefined, { numeric: true }))
+    fail(
+      "LANE_ORDER_MISMATCH",
+      rb,
+      `lane order at the start (${startOrder.join(", ")}) differs from the far end (${endOrder.join(", ")}). ` +
+        `To keep the start's order, wire the far end as ${wiring.map((x) => `${x.pin}: ${x.conn}`).join(", ")}; or reorder the start pads`,
+    )
   }
   if (Array.isArray(cfg.order) && cfg.order.join("|") !== startOrder.join("|"))
     fail("LANE_ORDER_MISMATCH", rb, `the configured order (${cfg.order.join(", ")}) differs from the pads' order (${startOrder.join(", ")})`)
