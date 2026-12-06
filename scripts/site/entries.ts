@@ -1,0 +1,108 @@
+import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../../examples/fixtures"
+
+/** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
+export interface Entry {
+  /** Unique, used in file names and anchors. */
+  key: string
+  kind: "fixture" | "mixer"
+  /** Fixture id or mixer problem id. */
+  id: string
+  title: string
+  group: string
+  /** Env for the worker, set before the board modules load (mixer settings). */
+  env: Record<string, string>
+  /** Error code the fixture is built to raise. */
+  expect?: string
+  /** Mixer only: plan with free pins first and wire the breakout row in that order. */
+  planFirst?: boolean
+  /** Time allowed for the default router before the build records "timed out". */
+  defaultTimeoutMs: number
+  note?: string
+}
+
+const FIXTURE_TIMEOUT = 150_000
+const MIXER_TIMEOUT = 200_000
+
+const fixtureEntries = (group: string, list: { id: string; title: string; expect?: string }[]): Entry[] =>
+  list.map((f) => ({
+    key: f.id,
+    kind: "fixture",
+    id: f.id,
+    title: f.title,
+    group,
+    env: {},
+    expect: (f as any).expect,
+    defaultTimeoutMs: FIXTURE_TIMEOUT,
+  }))
+
+export const mixerEntries: Entry[] = [
+  {
+    key: "p1",
+    kind: "mixer",
+    id: "p1",
+    title: "One channel strip, 6 lines to a breakout row",
+    group: "Mixer boards",
+    env: { PLANNER: "guides", MAXU: "14mm" },
+    planFirst: true,
+    defaultTimeoutMs: MIXER_TIMEOUT,
+    note: "One guide up the strip's left side to the breakout row. PLANNER=guides, MAXU=14mm.",
+  },
+  {
+    key: "p5",
+    kind: "mixer",
+    id: "p5",
+    title: "Two channel strips, 12 lines",
+    group: "Mixer boards",
+    env: { PLANNER: "guides", MAXU: "20mm" },
+    planFirst: true,
+    defaultTimeoutMs: MIXER_TIMEOUT,
+    note: "One guide up the middle between the strips. PLANNER=guides, MAXU=20mm.",
+  },
+  {
+    key: "p6",
+    kind: "mixer",
+    id: "p6",
+    title: "Four channel strips, 24 lines",
+    group: "Mixer boards",
+    env: { PLANNER: "guides", MAXU: "20mm", RUNY: "30", BOY: "35" },
+    planFirst: true,
+    defaultTimeoutMs: MIXER_TIMEOUT,
+    note: "A short trunk up to the row, a run each way over the encoders, the two pair gaps feeding the runs. PLANNER=guides, MAXU=20mm, RUNY=30, BOY=35.",
+  },
+  {
+    key: "p7",
+    kind: "mixer",
+    id: "p7",
+    title: "Four strips plus the key column, 32 lines to one breakout row",
+    group: "Mixer boards",
+    env: { PLANNER: "guides" },
+    planFirst: true,
+    defaultTimeoutMs: MIXER_TIMEOUT,
+    note: "Default guide layout: a run from each side over the encoders, the pair gaps and the key column feeding the runs. Defaults (MAXU 14mm).",
+  },
+  {
+    key: "p7-two-gaps",
+    kind: "mixer",
+    id: "p7",
+    title: "Second guide layout: strips feed only the two pair gaps",
+    group: "Mixer boards",
+    env: { PLANNER: "guides", TWOGAPS: "1", MAXU: "20mm", RUNY: "32", BOY: "37" },
+    planFirst: true,
+    defaultTimeoutMs: MIXER_TIMEOUT,
+    note: "TWOGAPS=1 MAXU=20mm RUNY=32 BOY=37: the strips only feed the gaps between 1-2 and 3-4.",
+  },
+]
+
+export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = [
+  {
+    name: "Minimal",
+    blurb: "The smallest working setup: a four-line bus between two headers, one bundle with a three-segment path.",
+    entries: fixtureEntries("Minimal", [{ id: "MINIMAL", title: "Minimal: a 4-line bus between two headers (examples/minimal.tsx)" }]),
+  },
+  { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
+  { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },
+  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT)", blurb: "Later routing around a bundle, two bundles in one phase, and the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\".", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT)", integrationFixtures) },
+  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures) },
+]
+
+export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]
