@@ -443,4 +443,4 @@ CI runs typecheck, build and the quick suite on every push; `test:all` runs nigh
 
 ## Notes and license
 
-What tscircuit core gives a routing phase (M0 findings) and where this package departs from the original spec are in [docs/NOTES.md](docs/NOTES.md); the tree-planner roadmap is in [docs/PLAN-tree-v2.md](docs/PLAN-tree-v2.md). MIT, see [LICENSE](LICENSE).
+What tscircuit core gives a routing phase (M0 findings) and where this package departs from the original spec are in [docs/NOTES.md](docs/NOTES.md); the tree-planner roadmap is in [docs/PLAN-tree-v2.md](docs/PLAN-tree-v2.md), and how the relaxation core (`relaxTree`, Phase 2) pulls a route taut is in [its notes](docs/NOTES.md#relaxation-core-w2-srcrelaxts). MIT, see [LICENSE](LICENSE).
