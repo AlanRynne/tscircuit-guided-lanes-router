@@ -21,7 +21,8 @@
     "test": "bun test",
     "render": "bun scripts/render-all.tsx",
     "m0": "bun probes/m0-baseline.tsx",
-    "pin-order": "bun tools/pin-order.tsx"
+    "pin-order": "bun tools/pin-order.tsx",
+    "site": "bun scripts/build-site.tsx"
   },
   "dependencies": {
     "@tscircuit/solver-utils": "^0.0.25"

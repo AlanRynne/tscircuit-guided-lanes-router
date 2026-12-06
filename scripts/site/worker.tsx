@@ -1,0 +1,131 @@
+/**
+ * One render for the site: a fixture or mixer board, routed one way. Run in its own process so the
+ * build can kill it on a timeout (tscircuit's default router has no way to cancel).
+ *
+ *   bun scripts/site/worker.tsx <fixture|mixer> <id> <unrouted|guided|default> <out prefix> [lines.json]
+ *
+ * Writes <prefix>.svg and <prefix>.json. `unrouted` renders the board with the lane phase left
+ * empty, draws the drawn guides (the reference tree) on top, and records which connections the
+ * phase carries; the other two take that list.
+ */
+import React from "react"
+import { RootCircuit } from "@tscircuit/core"
+import { runAllRoutingChecks } from "@tscircuit/checks"
+import { allFixtures } from "../../examples/fixtures"
+import { extraFixtures } from "./extra"
+import { noRouting } from "../../examples/lib"
+import { guidedLanes } from "../../src"
+import type { BundleConfig, GuidedLanesReport } from "../../src"
+import { writePcbSnapshot } from "../../tests/fixtures/snapshot"
+import { measureTraces } from "./measure"
+import { readFileSync, writeFileSync } from "node:fs"
+
+const [kind, id, variant, prefix, linesFile] = process.argv.slice(2) as [string, string, string, string, string?]
+
+process.on("uncaughtException", (e: any) => {
+  writeFileSync(`${prefix}.json`, JSON.stringify({ id, variant, fatal: String(e?.message ?? e).slice(0, 600) }))
+  process.exit(1)
+})
+
+let bundles: BundleConfig[] = []
+let makeBoard: (phases: any) => any
+let phasesFor: (algo: (i: number, bundles: BundleConfig[]) => any) => any
+
+if (kind === "fixture") {
+  const f = [...allFixtures, ...extraFixtures].find((x) => x.id === id)!
+  bundles = f.bundles
+  makeBoard = f.board
+  phasesFor = (algo) => algo(1, f.bundles)
+} else {
+  const { problems } = await import("../../mixer/problems")
+  const P = problems[id]!
+  makeBoard = P.board
+  phasesFor = (algo) => P.phases((i, b) => algo(i, b))
+}
+
+let report: GuidedLanesReport | undefined
+let srj: any
+const capture = (fn: (s: any) => Promise<any>) => async (s: any) => {
+  srj ??= s
+  return fn(s)
+}
+const phase = (i: number, b: BundleConfig[]) => {
+  if (kind === "mixer") bundles = b
+  const props: any = { name: `lanes${i}`, phaseIndex: i }
+  if (variant === "unrouted") props.algorithmFn = capture(noRouting)
+  else if (variant === "guided") props.algorithmFn = guidedLanes({ bundles: b, onReport: (r) => (report = r) })
+  return <autoroutingphase key={i} {...props} />
+}
+
+const t0 = performance.now()
+const c = new RootCircuit()
+c.add(makeBoard(phasesFor(phase)))
+let crashed = ""
+await c.renderUntilSettled().catch((e: any) => (crashed = String(e?.message ?? e)))
+const ms = Math.round(performance.now() - t0)
+const cj = c.getCircuitJson() as any[]
+
+const out: any = { id, variant, ms }
+if (variant === "unrouted") {
+  out.lines = (srj?.connections ?? []).map((x: any) => x.source_trace_id ?? x.name)
+  // The reference tree: the drawn path (trunk) and branches, as the designer gave them.
+  const notes: any[] = []
+  let k = 0
+  const poly = (pts: any[], w: number) =>
+    pts.slice(1).forEach((b, i) =>
+      notes.push({ type: "pcb_note_line", pcb_note_line_id: `ref_${k++}`, x1: pts[i].x, y1: pts[i].y, x2: b.x, y2: b.y, stroke_width: w, color: "#ffd400" }),
+    )
+  const guides: any[] = []
+  for (const b of bundles) {
+    if (b.path) {
+      poly(b.path, 0.5)
+      guides.push({ path: b.path, branches: b.branches ?? [] })
+    }
+    for (const br of b.branches ?? []) poly(br, 0.35)
+  }
+  out.guides = guides
+  out.bundles = JSON.parse(JSON.stringify(bundles))
+  writePcbSnapshot([...cj, ...notes], `${prefix}.svg`)
+} else {
+  const wanted: string[] = JSON.parse(readFileSync(linesFile!, "utf8")).lines
+  const traces = cj.filter((e) => e.type === "pcb_trace" && wanted.includes(e.source_trace_id))
+  const m = measureTraces(traces)
+  const errors = cj.filter((e) => String(e.type).endsWith("_error"))
+  const drc = ((await runAllRoutingChecks(cj as any)) as any[]).filter((e) => !/not connected/i.test(String(e.message)))
+  const routed = new Set(traces.map((t) => t.source_trace_id)).size
+  Object.assign(out, {
+    routed,
+    total: wanted.length,
+    length: m.length,
+    top: m.top,
+    vias: m.vias,
+    bends: m.bends,
+    grouped: m.length ? m.grouped / m.length : 0,
+    drc: drc.length,
+    drcSample: drc.slice(0, 2).map((e) => String(e.message).slice(0, 160)),
+    errors: errors.length + (crashed ? 1 : 0),
+    errorMessages: [...(crashed ? [crashed] : []), ...errors.map((e) => String(e.message))].slice(0, 3).map((s) => s.slice(0, 600)),
+  })
+  if (report) {
+    const bs = report.bundles
+    const lanes = bs.flatMap((b) => b.lanes)
+    out.report = {
+      totalLength: bs.reduce((a, b) => a + b.totalLength, 0),
+      bends: bs.reduce((a, b) => a + b.bends, 0),
+      detourMax: Math.max(...lanes.map((l) => l.detour)),
+      detourMean: lanes.reduce((a, l) => a + l.detour, 0) / Math.max(1, lanes.length),
+      groupedMean: lanes.reduce((a, l) => a + l.grouped, 0) / Math.max(1, lanes.length),
+      skew: Math.max(...bs.map((b) => b.skew)),
+      pathSkew: Math.max(...bs.map((b) => b.pathSkew)),
+      localSkew: Math.max(...bs.map((b) => b.localSkew)),
+      bumps: bs.reduce((a, b) => a + b.bumps, 0),
+      pitch: bs[0]?.pitch,
+      layer: bs[0]?.layer,
+      warnings: bs.flatMap((b) => b.warnings).slice(0, 3),
+      hasTree: bs.some((b) => !!b.tree),
+    }
+  }
+  writePcbSnapshot(cj, `${prefix}.svg`)
+}
+writeFileSync(`${prefix}.json`, JSON.stringify(out))
+process.exit(0)

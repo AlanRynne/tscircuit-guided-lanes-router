@@ -1,0 +1,238 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { ROOT } from "./jobs"
+import { esc, markdown } from "./markdown"
+import { REPO, SITE_URL, Site, blob, code, exampleBlock, figures, fmt, layout, outcome, pct, threeUp } from "./html"
+import { errorCodes, interfaceDocs } from "./docsgen"
+import { fixtureGroups, mixerEntries } from "./entries"
+import { charts } from "./charts"
+import { featuresPage } from "./features"
+
+const read = (p: string) => readFileSync(join(ROOT, p), "utf8")
+
+export function buildPages(site: Site) {
+  home(site)
+  featuresPage(site)
+  docs(site)
+  gallery(site)
+  mixer(site)
+  compare(site)
+}
+
+/* ---------------- Home ---------------- */
+
+function home(site: Site) {
+  const minimal = read("examples/minimal.tsx")
+  const body = `
+<section class="hero">
+<h1>Exact-pitch bus and differential-pair routing for tscircuit</h1>
+<p class="lede">guided-lanes is a routing phase that routes an N-trace bus, or a differential pair, along a path you draw. Lanes stay at an exact centre-to-centre pitch and stay together from end to end. It plugs into <code>&lt;autoroutingphase algorithmFn&gt;</code>, so tscircuit's own routing is untouched.</p>
+<p><a class="btn" href="features.html">See the features</a><a class="btn secondary" href="examples.html">Browse the examples</a><a class="btn secondary" href="compare.html">Compare with the default router</a></p>
+</section>
+
+<h2 id="why">Why</h2>
+<div class="cards">
+<div class="card"><h3>Exact-pitch lanes</h3><p>Lane <em>i</em> of <em>N</em> sits at (i − (N−1)/2)·p from the path, so the pitch is exact, not "about". Corners are cut to 45° and sized by the lanes they carry.</p></div>
+<div class="card"><h3>Taps</h3><p>Start pads need not sit together. Each one joins the bundle beside where it is, with one 45° jog, so a key matrix or a row of strips collects along the way.</p></div>
+<div class="card"><h3>Trees</h3><p>Draw a trunk and branches, or let the planner find them. Branches merge as one block, so grouped lines stay grouped and arrive in a known order.</p></div>
+<div class="card"><h3>Honest errors</h3><p>The router never returns a partial route. Each failure names the bundle, the place and a fix. See <a href="features.html#errors">the real messages</a>.</p></div>
+</div>
+
+<h2 id="see">Reference tree, ours, theirs</h2>
+<p>Every example on this site is rendered three ways: the <strong>reference tree</strong> (the path and branches the designer drew, in yellow, over the unrouted board), the <strong>guided-lanes</strong> result, and the result of <strong>tscircuit's default autorouter</strong> on the same lines. The tables list routed count, length, bends, vias, DRC errors and time, and say so when a router fails or is far longer.</p>
+${threeUp(site, site.get("MINIMAL"), "home-minimal")}
+<p class="note">The minimal example below. <a href="examples.html#MINIMAL">Metrics and config</a>.</p>
+
+<h2 id="minimal">The smallest example</h2>
+<p>This is <a href="${blob("examples/minimal.tsx")}"><code>examples/minimal.tsx</code></a>: a phase, four traces tagged with it, and the bus that groups them.</p>
+${code(minimal)}
+
+<h2 id="install">Install and use</h2>
+<p>The package is not on npm yet. Add it from the repository, with tscircuit's core and props as peers:</p>
+${code(`bun add github:AlanRynne/tscircuit-guided-lanes-router @tscircuit/core @tscircuit/props`, "bash")}
+<ol>
+<li>Create a phase: <code>&lt;autoroutingphase name="lanes" phaseIndex={1} algorithmFn={guidedLanes({ bundles })} /&gt;</code>.</li>
+<li>Tag the traces that belong to it with <code>routingPhaseIndex={1}</code>, and group them with a <code>&lt;bus&gt;</code> or a <code>&lt;differentialpair&gt;</code>. A pair's traces must carry the index too.</li>
+<li>Give each bundle a <code>path</code> in absolute board millimetres, at multiples of 45°. Add <code>onReport</code> to read lengths, skew, detour and the tree it used.</li>
+</ol>
+<p>From a clone of the repository:</p>
+${code(`bun install
+bun test                 # every fixture rendered in tscircuit with DRC
+bun run site             # rebuild this site into site/dist/
+bun run pin-order DIRECT-AUTO`, "bash")}
+<p>Next: <a href="features.html">Features</a> · <a href="docs.html">Docs</a> · <a href="examples.html">Examples</a> · <a href="mixer.html">Mixer boards</a> · <a href="compare.html">Comparison</a></p>
+`
+  site.write("index.html", layout({ file: "index.html", title: "guided-lanes: exact-pitch lane routing for tscircuit", body }))
+}
+
+/* ---------------- Docs ---------------- */
+
+const mdLink = (href: string) => (/^(https?:|#|mailto:)/.test(href) ? href : blob(href))
+
+function docs(site: Site) {
+  const readme = markdown(read("README.md"), { link: mdLink })
+  const fieldRows = (rows: ReturnType<typeof interfaceDocs>) =>
+    `<div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${rows
+      .map((o) => `<tr><td><code>${esc(o.name)}${o.optional ? "?" : ""}</code></td><td><code>${esc(o.type)}</code></td><td>${esc(o.doc)}</td></tr>`)
+      .join("")}</tbody></table></div>`
+  // Real messages from the error fixtures.
+  const msgFor = new Map<string, { id: string; msg: string }>()
+  for (const r of site.results) {
+    if (!r.entry.expect) continue
+    const m = (r.guided?.data?.errorMessages ?? []).find((x: string) => x.startsWith(r.entry.expect!))
+    if (m) msgFor.set(r.entry.expect, { id: r.entry.key, msg: m })
+  }
+  for (const r of site.results) {
+    // Codes also raised by non-error fixtures (e.g. D5, D6).
+    const x = r.entry.expect
+    if (x && !msgFor.has(x)) {
+      const m = (r.guided?.data?.errorMessages ?? []).find((s: string) => s.startsWith(x))
+      if (m) msgFor.set(x, { id: r.entry.key, msg: m })
+    }
+  }
+  const errTable = `<div class="table-wrap"><table><thead><tr><th>Code</th><th>Fix</th><th>Example</th></tr></thead><tbody>${errorCodes
+    .map((e) => {
+      const m = msgFor.get(e.code)
+      return `<tr><td><code>${e.code}</code></td><td>${esc(e.fix)}</td><td>${m ? `<a href="examples.html#${m.id}">${m.id}</a>` : "–"}</td></tr>`
+    })
+    .join("")}</tbody></table></div>`
+  const generated = `
+<h2 id="reference">Reference generated from the source</h2>
+<p>These tables are built from <a href="${blob("src/types.ts")}"><code>src/types.ts</code></a> and <a href="${blob("src/errors.ts")}"><code>src/errors.ts</code></a> every time the site is built, so they follow the code.</p>
+<h3 id="ref-bundle">BundleConfig</h3>${fieldRows(interfaceDocs("BundleConfig"))}
+<h3 id="ref-tree">TreeOptions</h3>${fieldRows(interfaceDocs("TreeOptions"))}
+<h3 id="ref-lane-report">LaneReport</h3>${fieldRows(interfaceDocs("LaneReport"))}
+<h3 id="ref-bundle-report">BundleReport</h3>${fieldRows(interfaceDocs("BundleReport"))}
+<h3 id="ref-errors">Error codes</h3>
+<p>Each error is a <code>GuidedLanesError</code> with a <code>code</code>, the <code>bundle</code>, where it failed (<code>at</code>) and a <code>fix</code>. The last column links to a fixture that raises it, with the real message.</p>
+${errTable}
+`
+  const toc = [...readme.headings.filter((h) => h.level <= 3 && h.level > 1), { level: 2, text: "Reference from the source", id: "reference" }, { level: 3, text: "BundleConfig", id: "ref-bundle" }, { level: 3, text: "TreeOptions", id: "ref-tree" }, { level: 3, text: "Reports", id: "ref-lane-report" }, { level: 3, text: "Error codes", id: "ref-errors" }]
+  const body = `
+<div class="docs-layout">
+<nav class="toc" aria-label="On this page"><ul>${toc.map((h) => `<li class="l${h.level}"><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ul>
+<p><a href="docs-plan.html">Plan: tree planner v2</a></p></nav>
+<article class="docs">
+<p class="note">This page is the repository's <a href="${blob("README.md")}">README.md</a>, rendered, followed by reference tables generated from the source.</p>
+${readme.html}
+${generated}
+</article>
+</div>`
+  site.write("docs.html", layout({ file: "docs.html", title: "Docs", body }))
+  const plan = markdown(read("docs/PLAN-tree-v2.md"), { link: mdLink })
+  site.write(
+    "docs-plan.html",
+    layout({
+      file: "docs.html",
+      title: "Plan: tree planner v2",
+      narrow: true,
+      body: `<p><a href="docs.html">← Docs</a></p><article class="docs"><p class="note">Rendered from <a href="${blob("docs/PLAN-tree-v2.md")}">docs/PLAN-tree-v2.md</a>.</p>${plan.html}</article>`,
+    }),
+  )
+}
+
+/* ---------------- Examples gallery ---------------- */
+
+function gallery(site: Site) {
+  const jump = fixtureGroups
+    .map((g) => `<a href="#g-${g.entries[0]!.group.replace(/\W+/g, "-")}">${esc(g.name)}</a>`)
+    .join(" · ")
+  const sections = fixtureGroups
+    .map((g) => {
+      const gid = `g-${g.entries[0]!.group.replace(/\W+/g, "-")}`
+      const ids = g.entries.map((e) => `<a href="#${e.key}">${e.key}</a>`).join(" ")
+      return `<h2 id="${gid}">${esc(g.name)}</h2><p>${esc(g.blurb)}</p><p class="jump">${ids}</p>${g.entries.map((e) => exampleBlock(site, site.get(e.key))).join("\n")}`
+    })
+    .join("\n")
+  const body = `
+<h1>Examples</h1>
+<p class="lede">Every fixture in <a href="${blob("examples/fixtures.tsx")}"><code>examples/fixtures.tsx</code></a>, plus the minimal example. Left to right: the reference tree, guided-lanes, tscircuit's default autorouter. Click an image to enlarge it; in the viewer, scroll to zoom, drag to pan, and press 1–3 or the arrow keys to flip between the three at the same zoom.</p>
+<p>Metrics are measured on the lines of the lane phase only, in the same way for both routers. "DRC errors" counts tscircuit's routing checks except "not connected". Times include board generation and run with several boards in parallel, so compare within a row, not across rows. For error fixtures the "ours" column is expected to fail: the message under the image is the router's own.</p>
+<p class="jump">${jump} · <a href="mixer.html">Mixer boards</a> · <a href="compare.html">Summary table and charts</a></p>
+${sections}`
+  site.write("examples.html", layout({ file: "examples.html", title: "Examples gallery", body }))
+}
+
+/* ---------------- Mixer ---------------- */
+
+function mixer(site: Site) {
+  const body = `
+<h1>Mixer boards</h1>
+<p class="lede">Real-sized boards from a mixer design: channel strips (fader, encoder, buttons) with up to 32 lines going to one breakout row. They are the worked examples for the guides planner (<code>tree: { planner: "guides" }</code>); the files are in <a href="${blob("mixer/")}"><code>mixer/</code></a>, the settings in <a href="${blob("mixer/problems.tsx")}"><code>mixer/problems.tsx</code></a>.</p>
+<h2 id="how">How the boards are run</h2>
+<ol>
+<li>The tree is drawn by hand: a trunk up to the breakout row, a run each way over the encoders, and a branch up each gap between strips (the key column too, on p7).</li>
+<li>The breakout row's pins are free, so the guides planner is asked for the order its tree would deliver (<code>pins: "free"</code>) and the row is wired in that order. The order is listed under each board.</li>
+<li>The board is routed with guided-lanes, and separately with tscircuit's default autorouter on the same board, same pin order.</li>
+</ol>
+<p><strong>The reference tree and the planner.</strong> On these boards <code>planner: "guides"</code> is on, so the reference tree <em>is</em> the tree the lanes follow: nothing is searched. Where a board uses the search planner (<code>tree: "auto"</code>, see <a href="examples.html#DIRECT-AUTO">DIRECT-AUTO</a>), the drawn guides are only a hint.</p>
+<p>The default router's time limit here is ${Math.round(mixerEntries[0]!.defaultTimeoutMs / 1000)} s. A "timed out" result means it did not finish in that time on the build machine, not that it never would.</p>
+<p class="jump">${mixerEntries.map((e) => `<a href="#${e.key}">${e.key}</a>`).join(" ")}</p>
+${mixerEntries.map((e) => exampleBlock(site, site.get(e.key), { headingLevel: 2 })).join("\n")}`
+  site.write("mixer.html", layout({ file: "mixer.html", title: "Mixer boards", body }))
+}
+
+/* ---------------- Comparison summary ---------------- */
+
+function compare(site: Site) {
+  const rows = site.results.filter((r) => !r.error)
+  const cell = (run: any, f: (d: any) => string) => (run?.data && run.data.routed !== undefined ? f(run.data) : `<span class="fail">${esc(outcome(run).label)}</span>`)
+  const table = rows
+    .map((r) => {
+      const g = r.guided?.data
+      const d = r.default?.data
+      const both = g?.routed && d?.routed && g.routed === d.routed && g.total === d.total
+      const ratio = both ? g.length / d.length : undefined
+      return `<tr><th scope="row"><a href="${r.entry.kind === "mixer" ? "mixer" : "examples"}.html#${r.entry.key}">${esc(r.entry.key)}</a></th>
+<td class="num">${cell(r.guided, (x) => `${x.routed}/${x.total}`)}</td><td class="num">${cell(r.default, (x) => `${x.routed}/${x.total}`)}</td>
+<td class="num">${cell(r.guided, (x) => fmt(x.length, 0))}</td><td class="num">${cell(r.default, (x) => fmt(x.length, 0))}</td><td class="num">${ratio ? `${ratio.toFixed(2)}×` : "–"}</td>
+<td class="num">${cell(r.guided, (x) => String(x.bends))}</td><td class="num">${cell(r.default, (x) => String(x.bends))}</td>
+<td class="num">${cell(r.guided, (x) => String(x.vias))}</td><td class="num">${cell(r.default, (x) => String(x.vias))}</td>
+<td class="num">${cell(r.guided, (x) => String(x.drc))}</td><td class="num">${cell(r.default, (x) => String(x.drc))}</td>
+<td class="num">${cell(r.guided, (x) => String(x.ms))}</td><td class="num">${cell(r.default, (x) => String(x.ms))}</td>
+<td class="num">${cell(r.guided, (x) => (x.report ? `${fmt(x.report.detourMax, 2)} / ${pct(x.report.groupedMean)}` : "–"))}</td></tr>`
+    })
+    .join("")
+  const stats = summaryStats(site)
+  const body = `
+<h1>Comparison</h1>
+<p class="lede">guided-lanes against tscircuit's default autorouter on every example: ${stats.total} boards, ${stats.both} routed completely by both.</p>
+${stats.html}
+<h2 id="charts">Charts</h2>
+<p>Only boards that both routers routed completely are charted; the table below has the rest. The default router's result is drawn in orange, guided-lanes in blue.</p>
+${charts(site)}
+<h2 id="table">Table</h2>
+<p>Lines of the lane phase only. Ratio is guided-lanes length divided by default length (below 1 means ours is shorter). "Detour / grouped" is ours from the router's report: max detour over any line, and mean share of length run within 1.5 pitch of another line. Timings were taken with several boards running in parallel.</p>
+<div class="table-wrap"><table>
+<thead><tr><th rowspan="2">Board</th><th colspan="2">Routed</th><th colspan="3">Length (mm)</th><th colspan="2">Bends</th><th colspan="2">Vias</th><th colspan="2">DRC</th><th colspan="2">Time (ms)</th><th rowspan="2">Detour / grouped</th></tr>
+<tr><th>ours</th><th>default</th><th>ours</th><th>default</th><th>ratio</th><th>ours</th><th>default</th><th>ours</th><th>default</th><th>ours</th><th>default</th><th>ours</th><th>default</th></tr></thead>
+<tbody>${table}</tbody></table></div>`
+  site.write("compare.html", layout({ file: "compare.html", title: "Comparison with the default autorouter", body }))
+}
+
+function summaryStats(site: Site) {
+  const rs = site.results.filter((r) => !r.error)
+  const ok = (run: any) => run?.data?.routed !== undefined && run.data.routed === run.data.total && run.data.errors === 0
+  const both = rs.filter((r) => ok(r.guided) && ok(r.default) && !r.entry.expect)
+  const shorter = both.filter((r) => r.guided!.data.length < r.default!.data.length * 0.99).length
+  const longer = both.filter((r) => r.guided!.data.length > r.default!.data.length * 1.01).length
+  const fewerBends = both.filter((r) => r.guided!.data.bends < r.default!.data.bends).length
+  const defFail = rs.filter((r) => !r.entry.expect && !ok(r.default))
+  const oursFail = rs.filter((r) => !r.entry.expect && !ok(r.guided))
+  const expectedFail = rs.filter((r) => r.entry.expect)
+  const expectedOk = expectedFail.filter((r) => (r.guided?.data?.errorMessages ?? []).some((m: string) => m.startsWith(r.entry.expect!)))
+  const list = (rs: typeof defFail) => (rs.length ? rs.map((r) => `<a href="${r.entry.kind === "mixer" ? "mixer" : "examples"}.html#${r.entry.key}">${esc(r.entry.key)}</a> (${esc(outcome(r.default === undefined ? undefined : r.default).label)})`).join(", ") : "none")
+  const oursList = oursFail.length ? oursFail.map((r) => `<a href="${r.entry.kind === "mixer" ? "mixer" : "examples"}.html#${r.entry.key}">${esc(r.entry.key)}</a> (${esc(outcome(r.guided).label)})`).join(", ") : "none"
+  return {
+    total: rs.length,
+    both: both.length,
+    html: `<ul>
+<li>Of the ${both.length} non-error boards routed completely by both, guided-lanes is shorter on <strong>${shorter}</strong>, longer on <strong>${longer}</strong>, within 1% on ${both.length - shorter - longer}; it has fewer bends on <strong>${fewerBends}</strong>.</li>
+<li>Default router did not route completely, or reported errors, on: ${list(defFail)}.</li>
+<li>guided-lanes did not route completely on (not counting the error fixtures): ${oursList}.</li>
+<li>Error fixtures that raise the expected code: <strong>${expectedOk.length} of ${expectedFail.length}</strong>.</li>
+</ul>`,
+  }
+}
+
+export { SITE_URL, REPO, figures }

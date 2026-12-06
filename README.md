@@ -1,5 +1,7 @@
 # guided-lanes
 
+[Documentation site, examples and comparison with tscircuit's default autorouter](https://alanrynne.github.io/tscircuit-guided-lanes-router/)
+
 A routing phase for [tscircuit](https://tscircuit.com) that routes an N-trace bus, or a differential pair, along a path you draw. Lanes are held at an exact centre-to-centre pitch and kept together from end to end. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
 
 ```tsx

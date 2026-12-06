@@ -16,5 +16,8 @@ screenshots/mixer/*
 !screenshots/mixer/p6-guides.png
 # scratch output of the compare scripts
 out/
+# the site: built output and the render cache
+site/dist/
+site/.cache/
 # agent worktrees
 .claude/worktrees/
