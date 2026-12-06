@@ -6,10 +6,11 @@
   "description": "Guided bus and differential-pair routing phase for tscircuit: N lanes at an exact pitch along a designer-drawn path",
   "type": "module",
   "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "types": "./src/index.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
+      "types": "./src/index.ts",
+      "bun": "./src/index.ts",
       "import": "./dist/index.js"
     }
   },
