@@ -18,6 +18,7 @@ export const ERROR_CODES = {
   TREE_NO_ROUTE: "Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled",
   TAP_OFF_PATH: "Run the path alongside the pad (or via), on the side its lane is on",
   LENGTH_OUT_OF_BOUNDS: "Lengthen or shorten the path, or relax the bound (bundles aren't length-tuned yet)",
+  INVALID_STACKUP: "Fix the stackup: copper top, inner1, …, bottom from top to bottom, a dielectric between each two, every thickness above zero",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
