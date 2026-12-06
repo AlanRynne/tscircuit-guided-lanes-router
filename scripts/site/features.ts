@@ -119,8 +119,9 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it, or you get <code>LANE_ORDER_MISMATCH</code>. When the pins are free (an MCU's GPIOs), ask the tree for its order with <code>pins: "free"</code>, and wire the part that way. The two trees below differ only in the first column; that difference is what fixed pins cost.`,
     snippet: `bun run pin-order DIRECT-AUTO     # prints U1.pin1 L_K8, U1.pin2 L_K12, ...
 
-// from code (tools/pin-order.tsx)
-const order = await suggestPinOrder(board, bundle)   // plans with pins: "free"`,
+// from code
+import { suggestPinOrder } from "guided-lanes"
+const { wiring } = await suggestPinOrder(board, "KEYS")   // plans with pins: "free"`,
     shots: [["DIRECT-AUTO", ["guided"]], ["DIRECT-AUTO-SUGGESTED", ["guided"]]],
     docs: [["tree-auto-the-router-finds-the-tree", "Pins"]],
   },
