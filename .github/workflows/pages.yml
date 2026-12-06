@@ -3,6 +3,8 @@ name: Pages
 on:
   push:
     branches: [main]
+    # Only what the site is built from.
+    paths: ["src/**", "examples/**", "mixer/**", "tests/fixtures/**", "scripts/**", "site/**", "README.md", "docs/**", "package.json", "bun.lock", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +28,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: site/.cache
-          key: site-cache-${{ hashFiles('src/**', 'examples/**', 'mixer/**', 'tests/fixtures/**', 'scripts/site/worker.tsx', 'scripts/site/plan.tsx', 'scripts/site/measure.ts', 'scripts/site/extra.tsx', 'bun.lock') }}
+          # Each render is cached under its own input hash inside site/.cache, so a cache from an earlier
+          # commit is still useful: restore the newest one and only changed renders re-run.
+          key: site-cache-${{ github.sha }}
+          restore-keys: site-cache-
       - run: bun run site
       - uses: actions/configure-pages@v5
         with:

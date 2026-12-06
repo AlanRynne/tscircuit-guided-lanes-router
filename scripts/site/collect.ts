@@ -1,5 +1,5 @@
 import { allEntries, type Entry } from "./entries"
-import { log, planOrder, runVariant, sourceHash, type RunResult } from "./jobs"
+import { log, planOrder, pruneCache, runVariant, sourceHash, type RunResult } from "./jobs"
 import { writeFileSync } from "node:fs"
 
 export interface Result {
@@ -16,6 +16,8 @@ export interface Result {
 /** Render every entry three ways, a few at a time. Slow boards go first so they overlap the rest. */
 export async function collect(): Promise<Result[]> {
   const global = sourceHash()
+  /** For renders that don't run our router (the bare board, tscircuit's default router). */
+  const boards = sourceHash(false)
   const order = [...allEntries].sort((a, b) => +(b.kind === "mixer") - +(a.kind === "mixer"))
   const results = new Map<string, Result>()
   const one = async (e: Entry) => {
@@ -28,12 +30,12 @@ export async function collect(): Promise<Result[]> {
       // p1 names its breakout pads by signal only (no CH1_ prefix).
       env.BO_ORDER = r.order.map((n) => (e.id === "p1" ? n.replace(/^CH1_/, "") : n)).join(",")
     }
-    r.unrouted = await runVariant(global, e, "unrouted", env, undefined, 180_000)
+    r.unrouted = await runVariant(boards, e, "unrouted", env, undefined, 180_000)
     if (r.unrouted.status !== "ok") return void (r.error = r.unrouted.data?.fatal ?? "board did not render")
     const linesFile = r.unrouted.svg!.replace(/\.svg$/, ".json")
     ;[r.guided, r.default] = await Promise.all([
       runVariant(global, e, "guided", env, linesFile, 300_000),
-      runVariant(global, e, "default", env, linesFile, e.defaultTimeoutMs),
+      runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
     ])
     const g = r.guided.data
     const d = r.default.data
@@ -44,5 +46,6 @@ export async function collect(): Promise<Result[]> {
   await Promise.all(order.map(one))
   const list = allEntries.map((e) => results.get(e.key)!)
   writeFileSync(new URL("../../site/.cache/results-summary.json", import.meta.url).pathname, JSON.stringify(list.map((r) => ({ key: r.entry.key, g: r.guided?.data, d: r.default?.data, error: r.error })), null, 1))
+  log(`cache: removed ${pruneCache()} unused entries`)
   return list
 }
