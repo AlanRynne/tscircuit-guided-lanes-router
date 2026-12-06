@@ -93,6 +93,12 @@ export interface TreePlan {
   tapPoints: Record<string, Pt>
   /** Bends on the way to a tap, by connection name (the guides planner's L-shaped joins). */
   approach?: Record<string, Pt[]>
+  /**
+   * Same-net stubs (the guides planner), by connection name: a net with several pads away from the
+   * bundle's end taps the tree at one of them, and each other pad is joined to the nearest joined pad
+   * by a polyline from that pad to the new one. Stage 1 sees the lane without those pads.
+   */
+  joins?: Record<string, Pt[][]>
   /** Total cost of the tree, in mm-equivalents. */
   cost: number
   /** Rip-up rounds run. */
