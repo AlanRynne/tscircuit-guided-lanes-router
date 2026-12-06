@@ -25,6 +25,7 @@ export {
 } from "./router"
 export { parseLength, parseSpacing } from "./units"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
+export { relaxTree, type RelaxInput, type RelaxResult, type RelaxPt, type RelaxObstacle } from "./relax"
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
