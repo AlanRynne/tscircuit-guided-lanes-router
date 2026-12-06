@@ -122,6 +122,8 @@ interface Tap {
   runLayers: string[]
   /** Waypoints on the bundle layer from the pad to T (T last); 90° corners are cut to 45°. */
   approach: Pt[]
+  /** vias: "auto": a via on the lane itself, where the run from the pad crosses it; the run's layer. */
+  autoVia?: string
   viaD: number
   viaHole: number
 }
@@ -655,17 +657,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
       if (autoVias && !approach.length && wantsVia(l)) {
-        // One via on the square exit line, just outside the bundle: every auto via sits on one line
-        // along the bundle's edge, with room for the jog onto even the nearest lane.
-        const C = centerline[best!.k]!
-        const n = perpLeft(dir(C, centerline[best!.k + 1]!))
-        const edge = dMax + viaD / 2 + lmin + Math.max(lmin, p) + rb.clearance
+        // The via goes where the line, run straight from its pad, crosses its own lane; the lane starts there.
+        // Its place along the lane is known now, its offset only once the lanes are ordered (Step 7).
         const at = `lane ${l.conn.name}`
         if (!l.start.layers.includes(viaLayer)) fail("LAYER_MISMATCH", rb, `pad ${l.start.label} isn't on ${viaLayer}, the layer its net runs on`, at)
-        if (Math.abs(best!.lat) < edge + viaD / 2 + lmin)
-          fail("SEGMENT_TOO_SHORT", rb, `pad ${l.start.label} is ${Math.abs(best!.lat).toFixed(2)} mm from the path, too close for a via outside the bundle`, at)
-        const v = add(l.start.pos, mul(n, -Math.sign(best!.lat) * (Math.abs(best!.lat) - edge)))
-        best = { ...best!, lat: Math.sign(best!.lat) * edge, T: v, vias: [v], runLayers: [viaLayer] }
+        if (rb.pitch - viaD / 2 - w / 2 < rb.clearance - 1e-9)
+          fail("PITCH_TOO_SMALL", rb, `a ${viaD} mm via on a lane leaves ${(rb.pitch - viaD / 2 - w / 2).toFixed(3)} mm to the next lane, under the ${rb.clearance} mm clearance`, at)
+        best = { ...best!, autoVia: viaLayer }
       }
       tapOf.set(l.conn.name, best!)
     }
@@ -728,7 +726,27 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       }
       return first
     }
-    const tap = tapOf.get(name)
+    let tap = tapOf.get(name)
+    if (tap?.autoVia) {
+      // Straight from the pad (on the via layer) to the via on the lane line; the lane starts at the via.
+      const k = tap.k
+      const S = core[k]!
+      const u = dir(S, core[k + 1]!)
+      const v = add(S, mul(u, dot(sub(lane.start.pos, S), u)))
+      const j = dot(sub(v, S), u)
+      const at = `start via of ${name} (${lane.start.label})`
+      if (dist(v, lane.start.pos) < padHalfExtent(lane.start, perpLeft(u)) + tap.viaD / 2 + lmin)
+        fail("SEGMENT_TOO_SHORT", rb, `pad ${lane.start.label} sits too close to its lane for a via between them`, at)
+      const last = k + 1 === core.length - 1
+      const eStub = mk(lane.end, endGroup, core[core.length - 1]!, uN, "end")
+      const room = dist(S, core[k + 1]!) - j - (last ? eStub.j : 0)
+      if ((k > 0 && j < -1e-9) || room < lmin - 1e-9)
+        fail("SEGMENT_TOO_SHORT", rb, `the via joins ${room.toFixed(3)} mm before the lane's next bend; move the path`, at)
+      tap = { ...tap, T: v, vias: [v], runLayers: [tap.autoVia] }
+      const trimmed = [v, ...core.slice(k + 1)]
+      trimmed[trimmed.length - 1] = eStub.pts[eStub.pts.length - 1]!
+      return { lane, name, core: trimmed, sStub: { pts: [lane.start.pos, v], j }, eStub, tap }
+    }
     if (tap) {
       // Leave square to the path, then one 45° jog of about a pitch onto the lane, on segment tap.k.
       const k = tap.k

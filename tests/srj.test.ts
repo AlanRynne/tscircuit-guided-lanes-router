@@ -250,6 +250,11 @@ describe("taps: lanes that join along the path, with vias", () => {
     const viasOf = (n: string) => (traces.find((t) => t.connection_name === n)!.route as any[]).filter((q) => q.route_type === "via")
     expect(viasOf("t0").length).toBe(1)
     expect(viasOf("t0")[0]).toMatchObject({ x: -20, from_layer: "bottom", to_layer: "top" })
+    // The via sits on the lane itself: the next wire runs straight along the path from it, no stub.
+    const r0 = traces.find((t) => t.connection_name === "t0")!.route as any[]
+    const vi = r0.findIndex((q) => q.route_type === "via")
+    expect(r0[vi + 2]).toMatchObject({ route_type: "wire", layer: "top", y: r0[vi]!.y })
+    expect(r0[vi + 2].x).toBeGreaterThan(r0[vi]!.x)
     expect(viasOf("t1").length).toBe(0)
     expect(viasOf("t2").length).toBe(0) // no existing copper: stays on the bundle layer
   })
