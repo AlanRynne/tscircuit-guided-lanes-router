@@ -461,10 +461,13 @@ function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBund
     const layers = ob?.layers ?? [p.layer]
     const label = p.port_selector ?? portId ?? `${conn.name}[${k}]`
     if (checkLayer && !layers.includes(rb.layer) && p.layer !== rb.layer)
-      fail("LAYER_MISMATCH", rb, `pad ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
+      fail("LAYER_MISMATCH", rb, `${p.pcb_port_id ? "pad" : "fanout exit"} ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
     return { point: p, pos, shape: entry !== "fanout" && ob ? obstacleShape(ob) : undefined, layers, label }
   })
 }
+
+/** A point that is no pad: the exit a tscircuit fanout region left on its edge (`pcb_breakout_point_*`). */
+const isFanoutExit = (pad: Pad) => !pad.point.pcb_port_id
 
 /** A pad as the designer knows it: "J1.pin3" (or "pin3" when the routing data has no part name), else its port id. */
 function pinLabel(srj: SimpleRouteJsonInput, pad: Pad): string {
@@ -1526,6 +1529,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const core = cores[li]!.slice()
     const name = lane.conn.name
     const mk = (pad: Pad, group: Pad[], S: Pt, u: Pt, which: string) => {
+      const staggered = exitStubs.get(pad)
+      if (staggered) return staggered
       const e = exits.get(pad)!
       const at = `${which} stub of ${name} (${pad.label})`
       const a0 = padHalfExtent(pad, e) + lmin
@@ -1630,6 +1635,39 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     core[core.length - 1] = eStub.pts[eStub.pts.length - 1]!
     return { lane, name, core, sStub, eStub, tap: undefined as Tap | undefined }
   }
+  // Fanout exits (points with no pad shape) can sit closer together than the pitch, so neighbouring jogs
+  // would run into each other. At each end, a lane jogs only after the lanes it jogs towards have,
+  // its straight exit lengthened until its stub clears theirs.
+  const exitStubs = new Map<Pad, Stub>()
+  if (entry === "fanout")
+    for (const which of ["start", "end"] as const) {
+      const u = which === "start" ? u0 : uN
+      const n = perpLeft(u)
+      const items = ordered
+        .map((lane, li) => {
+          const pad = which === "start" ? lane.start : lane.end
+          const core = cores[li]!
+          const S = which === "start" ? core[0]! : core[core.length - 1]!
+          const qLat = dot(sub(pad.pos, S), n)
+          return { pad, S, name: lane.conn.name, qLat, side: dot(pad.pos, n) }
+        })
+        .filter((x) => !x.pad.shape)
+      // Straight lanes first; then, for lanes moving towards -n, the one farthest along -n first (and mirrored).
+      const rank = (x: (typeof items)[number]) => (Math.abs(x.qLat) < 1e-4 ? -Infinity : x.qLat > 0 ? x.side : -x.side)
+      items.sort((a, b) => rank(a) - rank(b))
+      const inner = Math.min(rb.clearance, p - w) - 1e-6
+      const done: Stub[] = []
+      const clears = (st: Stub) =>
+        done.every((o) => st.pts.every((q, k) => k === 0 || o.pts.every((r, m) => m === 0 || segSegDist(st.pts[k - 1]!, q, o.pts[m - 1]!, r) - w >= inner)))
+      for (const x of items) {
+        const at = `${which} stub of ${x.name} (${x.pad.label})`
+        const e = exits.get(x.pad)!
+        let st = buildStub(x.pad.pos, e, x.S, u, lmin, rb, at)
+        for (let a = lmin + 0.05; !clears(st) && a <= lmin + 8; a += 0.05) st = buildStub(x.pad.pos, e, x.S, u, a, rb, at)
+        exitStubs.set(x.pad, st)
+        done.push(st)
+      }
+    }
   const built = ordered.flatMap((lane, li) => {
     try {
       return [buildLane(lane, li)]
@@ -1715,10 +1753,15 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const tooShort: GuidedLanesError[] = []
   lanesPts.forEach((pts, li) => {
     const own = [...built[li]!.lane.startPads, ...built[li]!.lane.endPads].filter((x) => x.shape)
+    // A fanout exit's jog onto its lane is as long as the exit is off the lane line: tscircuit places the
+    // exits, so a jog shorter than the minimum is allowed there (and only there).
+    const { lane } = built[li]!
+    const exitJog = entry === "fanout" ? [lane.start, lane.end].flatMap((pad, k) => (isFanoutExit(pad) ? [k ? built[li]!.eStub.pts : built[li]!.sStub.pts] : [])) : []
+    const onExitJog = (a: Pt, b: Pt) => exitJog.some((st) => st.some((q) => dist(q, a) < 1e-9) && st.some((q) => dist(q, b) < 1e-9))
     for (let s = 0; s < pts.length - 1; s++) {
       const L = dist(pts[s]!, pts[s + 1]!)
       const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
-      if (L < lmin - 1e-9 && !inPad)
+      if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!))
         tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${built[li]!.name}, near ${fmt(pts[s]!)}`))
     }
   })

@@ -33,6 +33,8 @@ export const PadRow = (p: {
   rotation?: number
   padLength?: number
   padWidth?: number
+  /** The side the part sits on. Default top. */
+  layer?: "top" | "bottom"
 }) => {
   const pitch = p.pitch ?? 1.27
   return (
@@ -41,6 +43,7 @@ export const PadRow = (p: {
       pcbX={p.x}
       pcbY={p.y}
       pcbRotation={p.rotation ?? 0}
+      layer={p.layer}
       footprint={
         <footprint>
           {Array.from({ length: p.n }, (_, k) => (

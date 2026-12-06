@@ -160,6 +160,7 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
 | Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Bundles aren't length-tuned yet, so a lane out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
+| Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
 A bundle config value that disagrees with tscircuit's is refused with `CONFIG_CONFLICT`, naming both values, rather than silently ignored. Each bundle's report carries the rules it was routed by (`report.bundles[i].rules`), and `boardRules(srj)` returns the phase's rules. A test on every fixture (`tests/fixtures.test.tsx`, "no drift") measures each rule against `@tscircuit/checks` on the same board.
 
@@ -179,7 +180,44 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
   targetDifferentialImpedance="90ohm" />
 ```
 
-`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (that needs a stackup). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (widths from the [stackup](#stackup) come later). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+
+### Stackup
+
+The stackup isn't used to route yet; it is read now so via lengths, delay and impedance can build on it. tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
+
+For a board tscircuit has no stackup for (no preset, or a thickness the fabricator doesn't offer), give one in the config, in Circuit JSON's `pcb_stackup` shape, top to bottom. Lengths take units; copper also takes a weight (`"1oz"` is 0.035 mm):
+
+```tsx
+guidedLanes({
+  bundles,
+  circuit,
+  stackup: {
+    layers: [
+      { layer_type: "soldermask", thickness: "15um", relative_permittivity: 3.8 },
+      { layer_type: "copper", layer: "top", thickness: "1oz" },
+      { layer_type: "dielectric", thickness: "1.5mm", relative_permittivity: 4.5 },
+      { layer_type: "copper", layer: "bottom", thickness: "1oz" },
+    ],
+  },
+})
+```
+
+Copper must be named `top`, `inner1`, …, `bottom` in order, with a dielectric between each two, and match the board's layer count; a malformed stackup is `INVALID_STACKUP`. When tscircuit has a stackup too, a config one that differs is `CONFIG_CONFLICT`. The stackup in use is in `report.stackup` (with `source: "tscircuit"` or `"config"`, and a warning when its layers add up to far more or less than the `<board>` thickness). `viaBarrelLength(stackup, "top", "inner1")` and `dielectricAround(stackup, "top")` (height and Dk to the neighbouring copper, for microstrip and stripline) query it. `examples/stackup.tsx` prints a 4-layer JLCPCB board's.
+
+### Other nets in the phase
+
+By default every connection in the phase must belong to a bundle, else `UNGUIDED_CONNECTION`. With `unguided: "pass"` the router routes its bundles, then hands the rest (an enable line beside the bus, a power trace across it) to tscircuit's default autorouter, with the lanes as fixed copper (`examples/handoff.tsx`, `bun examples/handoff.tsx`):
+
+```tsx
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }], unguided: "pass" })
+
+<trace name="EN" from=".J1 > .pin4" to=".J2 > .pin4" routingPhaseIndex={1} />   // in no bundle: routed by the default autorouter
+```
+
+The hand-off runs inside this phase because tscircuit gives a phase's connections to no later phase: a connection a custom phase leaves unrouted stays unrouted, even with a default-router phase after it (`probes/p10-handoff.tsx`). It is the same follow-up core runs after its own fanout preset. The autorouter is tscircuit's default solver (`AutoroutingPipelineSolver9_PreloadedTraceGraph`) on this phase's routing data, so it routes by the board's rules as it would without this phase. `report.unguided` lists the connections handed on and those it routed. If it fails, the lanes are kept, the failure is in `report.unguided.error`, and tscircuit flags each trace it didn't route as missing.
+
+Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscircuit routes them afterwards with its default router, around the lanes. So the simplest pattern needs no option at all: tag only the bundle's traces. `unguided: "pass"` is for the cases where other traces land in the phase anyway, such as a net with a `routingPhaseIndex`, or a phase that selects its connections.
 
 ## Config
 
@@ -191,14 +229,16 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
-| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
+| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given: the exits of a tscircuit `<fanout>` region (see [Starting from a fanout](#starting-from-a-fanout)). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
 | `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, the board's `minViaPadDiameter` and `minViaHoleDiameter` | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below). Vias smaller than the board's minimums are refused |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
-| `circuit` | none | The `RootCircuit`: names traces in errors, and finds a named pair when the phase holds several |
+| `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
+| `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
+| `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
@@ -331,16 +371,34 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 **Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
 
+## Starting from a fanout
+
+A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's own fanout, not by this router. Put the part in a `<fanout>` group (`<breakout>` is the same element); tscircuit routes the region before every phase, and hands the lanes phase each connection starting at the region's exit instead of the pad. Set `entry: "fanout"` on the bundle so it starts from those points (`examples/fanout.tsx`, fixtures F1 and F2):
+
+```tsx
+<fanout name="FO" pcbX={-20} padding="1.5mm" busFanoutDirections={{ BUS: "rightside_center" }}>
+  <chip name="U1" footprint={...} />   {/* 8 pads at 0.5 mm */}
+</fanout>
+<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", path: [...] }] })} />
+{/* traces from .U1 > .pinN to .J2 > .pinN, routingPhaseIndex={1}, and the <bus> (or <GuidedBus>) */}
+```
+
+- **Use the group, not a phase preset.** `<autoroutingphase autorouter="fanout">` runs tscircuit's default router straight after the fanout, which routes the bus before the lanes phase sees it.
+- **Layer.** The exits are on the layer the fanout ends on; `fanoutRoutingLayers={["bottom"]}` puts them on the bottom (F2). The bundle's `layer` must match, else `LAYER_MISMATCH` names the fanout exit.
+- **Order.** The lanes keep the exits' order across the bus, which is the order the fanout delivers them in; a far end wired in another order is `LANE_ORDER_MISMATCH`, with the wiring that would fit.
+- **Width.** tscircuit's fanout escapes at the board's trace width (0.15 mm by default), not the bus's `pcbTraceWidth`, and may space its exits as tightly as that allows (0.25 mm in F1). A bus wider than the gap between two exits can't start there and fails with `OBSTACLE_COLLISION` against the fanout's trace. Keep the bus at the board's width, or give the fanout more room (`padding`).
+- **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is.
+
 ## Errors
 
-The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
+The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`.
 
 ## Limits
 
 - One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
-- `entry: "fanout"` is implemented as "start from the given points with no pad shape". How a fanout phase's exits appear to a later phase is still unverified.
+- `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 
@@ -359,7 +417,7 @@ bun run site         # the documentation site (site/dist); slow the first time
 
 CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
-`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus F1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1 and F2 (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), and FIT1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
 ## Notes and license
 

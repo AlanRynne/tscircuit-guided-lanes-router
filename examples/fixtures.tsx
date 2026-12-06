@@ -2,6 +2,7 @@ import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSke
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
+import { fanoutFixtures } from "./fanout"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
 /**
@@ -312,7 +313,7 @@ errorFixtures.push(
     board: rulesBoard({ edge: "2mm" }),
   },
   {
-    id: "F1",
+    id: "FIT1",
     title: "8-line bus between two mounting holes too close for it",
     expect: "BUNDLE_DOES_NOT_FIT",
     // 3 mm holes 3.8 mm apart, edge to edge: with their 0.2 mm clearance the lane centres have 3.2 mm, so 6
@@ -334,5 +335,7 @@ errorFixtures.push(
 )
 
 integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture)
+
+integrationFixtures.push(...fanoutFixtures)
 
 export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures]

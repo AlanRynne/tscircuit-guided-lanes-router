@@ -4,6 +4,8 @@ import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
+import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
+import { resolveStackup } from "./stackup"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
@@ -28,6 +30,21 @@ export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
 export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
+export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
+export {
+  resolveStackup,
+  normalizeStackup,
+  viaBarrelLength,
+  dielectricAround,
+  stackupCopper,
+  type Stackup,
+  type StackupInput,
+  type StackupLayerInput,
+  type StackupCopper,
+  type StackupDielectric,
+  type StackupSoldermask,
+  type DielectricSide,
+} from "./stackup"
 
 type Listener = (ev: any) => void
 
@@ -44,11 +61,20 @@ export interface GuidedLanesAutorouter {
 
 /**
  * Route bundles synchronously; throws a GuidedLanesError on the first failure. `declarations` are what
- * `<GuidedBus>`/`<GuidedPair>` declared for the phase (guidedLanes() passes its own).
+ * `<GuidedBus>`/`<GuidedPair>` declared for the phase (guidedLanes() passes its own). With
+ * `unguided: "pass"`, `autorouter` routes the connections no bundle holds, with the lanes as fixed copper
+ * (guidedLanes() passes tscircuit's default autorouter); without one they are only listed in the report.
  */
-export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations) {
+export function solveGuidedLanes(
+  srj: SimpleRouteJsonInput,
+  config: GuidedLanesConfig,
+  declarations?: Declarations,
+  autorouter?: UnguidedRouter,
+) {
   const bundles = applyDeclarations(srj, config, declarations)
-  const solver = new GuidedLanesSolver({ srj, bundles, checkFit: config.checkFit })
+  // Read before routing, so a bad or conflicting stackup fails before any work.
+  const stackup = resolveStackup(srj, config)
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
@@ -56,8 +82,23 @@ export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesC
     throw err
   }
   const report = solver.getReport()
+  if (stackup) report.stackup = stackup
+  let traces = solver.getOutput()
+  const handed = report.unguided
+  if (handed?.connections.length && autorouter) {
+    try {
+      const rest = autorouter(handOffInput(srj, handed.connections, traces))
+      traces = [...traces, ...rest]
+      const routed = new Set(rest.map((t) => t.connection_name))
+      handed.routed = handed.connections.filter((n) => routed.has(n) || [...routed].some((r) => r?.startsWith(`${n}_`)))
+    } catch (error) {
+      // The lanes stand; tscircuit flags each trace left unrouted as missing.
+      handed.error = error instanceof Error ? error.message : String(error)
+      if (config.circuit) handed.error = nameTraces(handed.error, circuitJsonOf(config.circuit))
+    }
+  }
   config.onReport?.(report)
-  return { traces: solver.getOutput(), report, solver }
+  return { traces, report, solver }
 }
 
 /** What guidedLanes() returns: the phase's `algorithmFn`, also the `phase` of `<GuidedBus>`/`<GuidedPair>`. */
@@ -78,7 +119,15 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     const listeners: Record<string, Listener[]> = {}
     const emit = (event: string, payload: any) => (listeners[event] ?? []).forEach((cb) => cb(payload))
     let timer: ReturnType<typeof setTimeout> | undefined
-    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles })
+    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, unguided: config.unguided })
+    // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
+    // A load failure only matters if something is handed on: it then lands in report.unguided.error.
+    const autorouter: UnguidedRouter | undefined =
+      config.unguided === "pass"
+        ? await loadDefaultAutorouter().catch((error) => () => {
+            throw error
+          })
+        : undefined
     const router: GuidedLanesAutorouter = {
       input: srj,
       isRouting: false,
@@ -87,7 +136,7 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
         router.isRouting = true
         timer = setTimeout(() => {
           try {
-            const { traces } = solveGuidedLanes(srj, config, declarations)
+            const { traces } = solveGuidedLanes(srj, config, declarations, autorouter)
             emit("progress", { type: "progress", steps: config.bundles.length, progress: 1, phase: "guided-lanes" })
             emit("complete", { type: "complete", traces })
           } catch (error) {
@@ -105,7 +154,7 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
         ;(listeners[event] ??= []).push(callback)
       },
       solveSync() {
-        return solveGuidedLanes(srj, config, declarations).traces
+        return solveGuidedLanes(srj, config, declarations, autorouter).traces
       },
     }
     return router

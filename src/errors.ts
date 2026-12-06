@@ -1,6 +1,6 @@
 export const ERROR_CODES = {
   UNKNOWN_BUNDLE: "Assign its members to the phase, or fix the name",
-  UNGUIDED_CONNECTION: "Give the connection a bundle, or move it out of this phase",
+  UNGUIDED_CONNECTION: 'Give the connection a bundle, set unguided: "pass" to hand it to the default autorouter, or move it out of this phase',
   UNSUPPORTED_ANGLE: "Adjust the path points",
   LANE_ORDER_MISMATCH: "Reorder pins or rotate a part",
   MULTI_DROP_NET: "Declare the lane's link as its own trace; leave the rest of the net to the autorouter",
@@ -19,6 +19,7 @@ export const ERROR_CODES = {
   TAP_OFF_PATH: "Run the path alongside the pad (or via), on the side its lane is on",
   LENGTH_OUT_OF_BOUNDS: "Lengthen or shorten the path, or relax the bound (bundles aren't length-tuned yet)",
   BUNDLE_DOES_NOT_FIT: "Draw the guide where there is room, move it by the shift given, narrow the pitch or the lane count, or split the bundle across two layers",
+  INVALID_STACKUP: "Fix the stackup: copper top, inner1, …, bottom from top to bottom, a dielectric between each two, every thickness above zero",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 

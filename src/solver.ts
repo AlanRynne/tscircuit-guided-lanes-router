@@ -2,6 +2,7 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
+import { withFanoutExits } from "./fanout"
 import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 
@@ -9,34 +10,44 @@ const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0"
 
 /** Routes one bundle per step, like tscircuit's own solvers. Never returns a partial route. */
 export class GuidedLanesSolver extends BaseSolver {
+  /** The routing data as routed: tscircuit's, with its fanout regions read (see withFanoutExits). */
   readonly srj: SimpleRouteJsonInput
+  private readonly input: SimpleRouteJsonInput
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
   /** The pre-route fit check of each bundle, by index (empty with `checkFit: false`). */
   fits: FitResult[] = []
   readonly checkFit: boolean
+  /** With `unguided: "pass"`: the phase's connections that belong to no bundle, left for tscircuit's default autorouter. */
+  unguided: string[] = []
+  readonly unguidedMode: "error" | "pass"
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; checkFit?: boolean }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean }) {
     super()
-    this.srj = params.srj
+    this.input = params.srj
+    this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
     this.checkFit = params.checkFit ?? true
+    this.unguidedMode = params.unguided ?? "error"
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.srj, bundles: this.bundles, checkFit: this.checkFit }] as any
+    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit }] as any
   }
 
   override _setup() {
-    if (!this.bundles.length) return this.abort(new GuidedLanesError("UNKNOWN_BUNDLE", "(config)", "the config lists no bundles"))
-    // Fail fast: every bundle must exist, and every connection in the phase must belong to one.
+    if (!this.bundles.length && this.unguidedMode !== "pass")
+      return this.abort(new GuidedLanesError("UNKNOWN_BUNDLE", "(config)", "the config lists no bundles"))
+    // Fail fast: every bundle must exist, and every connection in the phase must belong to one (or, with
+    // unguided: "pass", is left for the default autorouter).
     try {
       const guided = new Set(this.bundles.flatMap((b, i) => resolveBundle(this.srj, b, i).connections.map((c) => c.name)))
       const left = this.srj.connections.filter((c) => !guided.has(c.name))
-      if (left.length)
+      if (this.unguidedMode === "pass") this.unguided = left.map((c) => c.name)
+      else if (left.length)
         throw new GuidedLanesError(
           "UNGUIDED_CONNECTION",
           bundleLabel(this.bundles[0]!, 0),
@@ -126,7 +137,7 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   getReport(): GuidedLanesReport {
-    return {
+    const report: GuidedLanesReport = {
       bundles: this.routed.map((r, i) => {
         const f = this.fits[i]
         if (!f) return r.report
@@ -134,6 +145,8 @@ export class GuidedLanesSolver extends BaseSolver {
         return { ...r.report, fit }
       }),
     }
+    if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
+    return report
   }
 
   override visualize(): GraphicsObject {

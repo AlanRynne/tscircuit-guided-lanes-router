@@ -1,4 +1,5 @@
 import type { Pt } from "./geometry"
+import type { Stackup, StackupInput } from "./stackup"
 
 /* ---- The subset of tscircuit's SimpleRouteJson this package reads (checked against @tscircuit/core in tests). ---- */
 
@@ -33,6 +34,8 @@ export interface SrjObstacle {
   connectedTo: string[]
   isCopperPour?: boolean
   isNonPlatedHole?: boolean
+  /** The keepout tscircuit puts over a fanout region once it is routed; its exits lie on its edge. */
+  isFanoutSourceKeepout?: boolean
   circuitJsonMetadata?: {
     pcb_port_id?: string
     pcb_smtpad_id?: string
@@ -81,6 +84,8 @@ export interface SrjTrace {
   type: "pcb_trace"
   pcb_trace_id: string
   connection_name?: string
+  /** Point ids the trace ends on; a fanout trace names its exit (`pcb_breakout_point_*`). */
+  connectsTo?: string[]
   route: Array<SrjWire | { route_type: string; [k: string]: unknown }>
 }
 
@@ -269,6 +274,14 @@ export interface TreeOptions {
 
 export interface GuidedLanesConfig {
   bundles: BundleConfig[]
+  /**
+   * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
+   * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
+   * the rest to tscircuit's default autorouter in the same phase, with the lanes as fixed copper.
+   * tscircuit gives a phase's connections to no later phase, so this follow-up runs inside ours, as
+   * core runs its default router straight after its own fanout phase.
+   */
+  unguided?: "error" | "pass"
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
@@ -281,6 +294,12 @@ export interface GuidedLanesConfig {
    * can't fails with BUNDLE_DOES_NOT_FIT, naming the stretch, the room it needs and has, and what would fit.
    */
   checkFit?: boolean
+  /**
+   * The board's stackup, for a board tscircuit has none for. tscircuit writes one (`pcb_stackup`) when the
+   * `<board>` has a `fabricatorPreset`; the router reads it through `circuit`, and a different one here is
+   * refused with CONFIG_CONFLICT. Same shape as Circuit JSON's `pcb_stackup`: layers top to bottom.
+   */
+  stackup?: StackupInput
 }
 
 /* ---- Output ---- */
@@ -344,4 +363,17 @@ export interface BundleRules {
 
 export interface GuidedLanesReport {
   bundles: BundleReport[]
+  /** The stackup the phase was routed with: tscircuit's, else the config's. Absent when neither has one. */
+  stackup?: Stackup
+  /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
+  unguided?: UnguidedReport
+}
+
+export interface UnguidedReport {
+  /** Connections handed on, by name. */
+  connections: string[]
+  /** Those the default autorouter routed. */
+  routed: string[]
+  /** Its error, when it failed; the bundles' lanes are kept, and tscircuit flags each unrouted trace as missing. */
+  error?: string
 }
