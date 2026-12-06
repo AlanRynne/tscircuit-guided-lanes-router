@@ -117,8 +117,11 @@ export interface BundleConfig {
    * and joins its lane from the via. An entry may be a chain of vias: the runs alternate layers,
    * ending on `viaLayer` into the last via (e.g. an SMD pad on top → via → bottom → via → top).
    * Each via or chain belongs to the start pad nearest its first via.
+   * "auto": the router places them. A line gets one via when its pad isn't on the bundle layer, or
+   * when all of its net's existing copper runs on the other layer; the via sits on its square exit
+   * line just outside the bundle, so auto vias line up along the bundle's edge.
    */
-  vias?: (Pt | Pt[])[]
+  vias?: (Pt | Pt[])[] | "auto"
   /**
    * Taps only: waypoints a start pad's lane follows on the bundle layer before it joins, e.g. out of
    * a row and up the side of a keyboard. The last waypoint is where the lane leaves square to the

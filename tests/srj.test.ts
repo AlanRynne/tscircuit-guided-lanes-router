@@ -230,6 +230,30 @@ describe("taps: lanes that join along the path, with vias", () => {
     for (let i = 1; i < pts.length - 1; i++) expect(Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))).toBeLessThanOrEqual(45 + 1e-6)
   })
 
+  test('vias: "auto" adds a via where the net runs on the other layer, and only there', () => {
+    const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
+    for (const o of p.obstacles) if (o.center.y === -6) o.layers = ["top", "bottom"]
+    // Earlier copper hanging off t0's pad on the bottom and off t1's pad on top (the same nets: they share the pad).
+    const link = (name: string, x: number, layer: string) => ({
+      type: "pcb_trace" as const,
+      pcb_trace_id: `${name}_link`,
+      connection_name: `${name}_link`,
+      route: [
+        { route_type: "wire" as const, x, y: -6, width: 0.15, layer },
+        { route_type: "wire" as const, x, y: -15, width: 0.15, layer },
+      ],
+    })
+    p.traces = [link("t0", -20, "bottom"), link("t1", -12, "top")]
+    for (const o of p.obstacles) if (o.center.x === -20 && o.center.y === -6) o.connectedTo.push("t0_link")
+    for (const o of p.obstacles) if (o.center.x === -12 && o.center.y === -6) o.connectedTo.push("t1_link")
+    const { traces } = solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias: "auto", maxUncoupled: "10mm" }])
+    const viasOf = (n: string) => (traces.find((t) => t.connection_name === n)!.route as any[]).filter((q) => q.route_type === "via")
+    expect(viasOf("t0").length).toBe(1)
+    expect(viasOf("t0")[0]).toMatchObject({ x: -20, from_layer: "bottom", to_layer: "top" })
+    expect(viasOf("t1").length).toBe(0)
+    expect(viasOf("t2").length).toBe(0) // no existing copper: stays on the bundle layer
+  })
+
   test("a via on an SMD pad's lane → LAYER_MISMATCH; a pad beside no straight → TAP_OFF_PATH", () => {
     const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
     expect(codeOf(() => solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias: [{ x: -20, y: -3 }], maxUncoupled: "10mm" }]))).toBe("LAYER_MISMATCH")

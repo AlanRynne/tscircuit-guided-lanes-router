@@ -58,7 +58,7 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
-| `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer |
+| `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below) |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps used only when tscircuit's value is missing |
 
@@ -70,7 +70,9 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 `examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom, each column coming up through a via above the keyboard. With the MCU below the right edge (`MATRIX`), one bundle collects the columns along the top and the rows down the right edge. With the MCU at the top right (`MATRIX-TR`), the columns and rows arrive from different directions, so each gets its own bundle into its own group of pins.
 
-With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via on their column line, row 1 drops in from above, and rows 2–4 stay on top and come up just right of the keyboard, following `approach` waypoints. A `vias` entry may also be a chain of vias whose runs alternate layers, for a line that has to cross to the other layer and back.
+`vias: "auto"` lets the router decide. A line gets one via when its pad isn't on the bundle layer, or when all of its net's existing copper (earlier phases' traces) runs on the other layer: it stays on its own layer up to the bundle and changes layer only there. The via sits on the line's square exit just outside the bundle, so auto vias line up along the bundle's edge. Lines with `approach` waypoints never get one.
+
+With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via the router places on their column line (`vias: "auto"`), row 1 drops in from above, and rows 2–4 stay on top and come up just right of the keyboard, following `approach` waypoints. A `vias` entry may also be a chain of vias whose runs alternate layers, for a line that has to cross to the other layer and back.
 
 A bundle collects lines only along one path heading towards its end; it can't merge two arms that meet at a corner. Lines arriving from different directions need one bundle each.
 
@@ -124,7 +126,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 81 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 82 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

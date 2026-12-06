@@ -106,7 +106,7 @@ interface MatrixBundle {
   /** U1 pin order, pin 1 first. */
   members: string[]
   path: { x: number; y: number }[]
-  vias?: ({ x: number; y: number } | { x: number; y: number }[])[]
+  vias?: ({ x: number; y: number } | { x: number; y: number }[])[] | "auto"
   maxUncoupled?: string
   approach?: { x: number; y: number }[][]
 }
@@ -114,8 +114,8 @@ const COL_NAMES = Array.from({ length: COLS }, (_, c) => `COL${c + 1}`)
 const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
 /**
  * "gap": everything collected between the first and second rows of keys, into U1 on the right.
- * - Columns already cross the gap on the bottom layer: each gets a via on its column line, just below
- *   the bundle, and rises into it (the lane starts at the row-2 switch, so its short bottom run lies
+ * - Columns already cross the gap on the bottom layer. With `vias: "auto"` the router sees that and
+ *   gives each a via on its column line, just below the bundle, where it rises in (the lane starts at the row-2 switch, so its short bottom run lies
  *   along the column link it belongs to).
  * - Row 1 sits just above the gap and drops straight into the bundle from above.
  * - Rows 2–4 stay on top: out of their last diode, up just right of the keyboard (where the top layer
@@ -136,9 +136,8 @@ const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBun
         // North to south at U1: row 1 (joins from above), then the right-hand joiners in joining order.
         members: ["ROW1", ...COL_NAMES, "ROW2", "ROW3", "ROW4"],
         path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
-        vias: [
-          ...Array.from({ length: COLS }, (_, c) => ({ x: sx(c) + PIN1.x, y: GAP_VIA_Y })),
-        ],
+        // The router places the column vias: their nets run on the bottom layer.
+        vias: "auto",
         approach: [1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_VIA_Y }]),
         // Row 4 runs ~55 mm up the right edge before it joins.
         maxUncoupled: "60mm",

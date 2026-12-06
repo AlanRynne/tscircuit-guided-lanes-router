@@ -600,7 +600,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     // Each via (or chain of vias) belongs to the start pad nearest its first via. Runs alternate layers,
     // ending on viaLayer into the last via, which changes onto the bundle layer.
     const viaFor = new Map<string, { vias: Pt[]; runLayers: string[] }>()
-    ;(cfg.vias ?? []).forEach((entry, vi) => {
+    const autoVias = cfg.vias === "auto"
+    ;(autoVias ? [] : (cfg.vias as (Pt | Pt[])[] | undefined) ?? []).forEach((entry, vi) => {
       const chain = Array.isArray(entry) ? entry : [entry]
       if (!chain.length) return
       const lane = lanes.reduce((m, l) => (dist(l.start.pos, chain[0]!) < dist(m.start.pos, chain[0]!) ? l : m))
@@ -616,6 +617,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       })
       viaFor.set(lane.conn.name, { vias: chain, runLayers })
     })
+    // vias: "auto": a line comes in on the other layer, through one via, when its pad isn't on the
+    // bundle layer or when every bit of its net's existing copper runs on the other layer.
+    const sameNet = netMatcher(srj)
+    const wantsVia = (l: LanePlan) => {
+      if (!l.start.layers.includes(rb.layer)) return true
+      const layers = new Set<string>()
+      for (const t of srj.traces ?? [])
+        if (sameNet(t.connection_name ?? t.pcb_trace_id, l.conn.name))
+          for (const r of t.route) if (r.route_type === "wire") layers.add(String(r.layer))
+      return layers.size > 0 && !layers.has(rb.layer)
+    }
     // Approach waypoints: each list belongs to the start pad nearest its first point.
     const approachFor = new Map<string, Pt[]>()
     ;(cfg.approach ?? []).forEach((pts, ai) => {
@@ -642,6 +654,19 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, ...chain, approach, viaD, viaHole }
       }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
+      if (autoVias && !approach.length && wantsVia(l)) {
+        // One via on the square exit line, just outside the bundle: every auto via sits on one line
+        // along the bundle's edge, with room for the jog onto even the nearest lane.
+        const C = centerline[best!.k]!
+        const n = perpLeft(dir(C, centerline[best!.k + 1]!))
+        const edge = dMax + viaD / 2 + lmin + Math.max(lmin, p) + rb.clearance
+        const at = `lane ${l.conn.name}`
+        if (!l.start.layers.includes(viaLayer)) fail("LAYER_MISMATCH", rb, `pad ${l.start.label} isn't on ${viaLayer}, the layer its net runs on`, at)
+        if (Math.abs(best!.lat) < edge + viaD / 2 + lmin)
+          fail("SEGMENT_TOO_SHORT", rb, `pad ${l.start.label} is ${Math.abs(best!.lat).toFixed(2)} mm from the path, too close for a via outside the bundle`, at)
+        const v = add(l.start.pos, mul(n, -Math.sign(best!.lat) * (Math.abs(best!.lat) - edge)))
+        best = { ...best!, lat: Math.sign(best!.lat) * edge, T: v, vias: [v], runLayers: [viaLayer] }
+      }
       tapOf.set(l.conn.name, best!)
     }
   }
@@ -930,13 +955,8 @@ const toTrace = (id: string, connection: string, pts: Pt[], width: number, layer
   route: pts.map((q) => ({ route_type: "wire" as const, x: q.x, y: q.y, width, layer })),
 })
 
-function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[]) {
-  const { srj } = ctx
-  const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
-  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
-  const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
-  const b = srj.bounds
-  // Connections that share a pad are one net: an earlier phase's copper on a lane's own net may touch it.
+/** Connections that share a pad are one net: an earlier phase's copper on a lane's own net may touch it. */
+function netMatcher(srj: SimpleRouteJsonInput) {
   const parent = new Map<string, string>()
   const find = (x: string): string => {
     const q = parent.get(x)
@@ -946,7 +966,16 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
     return r
   }
   for (const o of srj.obstacles) for (const n of o.connectedTo.slice(1)) parent.set(find(n), find(o.connectedTo[0]!))
-  const sameNet = (x: string, y: string) => x === y || find(x) === find(y)
+  return (x: string, y: string) => x === y || find(x) === find(y)
+}
+
+function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[]) {
+  const { srj } = ctx
+  const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
+  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
+  const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
+  const b = srj.bounds
+  const sameNet = netMatcher(srj)
   for (const c of copper) {
     for (const q of [c.a, c.b])
       if (q.x < b.minX - EPS || q.x > b.maxX + EPS || q.y < b.minY - EPS || q.y > b.maxY + EPS)
