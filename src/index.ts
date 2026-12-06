@@ -4,7 +4,7 @@ import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
 
 export * from "./types"
-export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode } from "./errors"
+export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
 export { GuidedLanesSolver } from "./solver"
 export {
   routeBundle,

@@ -21,6 +21,11 @@ export const ERROR_CODES = {
 
 export type GuidedLanesErrorCode = keyof typeof ERROR_CODES
 
+/** A stage-1 refusal that names a pad (`pad` is its pcb_port_id). */
+export type Refusal =
+  | { kind: "near-pad"; pad: string; lane: [{ x: number; y: number }, { x: number; y: number }] }
+  | { kind: "short-tap"; pad: string }
+
 /** Every failure names the bundle and where it happened. The router never returns a partial route. */
 export class GuidedLanesError extends Error {
   readonly code: GuidedLanesErrorCode
@@ -31,6 +36,13 @@ export class GuidedLanesError extends Error {
   also?: GuidedLanesError[]
   /** `planner: "guides"` TREE_NO_ROUTE: what to do about the pad (also summed up at the end of `message`). */
   hint?: { pad: string; nearestGuide?: { at: { x: number; y: number }; distance: number }; suggestMaxUncoupled?: string; exit?: { x: number; y: number } }
+  /**
+   * Stage 1, when a refusal is a pad's: which pad, and for a lane passing too close, the lane segment.
+   * For code that reacts to refusals (suggestGuides) without reading the message.
+   */
+  refusal?: Refusal
+  /** The guides planner's TREE_NO_ROUTE: stage 1's last refusal of the line it gave up on, if any. */
+  stage1?: GuidedLanesError
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)

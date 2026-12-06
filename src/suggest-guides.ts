@@ -1,4 +1,4 @@
-import { GuidedLanesError } from "./errors"
+import { GuidedLanesError, type Refusal } from "./errors"
 import { add, dedupe, dir, dist, dot, isMultipleOf45, mul, sub, pointSegDist, removeCollinear, turnDeg, type Pt } from "./geometry"
 import { bundleLabel, planBundle } from "./router"
 import type { TreePlan } from "./tree"
@@ -74,7 +74,7 @@ export function suggestGuides(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         if (!(e instanceof GuidedLanesError)) throw e
         if (repairs < 4 * srj.connections.length + 8) {
           // A lane too near a pad, or a pad too near its straight: move the straight one grid step away from the pad.
-          if (nudge(srj, src, e.message, step, nudged)) continue
+          if (nudge(srj, src, e.refusal ?? e.stage1?.refusal, step, nudged)) continue
           // A line with no straight to tap: a guide of its own beside its search route.
           const extra = e.code === "TREE_NO_ROUTE" && e.at && !helped.has(e.at) ? besideGuide(srj, draft, e.at, end) : undefined
           if (extra) {
@@ -103,20 +103,17 @@ export function suggestGuides(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
 }
 
 /**
- * Stage 1 refused a lane for a pad (the error says which): a lane passing too close to a pad, or a pad
+ * Stage 1 refused a lane for a pad (the error's `refusal` says which): a lane passing too close to a pad, or a pad
  * too close to the straight it taps. Move that guide straight `step` mm away from the pad, with the ends
  * of branches that sit on it. At most three times per straight; never the trunk's last straight. False
- * if the message is neither, or there's nothing to move.
+ * if there is no such refusal, or nothing to move.
  */
-function nudge(srj: SimpleRouteJsonInput, lines: Pt[][], message: string, step: number, nudged: Map<string, number>): boolean {
-  const n = String.raw`(-?[\d.]+)`
-  const near = new RegExp(String.raw`lane of \S+ near \(${n}, ${n}\)–\(${n}, ${n}\): (?:passes [\d.]+ mm from|overlaps) pad ([^;\s]+);`).exec(message)
-  const tap = /start tap of \S+ \(([^)\s]+)\): the tap sits/.exec(message)
-  const id = near?.[5] ?? tap?.[1]
-  const pad = id && srj.obstacles.find((o) => o.circuitJsonMetadata?.pcb_port_id === id)?.center
+function nudge(srj: SimpleRouteJsonInput, lines: Pt[][], refusal: Refusal | undefined, step: number, nudged: Map<string, number>): boolean {
+  if (!refusal) return false
+  const pad = srj.obstacles.find((o) => o.circuitJsonMetadata?.pcb_port_id === refusal.pad)?.center
   if (!pad) return false
   // Too near a pad: the straight parallel to the lane and nearest it. A tap too short: the straight nearest the pad.
-  const lane = near && ([{ x: +near[1]!, y: +near[2]! }, { x: +near[3]!, y: +near[4]! }] as const)
+  const lane = refusal.kind === "near-pad" ? refusal.lane : undefined
   const ref = lane ? mul(add(lane[0], lane[1]), 0.5) : pad
   let best: { li: number; i: number; d: number } | undefined
   lines.forEach((l, li) =>
