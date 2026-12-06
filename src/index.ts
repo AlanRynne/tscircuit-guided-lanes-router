@@ -86,3 +86,4 @@ export function guidedLanes(config: GuidedLanesConfig) {
     return router
   }
 }
+export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"

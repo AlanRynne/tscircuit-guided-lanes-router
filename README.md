@@ -239,6 +239,21 @@ When to use it, and the contract: it is much faster (seconds for 32 lines; the s
 
 With `planner: "guides"` set explicitly, a `TREE_NO_ROUTE` ends with a computed hint, also on the error as `err.hint` (`{ pad, nearestGuide: { at, distance }, suggestMaxUncoupled?, exit? }`). For a pad out of reach it names the nearest guide and a `maxUncoupled` (on a 0.5 mm grid) that was checked by re-planning the bundle with it; for a pad that is boxed in it names the pad's nearest clear exit, where a guide would have to pass. For example: `... Hint: pad far's nearest guide is 25.50 mm away at (-10, -20); raising maxUncoupled to 30mm would route it.`
 
+#### Suggesting guides
+
+Don't start from a blank board: `suggestGuides` proposes a guide tree to accept or edit.
+
+```ts
+import { formatGuides, suggestGuides } from "guided-lanes"
+
+const g = suggestGuides(srj, { bus: "KEYS", entry: "taps", path: [{ x: -75, y: 20 }, { x: 30, y: 20 }], maxUncoupled: "10mm" })
+console.log(formatGuides(g)) // path: [{ x: -72, y: -27.5 }, { x: -72, y: 20 }, { x: 30, y: 20 }], branches: [...],
+```
+
+It takes the search planner's tree (pins `"free"` unless `tree.pins` is set), starts each leaf 1 mm past its pad, snaps it to a 0.5 mm grid (`{ snap }`, 0 to turn off) and merges collinear points; the path's end point and last straight stay where they are. Then it plans the tree with the guides planner. A pad the guides planner can't seat gets a guide of its own beside its search route, and a straight stage 1 finds too near a pad is moved 0.5 mm away from it. If the snapped tree never routes, the unsnapped one is tried, then the raw search tree, else `TREE_NO_ROUTE`. The result carries the guides planner's `plan` (its `order` is the order the guides deliver the lanes in) and `notes` (what was added or moved, and whether the end pins need rewiring). `vias: "auto"` is refused: the guides planner places no vias.
+
+The workflow: suggest, paste, edit, route. `bun tools/suggest-guides.tsx DIRECT-AUTO` prints the snippet for a fixture; paste it into the bundle, set `tree: { planner: "guides" }`, move or delete guides as you like, and route.
+
 The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mixer/problems.tsx`; `MAXU=unset` leaves `maxUncoupled` to the planner's ladder): one strip (p1), two (p5), four (p6), and four plus the key column (p7, 32 lines to one breakout row).
 
 **Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
