@@ -43,7 +43,14 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   override _step() {
-    if (this.next >= this.bundles.length) return this.finish()
+    if (this.next >= this.bundles.length) {
+      try {
+        this.checkLengthMatch()
+      } catch (err) {
+        return this.abort(err instanceof Error ? err : new Error(String(err)))
+      }
+      return this.finish()
+    }
     const cfg = this.bundles[this.next]!
     try {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
@@ -52,6 +59,42 @@ export class GuidedLanesSolver extends BaseSolver {
       this.progress = this.next / (this.bundles.length + 1)
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
+    }
+  }
+
+  /**
+   * A bus's maxLengthSkew also covers the connections its `lengthMatchTo` names, as tscircuit's DRC checks it.
+   * Checked once every bundle is routed, against this phase's lanes and earlier phases' traces; a connection
+   * routed after this phase can't be measured yet, and is noted in the report.
+   */
+  private checkLengthMatch() {
+    const lengths = new Map<string, number>()
+    for (const t of this.srj.traces ?? []) {
+      const w = t.route.filter((r) => r.route_type === "wire") as { x: number; y: number }[]
+      let len = 0
+      for (let i = 1; i < w.length; i++) len += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
+      const name = t.connection_name ?? t.pcb_trace_id
+      lengths.set(name, (lengths.get(name) ?? 0) + len)
+    }
+    for (const r of this.routed) for (const l of r.report.lanes) lengths.set(l.connection, l.length)
+    for (const r of this.routed) {
+      if (r.report.kind !== "bus") continue
+      const bus = (this.srj.buses ?? []).find((b) => b.busId === r.report.bundle || b.name === r.report.bundle)
+      if (!bus?.lengthMatchToConnectionNames?.length || bus.maxLengthSkew === undefined) continue
+      const names = [...bus.connectionNames, ...bus.lengthMatchToConnectionNames]
+      const missing = names.filter((n) => !lengths.has(n))
+      if (missing.length) {
+        r.report.warnings.push(`lengthMatchTo not checked: ${missing.join(", ")} isn't routed yet`)
+        continue
+      }
+      const ls = names.map((n) => lengths.get(n)!)
+      const skew = Math.max(...ls) - Math.min(...ls)
+      if (skew > bus.maxLengthSkew + 1e-8)
+        throw new GuidedLanesError(
+          "SKEW_EXCEEDED",
+          r.report.bundle,
+          `skew with its lengthMatchTo connections (${bus.lengthMatchToConnectionNames.join(", ")}) is ${skew.toFixed(3)} mm, over its ${bus.maxLengthSkew} mm maxLengthSkew`,
+        )
     }
   }
 

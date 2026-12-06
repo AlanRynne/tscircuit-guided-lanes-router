@@ -164,3 +164,40 @@ describe("<GuidedBus> and <GuidedPair>", () => {
     expect(applyDeclarations(p, { bundles: [{ pair: "USB", path }] })[0]!.pairIndex).toBeUndefined()
   })
 })
+
+describe("length bounds and length matching, as tscircuit's DRC checks them", () => {
+  // Each lane runs about 60 mm pad to pad.
+  test("a lane outside the bus's minLength/maxLength → LENGTH_OUT_OF_BOUNDS", () => {
+    const len = solve(srj(), bus()).report.bundles[0]!.lanes.map((l) => l.length)
+    expect(codeOf(() => solve(srj({}, { maxLength: Math.max(...len) + 0.01 }), bus()))).toBe("no error")
+    expect(codeOf(() => solve(srj({}, { maxLength: Math.max(...len) - 0.01 }), bus()))).toBe("LENGTH_OUT_OF_BOUNDS")
+    expect(codeOf(() => solve(srj({}, { minLength: Math.min(...len) + 0.01 }), bus()))).toBe("LENGTH_OUT_OF_BOUNDS")
+  })
+
+  test("a pair's bounds come from <GuidedPair> (target ± tolerance)", () => {
+    const p = srj({ buses: [], differentialPairs: [{ connectionNames: ["c1", "c2"], lengthTolerance: 0.1, traceGap: 0.15 }], connections: srj().connections.slice(1, 3) })
+    const pair = [{ pair: "USB", path }]
+    const len = solve(p, pair).report.bundles[0]!.lanes[0]!.length
+    const d = (extra: object) => {
+      const x = new Declarations()
+      x.declare({ kind: "pair", name: "USB", ...extra })
+      return x
+    }
+    expect(codeOf(() => solve(p, pair, d({ targetLength: len + 5, lengthTolerance: 1 })))).toBe("LENGTH_OUT_OF_BOUNDS")
+    expect(codeOf(() => solve(p, pair, d({ targetLength: len, lengthTolerance: 1 })))).toBe("no error")
+    expect(codeOf(() => solve(p, pair, d({ targetLength: len })))).toBe("CONFIG_CONFLICT")
+  })
+
+  test("lengthMatchTo: the skew limit covers the matched connections routed earlier; one not yet routed is noted", () => {
+    const early = (len: number) => [{ type: "pcb_trace" as const, pcb_trace_id: "e", connection_name: "ext", route: [
+      { route_type: "wire" as const, x: -30, y: 15, width: 0.15, layer: "top" },
+      { route_type: "wire" as const, x: -30 + len, y: 15, width: 0.15, layer: "top" },
+    ] }]
+    const len = solve(srj(), bus()).report.bundles[0]!.lanes.map((l) => l.length)
+    const match = { maxLengthSkew: 1, lengthMatchToConnectionNames: ["ext"] }
+    expect(codeOf(() => solve(srj({ traces: early(Math.max(...len)) }, match), bus()))).toBe("no error")
+    expect(codeOf(() => solve(srj({ traces: early(Math.max(...len) + 2) }, match), bus()))).toBe("SKEW_EXCEEDED")
+    expect(solve(srj({}, match), bus()).report.bundles[0]!.warnings.join()).toContain("lengthMatchTo not checked: ext")
+  })
+})
+
