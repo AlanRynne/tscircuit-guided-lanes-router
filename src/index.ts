@@ -26,6 +26,7 @@ export { planTree, type TreePlan, type TreeProblem } from "./tree"
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
+export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 
 type Listener = (ev: any) => void
@@ -47,7 +48,7 @@ export interface GuidedLanesAutorouter {
  */
 export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations) {
   const bundles = applyDeclarations(srj, config, declarations)
-  const solver = new GuidedLanesSolver({ srj, bundles })
+  const solver = new GuidedLanesSolver({ srj, bundles, checkFit: config.checkFit })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")

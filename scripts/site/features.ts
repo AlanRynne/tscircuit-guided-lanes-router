@@ -198,7 +198,7 @@ export const groundPour = (pins: string[]) => [
     shots: [["E2", ["ref", "guided"]]],
     docs: [["errors", "Errors"]],
     extra: (s) => {
-      const rows = ["E1", "E2", "E3", "E6", "E7", "E9", "D5"]
+      const rows = ["E1", "E2", "E3", "E6", "F1", "E7", "E9", "D5"]
         .map((k) => s.get(k))
         .filter((r) => r && !r.error)
         .map((r) => `<tr><th scope="row"><a href="examples.html#${r.entry.key}">${r.entry.key}</a></th><td>${esc(r.entry.title)}</td><td class="errmsg">${esc(errorLine(r.guided?.data) ?? outcome(r.guided).label)}</td></tr>`)

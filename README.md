@@ -118,7 +118,7 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 
 ## How a bundle is routed
 
-1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index.
+1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
 2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45°, and turns sharper than 90° are refused.
 3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
@@ -129,6 +129,23 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
+
+## Fit check
+
+Before routing anything, the router checks that every bundle fits its drawn guide, as Allegro's spatial feasibility analysis and SimplifyPLANR's what-if runs do. Along each straight of the guide it measures the copper the lanes need (lanes × pitch, plus a trace) against the room beside it: pads and holes on the bundle's layer, earlier phases' traces and vias (with `pcbSpacingToOtherSignals` when declared), and the board outline, each kept its own clearance from tscircuit's rules. A tap bundle's lanes count only from where they have surely joined, so a narrow stretch before the taps is fine.
+
+A bundle that doesn't fit fails with `BUNDLE_DOES_NOT_FIT`, before anything is routed:
+
+```
+BUNDLE_DOES_NOT_FIT in bundle "BUS" at path (-25.000, 0.000)–(25.000, 0.000): 8 lanes need 4.4 mm of copper
+(0.2 mm traces at 0.6 mm pitch) but near (0.000, 0.000) run into the hole at (0.000, 3.400) and the hole at
+(0.000, -3.400); the room there fits 3.4 mm with every clearance kept. 6 lanes fit at this pitch, all 8 fit at
+a pitch of 0.457 mm, or split the bundle across two layers
+```
+
+When the room is there but off to one side, the message gives the shift instead: `they fit 2.2 mm to the left (looking along the guide): move this stretch of the guide 2.2 mm left`. The same numbers are on the error as `err.fit` (`needs`, `has`, `shift`, `maxLanes`, `maxPitch`, `near`, `blockers`), and `checkFit(srj, bundle)` returns them without routing. A bundle that fits reports its least room to spare as `report.bundles[i].fit.slack` (mm) and where (`fit.at`).
+
+The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
 ## Design rules
 
@@ -182,6 +199,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
 | `circuit` | none | The `RootCircuit`: names traces in errors, and finds a named pair when the phase holds several |
+| `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
@@ -317,7 +335,7 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`.
 
 ## Limits
 
@@ -341,7 +359,7 @@ bun run site         # the documentation site (site/dist); slow the first time
 
 CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
-`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus F1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
 ## Notes and license
 

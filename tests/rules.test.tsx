@@ -65,7 +65,8 @@ describe("board rules", () => {
     expect(codeOf(() => solve({ ...near, minBoardEdgeClearance: 0.5 }, bus()))).toBe("no error")
     // A notch cut out of the outline across the bundle's path.
     const notch = [{ x: -40, y: -20 }, { x: 40, y: -20 }, { x: 40, y: 20 }, { x: 1, y: 20 }, { x: 1, y: -1 }, { x: -1, y: -1 }, { x: -1, y: 20 }, { x: -40, y: 20 }]
-    expect(codeOf(() => solve(srj({ outline: notch }), bus()))).toBe("OBSTACLE_COLLISION")
+    expect(codeOf(() => solve(srj({ outline: notch }), bus()))).toBe("BUNDLE_DOES_NOT_FIT")
+    expect(codeOf(() => solveGuidedLanes(srj({ outline: notch }), { bundles: bus(), checkFit: false }))).toBe("OBSTACLE_COLLISION")
   })
 })
 
@@ -142,7 +143,9 @@ describe("<GuidedBus> and <GuidedPair>", () => {
     expect(codeOf(() => solve(p, bus({ pcbTraceSpacing: "0.6mm" })))).toBe("no error")
     const d = new Declarations()
     d.declare({ kind: "bus", name: "BUS", pcbTraceSpacing: "0.6mm", pcbSpacingToOtherSignals: "1mm" })
-    expect(() => solve(p, bus(), d)).toThrow(/pcbSpacingToOtherSignals needs 1 mm/)
+    // The fit check sees it before routing (0.25 mm short); stage 1 refuses it too.
+    expect(() => solve(p, bus(), d)).toThrow(/BUNDLE_DOES_NOT_FIT .*run into a trace of other; they fit 0.25 mm to the right/)
+    expect(() => solveGuidedLanes(p, { bundles: bus(), checkFit: false }, d)).toThrow(/pcbSpacingToOtherSignals needs 1 mm/)
     const d5 = new Declarations()
     d5.declare({ kind: "bus", name: "BUS", pcbTraceSpacing: "0.6mm", pcbSpacingToOtherSignals: "3w" })
     expect(solve(p, bus(), d5).report.bundles[0]!.rules.spacingToOtherSignals).toBeCloseTo(0.6, 9)

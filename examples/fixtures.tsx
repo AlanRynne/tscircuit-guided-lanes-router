@@ -144,7 +144,8 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
   {
     id: "E6",
     title: "Hole on the centerline",
-    expect: "OBSTACLE_COLLISION",
+    // Caught by the pre-route fit check, which gives the shift that clears it (2.2 mm).
+    expect: "BUNDLE_DOES_NOT_FIT",
     bundles: [{ bus: "BUS", path: straight }],
     board: busBoard({ n: 4, extra: [<hole key="h" diameter="2mm" pcbX={0} pcbY={0} />] }),
   },
@@ -305,10 +306,22 @@ errorFixtures.push(
   {
     id: "R3",
     title: "Bus inside the board's edge clearance",
-    expect: "OBSTACLE_COLLISION",
+    expect: "BUNDLE_DOES_NOT_FIT",
     // The bus detours up to y = 15.5: its outer lane runs 1.5 mm from the top edge (y = 18), under the board's 2 mm edge clearance.
     bundles: rulesBundles({ path: [{ x: -20, y: 5 }, { x: -10, y: 5 }, { x: -10, y: 15.5 }, { x: 10, y: 15.5 }, { x: 10, y: 5 }, { x: 20, y: 5 }] }),
     board: rulesBoard({ edge: "2mm" }),
+  },
+  {
+    id: "F1",
+    title: "8-line bus between two mounting holes too close for it",
+    expect: "BUNDLE_DOES_NOT_FIT",
+    // 3 mm holes 3.8 mm apart, edge to edge: with their 0.2 mm clearance the lane centres have 3.2 mm, so 6
+    // lanes fit at the 0.6 mm pitch, or all 8 at 0.457 mm. Caught before routing, with that hint.
+    bundles: [{ bus: "BUS", path: straight }],
+    board: busBoard({
+      n: 8,
+      extra: [<hole key="h1" diameter="3mm" pcbX={0} pcbY={3.4} />, <hole key="h2" diameter="3mm" pcbX={0} pcbY={-3.4} />],
+    }),
   },
   {
     id: "R4",

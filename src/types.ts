@@ -276,6 +276,11 @@ export interface GuidedLanesConfig {
    * (`source_trace_7`); with the circuit, error messages name the traces as you wrote them (`L_SW4`).
    */
   circuit?: { getCircuitJson(): unknown[] }
+  /**
+   * Check, before routing anything, that every bundle fits its drawn guide (default true). A bundle that
+   * can't fails with BUNDLE_DOES_NOT_FIT, naming the stretch, the room it needs and has, and what would fit.
+   */
+  checkFit?: boolean
 }
 
 /* ---- Output ---- */
@@ -317,6 +322,11 @@ export interface BundleReport {
   warnings: string[]
   /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. `maxUncoupledUsed` (guides planner only) is the `maxUncoupled` in mm the plan was made with: wider than the default 5 mm when a bus that left `maxUncoupled` unset needed the planner's retry ladder (14, 20, 30 mm). Absent for the search planner. */
   tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number; maxUncoupledUsed?: number }
+  /**
+   * The pre-route fit check: `slack` is the least room to spare on any straight of the drawn guide (mm, how far
+   * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
+   */
+  fit?: { slack?: number; at?: string; skipped?: string }
 }
 
 export interface BundleRules {

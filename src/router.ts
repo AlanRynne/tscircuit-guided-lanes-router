@@ -101,7 +101,7 @@ export interface RoutedBundle {
   centerline: Pt[]
 }
 
-interface ResolvedBundle {
+export interface ResolvedBundle {
   label: string
   kind: "bus" | "pair"
   connections: SrjConnection[]
@@ -176,7 +176,7 @@ const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, 
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 
-const obstacleShape = (o: SrjObstacle): RectShape => ({
+export const obstacleShape = (o: SrjObstacle): RectShape => ({
   center: o.center,
   width: o.width,
   height: o.height,
@@ -1919,7 +1919,7 @@ const toTrace = (id: string, connection: string, pts: Pt[], width: number, layer
 })
 
 /** Connections that share a pad are one net: an earlier phase's copper on a lane's own net may touch it. */
-function netMatcher(srj: SimpleRouteJsonInput) {
+export function netMatcher(srj: SimpleRouteJsonInput) {
   const parent = new Map<string, string>()
   const find = (x: string): string => {
     const q = parent.get(x)

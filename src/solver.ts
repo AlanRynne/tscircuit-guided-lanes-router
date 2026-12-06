@@ -1,6 +1,7 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
+import { checkFit, fitError, type FitResult } from "./fit"
 import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 
@@ -12,17 +13,21 @@ export class GuidedLanesSolver extends BaseSolver {
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
+  /** The pre-route fit check of each bundle, by index (empty with `checkFit: false`). */
+  fits: FitResult[] = []
+  readonly checkFit: boolean
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[] }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; checkFit?: boolean }) {
     super()
     this.srj = params.srj
     this.bundles = params.bundles
+    this.checkFit = params.checkFit ?? true
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.srj, bundles: this.bundles }] as any
+    return [{ srj: this.srj, bundles: this.bundles, checkFit: this.checkFit }] as any
   }
 
   override _setup() {
@@ -37,6 +42,13 @@ export class GuidedLanesSolver extends BaseSolver {
           bundleLabel(this.bundles[0]!, 0),
           `${left.length} connection(s) in this phase belong to no bundle: ${left.map((c) => c.name).join(", ")}`,
         )
+      // Fail fast, before any bundle is routed: every bundle must fit its drawn guide.
+      if (this.checkFit)
+        this.bundles.forEach((b, i) => {
+          const fit = checkFit(this.srj, b, i)
+          this.fits[i] = fit
+          if (fit.misfits.length) throw fitError(this.srj, b, i, fit)
+        })
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
     }
@@ -114,7 +126,14 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   getReport(): GuidedLanesReport {
-    return { bundles: this.routed.map((r) => r.report) }
+    return {
+      bundles: this.routed.map((r, i) => {
+        const f = this.fits[i]
+        if (!f) return r.report
+        const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }
+        return { ...r.report, fit }
+      }),
+    }
   }
 
   override visualize(): GraphicsObject {

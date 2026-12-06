@@ -18,6 +18,7 @@ export const ERROR_CODES = {
   TREE_NO_ROUTE: "Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled",
   TAP_OFF_PATH: "Run the path alongside the pad (or via), on the side its lane is on",
   LENGTH_OUT_OF_BOUNDS: "Lengthen or shorten the path, or relax the bound (bundles aren't length-tuned yet)",
+  BUNDLE_DOES_NOT_FIT: "Draw the guide where there is room, move it by the shift given, narrow the pitch or the lane count, or split the bundle across two layers",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
@@ -45,6 +46,8 @@ export class GuidedLanesError extends Error {
   refusal?: Refusal
   /** The guides planner's TREE_NO_ROUTE: stage 1's last refusal of the line it gave up on, if any. */
   stage1?: GuidedLanesError
+  /** BUNDLE_DOES_NOT_FIT: the stretch of guide, the room the lanes need and have, and what would fit (see `checkFit`). */
+  fit?: import("./fit").FitSpot
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
