@@ -125,7 +125,7 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 5. **Cut corners.** Each 90° bend becomes two 45° turns. The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm).
 6. **Check segment lengths.** Every lane segment must be at least L_min.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
-8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads.
+8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
 9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
