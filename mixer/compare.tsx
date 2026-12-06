@@ -53,7 +53,12 @@ for (const [label, phase] of variants) {
       if (segs.some((o) => o.id !== s0.id && o.layer === s0.layer && pointSegDist(q, o.a, o.b) <= 1.0)) grouped += L / n
     }
   }
-  const routed = new Set(traces.map((t) => t.source_trace_id)).size
+  // A line also counts when its own port ends a trace: a merged net's trace is filed under the source trace of the pad it starts at.
+  const portOf = new Map(cj.filter((e) => e.type === "pcb_port").map((e) => [e.pcb_port_id, e.source_port_id]))
+  const reached = new Set(cj.filter((e) => e.type === "pcb_trace").flatMap((t) => (t.route as any[]).flatMap((r) => [r.start_pcb_port_id, r.end_pcb_port_id]).filter(Boolean).map((id: string) => portOf.get(id))))
+  const routedIds = new Set(traces.map((t) => t.source_trace_id))
+  for (const e of cj) if (e.type === "source_trace" && wanted.includes(e.source_trace_id) && e.connected_source_port_ids.some((id: string) => reached.has(id))) routedIds.add(e.source_trace_id)
+  const routed = routedIds.size
   const errors = cj.filter((e) => String(e.type).endsWith("_error"))
   const drc = (await runAllRoutingChecks(cj as any)) as any[]
   const tag = `${id}-${label.replace(/\W+/g, "-")}`

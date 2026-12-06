@@ -108,16 +108,16 @@ problems.p6 = {
   views: { 0: { minX: -76, minY: -16, maxX: 16, maxY: 42 } },
 }
 
-import { p7Board, P7_LINES, BO as BO7, RUN_Y as RUN7, GAP_X as GAP7, KEY_GUIDE_X, NAV_GUIDE_X, GNDTRACE } from "./p7"
+import { p7Board, P7_LINES, BO as BO7, RUN_Y as RUN7, GAP_X as GAP7, KEY_GUIDE_X, NAV_GUIDE_X, GNDTRACE, V3TRACE } from "./p7"
 import { CH_X as CH7 } from "./mech"
 problems.p7 = {
   lines: P7_LINES,
   phases: (mk) => mk(0, [{
     bus: "STRIPS", entry: "taps", layer: "top", pcbTraceSpacing: "0.4mm", maxUncoupled: process.env.MAXU ?? "14mm",
-    tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), bendCost: process.env.BEND ?? "5mm", planner: process.env.PLANNER ?? "guides", ...(GNDTRACE ? { mergeNets: true } : {}) } as any,
+    tree: { ...(process.env.PINS ? { pins: process.env.PINS } : {}), bendCost: process.env.BEND ?? "5mm", planner: process.env.PLANNER ?? "guides", ...(GNDTRACE || V3TRACE ? { mergeNets: true } : {}) } as any,
     // A plain tree: the trunk from the runs up to the row, a run from each side over the encoders,
     // the pair gaps into the runs, the key column into the right run (TRANSPORT below, NAV above).
-    path: [{ x: BO7.x, y: process.env.TRUNKHIGH || process.env.TWOGAPS ? RUN7 - 3 : -10 }, { x: BO7.x, y: BO7.y }],
+    path: [{ x: BO7.x, y: V3TRACE ? +(process.env.V3Y ?? -80) : process.env.TRUNKHIGH || process.env.TWOGAPS ? RUN7 - 3 : -10 }, { x: BO7.x, y: BO7.y }],
     branches: [
       // TWOGAPS: the strips only feed the gaps between 1–2 and 3–4 (the left run stays over the encoders).
       process.env.TWOGAPS
