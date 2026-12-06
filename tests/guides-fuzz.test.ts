@@ -10,7 +10,8 @@ import { framePath, gapToRect, minGap, mirrorY, renderBoard, rotate90, same, typ
  */
 const SCALE = Number(process.env.FUZZ_SCALE ?? 1)
 // FUZZ_SCALE, FUZZ_SEED and FUZZ_HARSH=1 (pads 1.2 mm from the guides, up to 11 of them) are for stress runs by hand;
-// harsh boards expose a known stage-1 asymmetry (see the mirror test), so it is not part of the suite.
+// the mirror test passes for harsh seeds 1-6 at FUZZ_SCALE=2 (stage 1 reports every refused lane, so the planner's
+// blame doesn't depend on lane order), but harsh boards are slow, so they are not part of the suite.
 const HARSH = process.env.FUZZ_HARSH === "1"
 const SEED = Number(process.env.FUZZ_SEED ?? 0)
 const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)

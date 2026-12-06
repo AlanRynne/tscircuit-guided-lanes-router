@@ -65,3 +65,61 @@ describe("config validation", () => {
         expect((err as GuidedLanesError).code).toBe(code as any)
       })
 })
+
+/** A bad length anywhere in the config is a GuidedLanesError naming the field and the value, never a bare Error. */
+const lengthFields: [field: string, make: (v: any) => BundleConfig][] = [
+  ["maxUncoupled", (v) => cfg({ maxUncoupled: v })],
+  ["maxUncoupledLength", (v) => cfg({ maxUncoupledLength: v })],
+  ["viaDiameter", (v) => cfg({ viaDiameter: v })],
+  ["viaHoleDiameter", (v) => cfg({ viaHoleDiameter: v })],
+  ["pcbTraceWidth", (v) => cfg({ pcbTraceWidth: v })],
+  ["pcbTraceGap", (v) => cfg({ pcbTraceGap: v })],
+  ["clearance", (v) => cfg({ clearance: v })],
+  ["pcbTraceSpacing", (v) => cfg({ pcbTraceSpacing: v })],
+  ["maxLengthSkew", (v) => cfg({ maxLengthSkew: v })],
+  ["cornerLength", (v) => cfg({ cornerLength: v })],
+  ["tree.gridStep", (v) => tree({ gridStep: v })],
+  ["tree.bendCost", (v) => tree({ bendCost: v })],
+  ["tree.viaCost", (v) => tree({ viaCost: v })],
+]
+const badLengths: [what: string, value: unknown, shown: string][] = [
+  ["garbage", "far", "far"],
+  ["unknown unit", "3furlongs", "3furlongs"],
+  ["empty string", "", ""],
+  ["unit only", "mm", "mm"],
+  ["two numbers", "1mm 2mm", "1mm 2mm"],
+  ["object", {}, ""],
+]
+describe("bad length strings", () => {
+  for (const [field, make] of lengthFields)
+    for (const [what, value, shown] of badLengths)
+      for (const [api, run] of [
+        ["planBundle", (c: BundleConfig) => planBundle(board(), c)],
+        ["solveGuidedLanes", (c: BundleConfig) => solveGuidedLanes(board(), { bundles: [c] })],
+      ] as const)
+        test(`${field}: ${what} (${api})`, () => {
+          let err: unknown
+          try {
+            run(make(value))
+          } catch (e) {
+            err = e
+          }
+          expect(err).toBeInstanceOf(GuidedLanesError)
+          const e = err as GuidedLanesError
+          expect(e.code).toBe("UNKNOWN_BUNDLE")
+          expect(e.message).toContain(field)
+          if (shown) expect(e.message).toContain(`"${shown}"`)
+        })
+
+  test("pcbTraceSpacing takes a width multiple, and refuses a bad one", () => {
+    // This board has no route, but a good spacing is not what stops it.
+    expect(() => planBundle(board(), cfg({ pcbTraceSpacing: "4w" }))).toThrow(/TREE_NO_ROUTE/)
+    for (const v of ["0w", "xw", "-2w"]) expect(() => planBundle(board(), cfg({ pcbTraceSpacing: v }))).toThrow(GuidedLanesError)
+  })
+
+  test("a bad tap point is a GuidedLanesError", () => {
+    for (const q of [{ x: nan, y: 0 }, { x: 0 }, null])
+      expect(() => planBundle(board(), cfg({ tapPoints: { a: q as any } }))).toThrow(GuidedLanesError)
+    expect(() => planBundle(board(), cfg({ tapPoints: [] as any }))).toThrow(GuidedLanesError)
+  })
+})
