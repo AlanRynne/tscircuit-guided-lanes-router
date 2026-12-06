@@ -16,3 +16,5 @@ screenshots/mixer/*
 !screenshots/mixer/p6-guides.png
 # scratch output of the compare scripts
 out/
+# agent worktrees
+.claude/worktrees/
