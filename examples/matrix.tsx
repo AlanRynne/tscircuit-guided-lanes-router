@@ -122,7 +122,7 @@ const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
  *   is free), and into the bundle from below.
  */
 const GAP_Y = 19
-const GAP_VIA_Y = 15.6
+const GAP_JOIN_Y = 15.6 // where rows 2–4 turn in towards the bundle
 const gapRowX = (r: number) => 2.5 + (r - 1) * 1.27
 const rowY = (r: number) => sy(r) - 4.5 - 0.825 // the row line, through each diode's pin 2 (0603 pins sit 0.825 mm off centre)
 
@@ -138,7 +138,7 @@ const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBun
         path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
         // The router places the column vias: their nets run on the bottom layer.
         vias: "auto",
-        approach: [1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_VIA_Y }]),
+        approach: [1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_JOIN_Y }]),
         // Row 4 runs ~55 mm up the right edge before it joins.
         maxUncoupled: "60mm",
       },
