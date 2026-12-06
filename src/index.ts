@@ -111,3 +111,5 @@ function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): Guide
     solveSync: () => [],
   }
 }
+
+export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"
