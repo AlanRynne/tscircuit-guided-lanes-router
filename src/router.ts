@@ -117,6 +117,9 @@ interface ResolvedBundle {
   viaDiameter: number
   viaHoleDiameter: number
   targetImpedance?: number | string
+  /** Pad-to-pad planar length bounds per lane (tscircuit's DRC checks them). */
+  minLength?: number
+  maxLength?: number
   layer: string
   maxUncoupled: number
   skewLimit?: number
@@ -370,6 +373,8 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       pitch,
       ...common,
       targetImpedance: declared?.targetImpedance,
+      minLength: bus.minLength,
+      maxLength: bus.maxLength,
       layer,
       maxUncoupled: parseLength(cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupled"),
       skewLimit,
@@ -420,6 +425,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     pitch: width + gap,
     ...common,
     targetImpedance: declared?.targetDifferentialImpedance,
+    ...pairLengthBounds(declared, b),
     layer: cfg.layer ?? "top",
     maxUncoupled,
     // tscircuit always sends a pair's lengthTolerance (its maxLengthSkew, 0.1 mm when unset).
@@ -428,6 +434,22 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     polarity: pair.connectionNames,
     warnings,
   }
+}
+
+/** A pair's length bounds from its <GuidedPair>, combined as tscircuit combines a bus's: target ± tolerance narrows min and max. */
+function pairLengthBounds(declared: BundleConfig["declared"], b: { label: string }): { minLength?: number; maxLength?: number } {
+  if (!declared) return {}
+  const n = (v: Length | undefined, what: string) => (v !== undefined ? parseLength(v, what) : undefined)
+  let min = n(declared.minLength, "minLength")
+  let max = n(declared.maxLength, "maxLength")
+  const target = n(declared.targetLength, "targetLength")
+  if (target !== undefined) {
+    const tol = n(declared.lengthTolerance, "lengthTolerance")
+    if (tol === undefined) fail("CONFIG_CONFLICT", b, "the <GuidedPair> targetLength needs a lengthTolerance")
+    min = Math.max(min ?? 0, target - tol!)
+    max = Math.min(max ?? Infinity, target + tol!)
+  }
+  return { ...(min !== undefined ? { minLength: Math.max(0, min) } : {}), ...(max !== undefined ? { maxLength: max } : {}) }
 }
 
 function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBundle, entry: "direct" | "fanout" | "taps", checkLayer = true): Pad[] {
@@ -1736,6 +1758,14 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const skew = Math.max(...lengths) - Math.min(...lengths)
   if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-9)
     fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew; buses are not length-tuned in v1`)
+  // Length bounds, as tscircuit's DRC checks them (pad to pad, planar).
+  lengths.forEach((len, li) => {
+    const name = built[li]!.name
+    if (rb.minLength !== undefined && len < rb.minLength - 1e-8)
+      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, under the ${+rb.minLength.toFixed(4)} mm minimum length`, name)
+    if (rb.maxLength !== undefined && len > rb.maxLength + 1e-8)
+      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, over the ${+rb.maxLength.toFixed(4)} mm maximum length`, name)
+  })
 
   // Step 9: emit and report.
   const traces: SrjTrace[] = []

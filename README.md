@@ -141,13 +141,14 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
 | Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
+| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Bundles aren't length-tuned yet, so a lane out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
 
 A bundle config value that disagrees with tscircuit's is refused with `CONFIG_CONFLICT`, naming both values, rather than silently ignored. Each bundle's report carries the rules it was routed by (`report.bundles[i].rules`), and `boardRules(srj)` returns the phase's rules. A test on every fixture (`tests/fixtures.test.tsx`, "no drift") measures each rule against `@tscircuit/checks` on the same board.
 
 ### `<GuidedBus>` and `<GuidedPair>`
 
-Use them in place of `<bus>` and `<differentialpair>`, with the same props plus `phase`, the value `guidedLanes()` returns. They render tscircuit's own element with every prop as given, and hand the props tscircuit drops (`pcbTraceSpacing`, `pcbSpacingToOtherSignals`, `targetImpedance`, `targetDifferentialImpedance`) to the phase, so each value is written once:
+Use them in place of `<bus>` and `<differentialpair>`, with the same props plus `phase`, the value `guidedLanes()` returns. They render tscircuit's own element with every prop as given, and hand the props tscircuit drops (`pcbTraceSpacing`, `pcbSpacingToOtherSignals`, `targetImpedance`, `targetDifferentialImpedance`, and a pair's length bounds) to the phase, so each value is written once:
 
 ```tsx
 import { guidedLanes, GuidedBus, GuidedPair } from "guided-lanes"
@@ -316,7 +317,7 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`.
 
 ## Limits
 

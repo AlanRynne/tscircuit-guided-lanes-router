@@ -53,6 +53,11 @@ export interface SrjBus {
   allowedLayers?: string[]
   preferredLayer?: string
   preferredLayers?: string[]
+  /** Pad-to-pad planar length bounds per member, from minLength/maxLength/targetLength ± lengthTolerance (core resolves them). */
+  minLength?: number
+  maxLength?: number
+  /** Connections outside the bus that its maxLengthSkew also covers (`lengthMatchTo`). */
+  lengthMatchToConnectionNames?: string[]
 }
 
 export interface SrjDifferentialPair {
@@ -209,6 +214,11 @@ export interface DeclaredRules {
   targetImpedance?: number | string
   /** Pair differential impedance target, as written. Reported; not yet routed for. */
   targetDifferentialImpedance?: number | string
+  /** Pairs: length bounds as written (tscircuit doesn't send a pair's to the phase). Plain lengths only. */
+  minLength?: number | string
+  maxLength?: number | string
+  targetLength?: number | string
+  lengthTolerance?: number | string
   /** Pairs: the trace names (or port selectors) as written on the pair. */
   positiveConnection?: string
   negativeConnection?: string

@@ -40,6 +40,8 @@ const declarationsOf = (phase: DeclaringPhase | undefined, what: string): Declar
 const defined = <T extends object>(o: T): Partial<T> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>
 
+const plainLength = (v: unknown) => (typeof v === "number" || typeof v === "string" ? v : undefined)
+
 export type GuidedBusProps = BusProps & {
   /** The guidedLanes() phase that routes this bus. */
   phase: DeclaringPhase
@@ -84,6 +86,12 @@ export function GuidedPair(props: GuidedPairProps) {
     negativeConnection: pair.negativeConnection,
     ...defined({
       pcbSpacingToOtherSignals: pair.pcbSpacingToOtherSignals as string | number | undefined,
+      // Length bounds tscircuit's DRC checks on a pair but doesn't send to a phase. A bound relative to the
+      // pads ({ reference: "longest_manhattan" }) isn't read here yet.
+      minLength: plainLength(pair.minLength),
+      maxLength: plainLength(pair.maxLength),
+      targetLength: plainLength(pair.targetLength),
+      lengthTolerance: plainLength(pair.lengthTolerance),
       targetDifferentialImpedance: pair.targetDifferentialImpedance as string | number | undefined,
     }),
   })

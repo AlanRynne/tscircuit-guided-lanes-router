@@ -272,7 +272,7 @@ const octagon = (w: number, h: number, c: number) => [
   { x: w / 2 - c, y: h / 2 }, { x: -w / 2 + c, y: h / 2 }, { x: -w / 2, y: h / 2 - c }, { x: -w / 2, y: -h / 2 + c },
 ]
 export const rulesBoard =
-  (o: { spacing?: string; edge?: string } = {}) =>
+  (o: { spacing?: string; edge?: string; maxLength?: string } = {}) =>
   (lanesPhase: ReactElement, phase: GuidedLanesAlgorithm = unusedPhase()) => (
     <board width="70mm" height="36mm" outline={octagon(70, 36, 8)} {...RULES_BOARD} minBoardEdgeClearance={o.edge ?? RULES_BOARD.minBoardEdgeClearance}>
       {lanesPhase}
@@ -280,7 +280,7 @@ export const rulesBoard =
       <PadRow name="J2" n={4} x={25} y={5} />
       {laneTraces("D", 4, "J1", "J2")}
       <GuidedBus phase={phase} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing={o.spacing ?? "0.6mm"}
-        pcbSpacingToOtherSignals="1mm" targetImpedance="50ohm" connections={laneNames("D", 4)} />
+        pcbSpacingToOtherSignals="1mm" targetImpedance="50ohm" maxLength={o.maxLength} connections={laneNames("D", 4)} />
       <PadRow name="U1" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={-25} y={-8} />
       <PadRow name="U2" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={25} y={-8} />
       <trace name="DP" from=".U1 > .pin1" to=".U2 > .pin1" routingPhaseIndex={1} />
@@ -309,6 +309,14 @@ errorFixtures.push(
     // The bus detours up to y = 15.5: its outer lane runs 1.5 mm from the top edge (y = 18), under the board's 2 mm edge clearance.
     bundles: rulesBundles({ path: [{ x: -20, y: 5 }, { x: -10, y: 5 }, { x: -10, y: 15.5 }, { x: 10, y: 15.5 }, { x: 10, y: 5 }, { x: 20, y: 5 }] }),
     board: rulesBoard({ edge: "2mm" }),
+  },
+  {
+    id: "R4",
+    title: "Bus lanes longer than the bus's maxLength",
+    expect: "LENGTH_OUT_OF_BOUNDS",
+    // The lanes run about 50 mm pad to pad.
+    bundles: rulesBundles(),
+    board: rulesBoard({ maxLength: "45mm" }),
   },
 )
 
