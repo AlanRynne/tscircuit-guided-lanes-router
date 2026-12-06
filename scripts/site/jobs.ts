@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createHash } from "node:crypto"
 import type { Entry } from "./entries"
@@ -6,8 +6,23 @@ import type { Entry } from "./entries"
 export const ROOT = resolve(import.meta.dir, "../..")
 export const CACHE = join(ROOT, "site/.cache")
 
-/** Hash of everything a render depends on, so cached assets are reused only when nothing changed. */
-export function sourceHash(): string {
+/** Cache entries (file names without extension) this build used; `pruneCache` removes the rest. */
+const used = new Set<string>(["results-summary"])
+const stem = (file: string) => file.replace(/^.*\//, "").replace(/\.[^.]+$/, "")
+
+/** Remove cache entries this build didn't use, so a cache carried from commit to commit doesn't grow. */
+export function pruneCache(): number {
+  let n = 0
+  for (const f of readdirSync(CACHE)) if (!used.has(stem(f))) (rmSync(join(CACHE, f), { recursive: true, force: true }), n++)
+  return n
+}
+
+/**
+ * Hash of everything a render depends on, so cached assets are reused only when nothing changed.
+ * `withRouter: false` leaves out src/ and the guided-lanes measuring code: the boards themselves and
+ * tscircuit's default router don't depend on them, so a router change doesn't re-run the default router.
+ */
+export function sourceHash(withRouter = true): string {
   const h = createHash("sha256")
   const walk = (dir: string) => {
     for (const name of readdirSync(dir).sort()) {
@@ -18,8 +33,10 @@ export function sourceHash(): string {
       else if (/\.(tsx?|json|svg|kicad_mod|glb|step)$/.test(name)) h.update(p.slice(ROOT.length)).update(readFileSync(p))
     }
   }
-  for (const d of ["src", "examples", "mixer", "tests/fixtures"]) walk(join(ROOT, d))
-  for (const f of ["worker.tsx", "plan.tsx", "measure.ts", "extra.tsx"]) h.update(readFileSync(join(ROOT, "scripts/site", f)))
+  for (const d of [...(withRouter ? ["src"] : []), "examples", "mixer", "tests/fixtures"]) walk(join(ROOT, d))
+  for (const f of ["worker.tsx", ...(withRouter ? ["plan.tsx"] : []), "measure.ts", "extra.tsx"]) h.update(readFileSync(join(ROOT, "scripts/site", f)))
+  // The default router's traces are measured with our geometry helpers.
+  if (!withRouter) h.update(readFileSync(join(ROOT, "src/geometry.ts")))
   h.update(readFileSync(join(ROOT, "bun.lock")))
   return h.digest("hex").slice(0, 12)
 }
@@ -84,7 +101,10 @@ export async function runVariant(
   timeoutMs: number,
 ): Promise<RunResult> {
   mkdirSync(CACHE, { recursive: true })
-  const prefix = join(CACHE, `${e.key}-${variant}-${keyFor(global, [e.kind, e.id, variant, env, timeoutMs])}`)
+  // The lines file is the unrouted render's output; hash its content so the key follows the board.
+  const lines = linesFile && existsSync(linesFile) ? createHash("sha256").update(readFileSync(linesFile)).digest("hex") : ""
+  const prefix = join(CACHE, `${e.key}-${variant}-${keyFor(global, [e.kind, e.id, variant, env, timeoutMs, lines])}`)
+  used.add(stem(prefix))
   const read = (cached: boolean, wall: number): RunResult => {
     const data = existsSync(`${prefix}.json`) ? JSON.parse(readFileSync(`${prefix}.json`, "utf8")) : undefined
     const svg = existsSync(`${prefix}.svg`) ? `${prefix}.svg` : undefined
@@ -124,6 +144,7 @@ function classify(variant: string, d: any): Status {
 export async function planOrder(global: string, e: Entry): Promise<string[] | undefined> {
   mkdirSync(CACHE, { recursive: true })
   const out = join(CACHE, `${e.key}-plan-${keyFor(global, [e.id, e.env])}.json`)
+  used.add(stem(out))
   if (!existsSync(out)) {
     const r = await spawn(["scripts/site/plan.tsx", e.id, out], e.env, 240_000)
     if (r !== "ok") return undefined
