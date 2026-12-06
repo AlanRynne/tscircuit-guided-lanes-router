@@ -9,7 +9,9 @@ const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0"
 
 /** Routes one bundle per step, like tscircuit's own solvers. Never returns a partial route. */
 export class GuidedLanesSolver extends BaseSolver {
+  /** The routing data as routed: tscircuit's, with its fanout regions read (see withFanoutExits). */
   readonly srj: SimpleRouteJsonInput
+  private readonly input: SimpleRouteJsonInput
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
@@ -17,13 +19,14 @@ export class GuidedLanesSolver extends BaseSolver {
 
   constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[] }) {
     super()
+    this.input = params.srj
     this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.srj, bundles: this.bundles }] as any
+    return [{ srj: this.input, bundles: this.bundles }] as any
   }
 
   override _setup() {
