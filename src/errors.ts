@@ -29,6 +29,8 @@ export class GuidedLanesError extends Error {
   readonly fix: string
   /** Stage 1 only: every lane's refusal on one pass (this error is the first), so a planner can blame without regard to lane order. */
   also?: GuidedLanesError[]
+  /** `planner: "guides"` TREE_NO_ROUTE: what to do about the pad (also summed up at the end of `message`). */
+  hint?: { pad: string; nearestGuide?: { at: { x: number; y: number }; distance: number }; suggestMaxUncoupled?: string; exit?: { x: number; y: number } }
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
