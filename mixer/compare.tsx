@@ -11,7 +11,7 @@ const id = process.argv[2] ?? "p1"
 const only = process.argv[3]
 const P = problems[id]
 const variants: [string, any][] = [
-  ["guided-lanes", P.phases((i, bundles) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} algorithmFn={guidedLanes({ bundles, onReport: (r) => console.log(JSON.stringify(r.bundles.map((b) => [b.bundle, b.warnings, b.tree && { path: b.tree.path, branches: b.tree.branches }]))) })} />)],
+  ["guided-lanes", P.phases((i, bundles) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} algorithmFn={guidedLanes({ bundles, onReport: (r) => { console.log(JSON.stringify(r.bundles.map((b) => [b.bundle, b.warnings, b.tree && { path: b.tree.path, branches: b.tree.branches }]))); for (const b of r.bundles) console.log(`METRICS ${b.bundle}: length ${b.totalLength.toFixed(1)} mm, bends ${b.bends}, longest line ${b.longestLine.toFixed(1)} mm, detour max ${Math.max(...b.lanes.map((l) => l.detour)).toFixed(2)} mean ${(b.lanes.reduce((a, l) => a + l.detour, 0) / b.lanes.length).toFixed(2)}, grouped mean ${(100 * b.lanes.reduce((a, l) => a + l.grouped, 0) / b.lanes.length).toFixed(0)}% min ${(100 * Math.min(...b.lanes.map((l) => l.grouped))).toFixed(0)}%`) } })} />)],
   ["tscircuit default", P.phases((i) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} />)],
 ]
 const rows: Record<string, any>[] = []

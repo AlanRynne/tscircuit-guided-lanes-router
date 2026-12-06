@@ -204,3 +204,24 @@ describe("guides planner: random boards", () => {
     expect(counts.routed).toBeGreaterThan(250)
   }, 60_000)
 })
+
+describe("guides planner: determinism and metrics", () => {
+  test("planning the same board twice gives the same plan", () => {
+    const starts: Start[] = [X, Y, { name: "z", at: [-20, 8] }]
+    const a = plan(board(starts), freePins())
+    const b = plan(board(starts), freePins())
+    expect(JSON.stringify(b)).toBe(JSON.stringify(a))
+  })
+  test("routed lines report detour, grouped, and bundle totals", () => {
+    const r = solve(board([X, Y]))
+    const b = r.report.bundles[0]!
+    for (const l of b.lanes) {
+      expect(l.detour).toBeGreaterThan(0.9)
+      expect(l.detour).toBeLessThan(2)
+      expect(l.grouped).toBeGreaterThanOrEqual(0)
+      expect(l.grouped).toBeLessThanOrEqual(1)
+    }
+    expect(b.totalLength).toBeCloseTo(b.lanes.reduce((a, l) => a + l.length, 0), 9)
+    expect(b.longestLine).toBeCloseTo(Math.max(...b.lanes.map((l) => l.length)), 9)
+  })
+})
