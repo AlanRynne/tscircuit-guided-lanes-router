@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig } from "../src"
+import { SLOW } from "./helpers/slow"
 import { framePath, minGap, mirrorY, rotate90, renderBoard, same, type Frame, type P, type Spec } from "./helpers/plan"
 
 /**
@@ -8,7 +9,8 @@ import { framePath, minGap, mirrorY, rotate90, renderBoard, same, type Frame, ty
  * with one of the planner's own errors; never another exception, never slow.
  */
 const OK_CODES = ["TREE_NO_ROUTE", "LANE_ORDER_MISMATCH", "PITCH_TOO_SMALL"]
-const BOARDS = 150
+// A small sample in the quick suite; all 150 boards with SLOW=1.
+const BOARDS = SLOW ? 150 : 20
 
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0

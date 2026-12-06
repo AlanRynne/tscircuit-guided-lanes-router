@@ -11,4 +11,5 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run build
-      - run: bun test
+      # The quick suite; the slow tests (SLOW=1) run in the nightly workflow.
+      - run: bun run test

@@ -1,0 +1,16 @@
+name: Nightly
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+jobs:
+  test-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # Every test, the slow ones included (fuzz, the mixer board, the auto-planned keyboards).
+      - run: bun run test:all

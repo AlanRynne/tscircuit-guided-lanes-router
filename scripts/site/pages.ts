@@ -57,7 +57,8 @@ ${code(`bun add github:AlanRynne/tscircuit-guided-lanes-router @tscircuit/core @
 </ol>
 <p>From a clone of the repository:</p>
 ${code(`bun install
-bun test                 # every fixture rendered in tscircuit with DRC
+bun run test             # the quick suite: fixtures rendered in tscircuit with DRC
+bun run test:all         # everything, with fuzz and the mixer boards
 bun run site             # rebuild this site into site/dist/
 bun run pin-order DIRECT-AUTO`, "bash")}
 <p>Next: <a href="features.html">Features</a> · <a href="docs.html">Docs</a> · <a href="examples.html">Examples</a> · <a href="mixer.html">Mixer boards</a> · <a href="compare.html">Comparison</a></p>

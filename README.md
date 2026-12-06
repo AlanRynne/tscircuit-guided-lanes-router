@@ -260,13 +260,16 @@ The router never returns a partial route. Each error names the bundle, where it 
 
 ```bash
 bun install
-bun test             # ~420 tests, about 4 minutes: geometry, property, fuzz, every spec fixture rendered in tscircuit with DRC, and the mixer boards
+bun run test         # the quick suite, about 25 s (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
+bun run test:all     # all ~420 tests, about 4.5 minutes (SLOW=1 bun test): adds the fuzz runs, the mixer boards and the auto-planned keyboards
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
 bun run build
 bun run site         # the documentation site (site/dist); slow the first time
 ```
+
+CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
 `examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
