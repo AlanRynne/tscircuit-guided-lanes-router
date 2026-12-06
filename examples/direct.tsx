@@ -1,6 +1,7 @@
 import type { ReactElement } from "react"
 import { PadRow, groundPour, type Fixture } from "./lib"
 import { COLS, PIN1, ROWS, Switch, k, sx, sy } from "./matrix"
+import type { Pt } from "../src/geometry"
 
 /**
  * The same 4 × 4 keys, wired directly: no diodes, rows or columns. Each switch's pin 1 has its own
@@ -150,3 +151,33 @@ export const directAutoSuggestedFixture = autoFixture(
   "The same, with U1 wired in the order the planner suggests: the cheapest tree",
   SUGGESTED_ORDER,
 )
+
+/**
+ * The same keys with a hand-sketched tree, used exactly as drawn (no planner): two runs along the gaps
+ * between key rows that turn up a channel into the trunk, and a climb up the last channel. Lines tap
+ * the nearest straight beside them; `maxUncoupled` is raised so every pad reaches one.
+ */
+export const SKETCH_BRANCHES: Pt[][] = [
+  [{ x: -75, y: -3.5 }, { x: -53.5, y: -3.5 }, { x: -53.5, y: GAP_Y }],
+  [{ x: -72, y: -22 }, { x: -35, y: -22 }, { x: -35, y: GAP_Y }],
+  [{ x: -16, y: -32 }, { x: -16, y: GAP_Y }],
+]
+/** U1 wired in the order the sketched tree delivers the lanes, from pin 1. */
+export const SKETCH_ORDER = ["K8", "K12", "K16", "K15", "K7", "K11", "K14", "K13", "K10", "K6", "K9", "K5", "K1", "K2", "K3", "K4"]
+export const SKETCH_MAX_UNCOUPLED = "12mm"
+const sketchSignals = SKETCH_ORDER.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+export const directSketchFixture: Fixture = {
+  id: "DIRECT-SKETCH",
+  title: "4 × 4 keys wired directly, collected by a hand-sketched tree used as drawn",
+  bundles: [{ bus: "KEYS", entry: "taps", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], branches: SKETCH_BRANCHES, maxUncoupled: SKETCH_MAX_UNCOUPLED }],
+  board: (phase) => (
+    <board width="170mm" height="110mm">
+      {phase}
+      {keys}
+      {ground}
+      <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
+      {sketchSignals}
+      <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={SKETCH_ORDER.map((n) => `L_${n}`)} />
+    </board>
+  ),
+}

@@ -34,15 +34,17 @@ f.bundles.forEach((b, i) => {
     poly(tree.path, TREE, 0.5)
   }
   // The drawn guides on top, dashed, so both show where they coincide.
-  if (b.path) poly(b.path, GUIDE, 0.3, true)
-  for (const br of b.branches ?? []) poly(br, GUIDE, 0.3, true)
+  if (b.path) poly(b.path, GUIDE, 0.3, !!tree)
+  for (const br of b.branches ?? []) poly(br, GUIDE, 0.3, !!tree)
   for (const t of Object.values(tree?.tapPoints ?? b.tapPoints ?? {})) dot(t, TAP)
 })
 
 const xs = r.circuitJson.find((e) => e.type === "pcb_board")
 const left = { x: xs.center.x - xs.width / 2 + 3, y: xs.center.y + xs.height / 2 - 4 }
-text(left, "- - guide drawn", GUIDE)
-text({ x: left.x, y: left.y - 3.5 }, "— tree planned (trunk thick)", TREE)
-text({ x: left.x, y: left.y - 7 }, "•  tap points", TAP)
+const planned = r.report?.bundles.some((x) => x.tree) ?? false
+const legend: [string, string][] = planned
+  ? [["- - guide drawn", GUIDE], ["— tree planned (trunk thick)", TREE], ["•  tap points", TAP]]
+  : [["— path and branches, used as drawn", GUIDE]]
+legend.forEach(([s, color], i) => text({ x: left.x, y: left.y - 3.5 * i }, s, color))
 writePcbSnapshot([...r.circuitJson, ...notes], out.replace(/\.png$/, ".svg"), { path: out, width: 2400 })
 console.log(id, "errors", r.errors.length, "drc", r.drc.length, "tree", !!r.report?.bundles[0]?.tree)

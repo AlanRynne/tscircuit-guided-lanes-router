@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
 import { busBoard, groundPour } from "../examples/lib"
 import { Switch } from "../examples/matrix"
-import { PLAIN_ORDER, SUGGESTED_ORDER, directAutoFixture } from "../examples/direct"
+import { PLAIN_ORDER, SKETCH_ORDER, SUGGESTED_ORDER, directAutoFixture } from "../examples/direct"
 import { suggestPinOrder } from "../tools/pin-order"
 import { minSegmentLength } from "../src"
 import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
@@ -350,6 +350,13 @@ describe("direct-wired keys", () => {
     expect(bottomUp(r)).toEqual(SUGGESTED_ORDER)
   })
 
+  test("DIRECT-SKETCH: a hand-sketched tree, used as drawn, routes cleanly in the order it delivers", async () => {
+    const r = await render("DIRECT-SKETCH")
+    expectClean(r)
+    expect(r.report!.bundles[0]!.tree).toBeUndefined()
+    expect(bottomUp(r)).toEqual(SKETCH_ORDER)
+  })
+
   test("suggestPinOrder: the order is the planner's with free pins, whatever the board is wired in now", async () => {
     const s = await suggestPinOrder(directAutoFixture.board, directAutoFixture.bundles[0]!)
     expect(s.map((x) => x.pin)).toEqual(SUGGESTED_ORDER.map((_, i) => `U1.pin${i + 1}`))
@@ -358,7 +365,7 @@ describe("direct-wired keys", () => {
 })
 
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH"]
   for (const id of KEYBOARDS)
     test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)
