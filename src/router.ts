@@ -26,8 +26,10 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
+import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
+  TreeOptions,
   BundleReport,
   LaneReport,
   SimpleRouteJsonInput,
@@ -80,6 +82,8 @@ export interface CopperSeg {
 }
 
 export interface RoutedBundle {
+  /** With `tree: "auto"`: the tree the planner found. */
+  tree?: TreePlan
   traces: SrjTrace[]
   copper: CopperSeg[]
   report: BundleReport
@@ -514,6 +518,81 @@ function insertBumps(seg: [Pt, Pt], plan: BumpPlan, outward: Pt, startAt: number
 /* Route one bundle                                                    */
 /* ------------------------------------------------------------------ */
 
+/** Stage 2: find the tree for a tap bundle whose path and branches are only guides. */
+function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string): TreePlan {
+  const { srj } = ctx
+  if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
+  if (cfg.vias !== undefined || cfg.approach?.length) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take vias or approach waypoints yet')
+  if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
+  const opts: TreeOptions = cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree
+  const guide = cleanPath(cfg.path!, rb)
+  const end = guide[guide.length - 1]!
+  const endDir = dir(guide[guide.length - 2]!, end)
+  if (Math.abs(endDir.x) > 1e-9 && Math.abs(endDir.y) > 1e-9)
+    fail("UNSUPPORTED_ANGLE", rb, 'with tree: "auto" the path must arrive at its end horizontally or vertically', "path end")
+  const w = rb.width
+  const p = rb.pitch
+  const N = rb.connections.length
+  const lmin = minSegmentLength(w)
+  const c0 = defaultCornerLength(((N - 1) * p) / 2, w)
+  const jog = Math.max(lmin, p)
+  const clusterRadius = Math.max(3 * p, 2.5)
+  const obstacles = srj.obstacles.filter((o) => o.layers.includes(rb.layer) || o.isNonPlatedHole)
+  const starts: TreeStart[] = rb.connections.map((conn) => {
+    const pads = padsOf(srj, conn, rb, "taps")
+    const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
+    const away = pads.filter((x) => dist(x.pos, term.pos) > clusterRadius)
+    if (away.length !== 1) fail("MULTI_DROP_NET", rb, `connection ${conn.name} has ${away.length} pads away from the path end; a tap lane has one`, conn.name)
+    const pad = away[0]!
+    const sameNet = netMatcher(srj)
+    const own = new Set<number>()
+    obstacles.forEach((o, oi) => {
+      if (o.connectedTo.some((x) => sameNet(x, conn.name))) own.add(oi)
+    })
+    return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own }
+  })
+  const copper: { a: Pt; b: Pt; half: number }[] = []
+  for (const t of srj.traces ?? []) {
+    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire" && r.layer === rb.layer)
+    for (let i = 0; i < wires.length - 1; i++) copper.push({ a: wires[i]!, b: wires[i + 1]!, half: wires[i]!.width / 2 })
+  }
+  for (const c of ctx.routed) if (c.layer === rb.layer) copper.push({ a: c.a, b: c.b, half: c.width / 2 })
+  const minRun = 2 * Math.SQRT1_2 * c0 + lmin
+  try {
+    return planTree({
+      starts,
+      end,
+      endDir,
+      tail: Math.min(dist(guide[guide.length - 2]!, end), 2 * minRun),
+      // Holes may need more clearance than pads: grow them by the difference.
+      obstacles: obstacles.map((o) => {
+        const sh = obstacleShape(o)
+        const extra = o.isNonPlatedHole ? Math.max(0, (srj.minTraceToHoleEdgeClearance ?? rb.clearance) - rb.clearance) : 0
+        return { ...sh, width: sh.width + 2 * extra, height: sh.height + 2 * extra }
+      }),
+      copper,
+      guides: [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))],
+      width: w,
+      pitch: p,
+      clearance: rb.clearance,
+      maxLeg: rb.maxUncoupled - jog * (Math.SQRT2 - 1),
+      minRun,
+      tapRun: jog + lmin + Math.SQRT1_2 * c0,
+      tapBack: Math.SQRT1_2 * c0 + lmin,
+      exitBase: lmin + jog + 0.05,
+      bounds: srj.bounds,
+      merge: opts.merge ?? 0.5,
+      guideWeight: opts.guideWeight ?? 0.5,
+      bendCost: parseLength(opts.bendCost ?? 2, "bendCost"),
+      step: parseLength(opts.gridStep ?? 0.5, "gridStep"),
+      rounds: opts.rounds ?? 4,
+    })
+  } catch (err) {
+    if (err instanceof TreePlanError) return fail("TREE_NO_ROUTE", rb, err.message, err.key)
+    throw err
+  }
+}
+
 export interface RouteContext {
   srj: SimpleRouteJsonInput
   /** Copper from bundles routed earlier in this phase. */
@@ -524,6 +603,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
+  if (cfg.tree) {
+    const plan = planFor(ctx, cfg, rb, entry)
+    const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints }, index)
+    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, cost: plan.cost, rounds: plan.rounds } } }
+  }
   const N = rb.connections.length
   const w = rb.width
   const p = rb.pitch
@@ -695,6 +779,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           const u = dir(C, line[k + 1]!)
           const t = dot(sub(T, C), u)
           const lat = dot(sub(T, C), perpLeft(u))
+          const hint = cfg.tapPoints?.[l.conn.name]
+          if (hint && pointSegDist(hint, C, line[k + 1]!) > 1e-6) {
+            acc += L
+            continue
+          }
           if (t >= -1e-9 && t <= L + 1e-9 && Math.abs(lat) > 1e-6 && (!best || Math.abs(lat) < Math.abs(best.lat)))
             best = { node, segA: C, segB: line[k + 1]!, k, s: acc + t, lat, T, ...chain, approach, viaD, viaHole }
           acc += L

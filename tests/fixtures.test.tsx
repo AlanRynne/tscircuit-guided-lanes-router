@@ -309,6 +309,21 @@ describe("direct-wired keys", () => {
       expect(xs[2]! - xs[1]!).toBeCloseTo(0.6, 9)
     }
   })
+  test("DIRECT-AUTO: from one guide line, the router finds a tree that collects all 16 at exact pitch", async () => {
+    const r = await render("DIRECT-AUTO")
+    expectClean(r)
+    const lines = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+    expect(lines.length).toBe(16)
+    expect(r.circuitJson.filter((e) => e.type === "pcb_via").length).toBe(0)
+    for (const t of lines) expect(t.route.every((q: any) => q.route_type === "wire" && q.layer === "top")).toBe(true)
+    const { ys, gaps } = pitchesAtX(lanesOf({ ...r, traces: lines }), 10)
+    expect(ys.length).toBe(16)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    // It found branches of its own, and the trunk ends where the guide does.
+    const tree = r.report!.bundles[0]!.tree!
+    expect(tree.branches.length).toBeGreaterThanOrEqual(4)
+    expect(tree.path[tree.path.length - 1]).toEqual({ x: 30, y: 20 })
+  })
 })
 
 describe("measured checks", () => {

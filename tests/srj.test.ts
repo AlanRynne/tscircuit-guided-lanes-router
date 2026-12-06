@@ -444,4 +444,46 @@ describe("taps: edge cases", () => {
     expect(codeOf(() => solve(p, taps({ branches: loop })))).toBe("TAP_OFF_PATH")
     expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, branches: [[{ x: -10, y: -16 }, { x: -10, y: 0 }]] }]))).toBe("UNKNOWN_BUNDLE")
   })
+  /** The tree's lines that cross y = y0 (path and branches). */
+  const treeLinesAt = (tree: { path: { x: number; y: number }[]; branches: { x: number; y: number }[][] }, y0: number) =>
+    [tree.path, ...tree.branches].filter((l) => l.some((a, i) => i > 0 && (a.y - y0) * (l[i - 1]!.y - y0) < 0)).length
+
+  test("auto tree: lines merge before the trunk, more so with a higher merge, and follow a guide", () => {
+    const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }, { name: "b", at: [-6, -20] }], endOrder: ["a", "b"] })
+    const plan = (extra: Partial<BundleConfig>) => {
+      const r = solve(p, taps({ tree: "auto", maxUncoupled: "5mm", ...extra }))
+      // Stage 1 routes the planned tree: lanes at exact pitch along the trunk.
+      const ys = ["a", "b"].map((n) => yAt(route(r.traces, n), 10))
+      expect(Math.abs(ys[0]! - ys[1]!)).toBeCloseTo(0.6, 9)
+      return r.report.bundles[0]!.tree!
+    }
+    // Plain shortest paths: each line climbs to the trunk on its own.
+    expect(treeLinesAt(plan({ tree: { merge: 0 } }), -5)).toBe(2)
+    // Sharing is cheaper: they merge low and climb together.
+    const merged = plan({})
+    expect(treeLinesAt(merged, -5)).toBe(1)
+    expect(merged.cost).toBeGreaterThan(plan({ tree: { merge: 0.9 } }).cost)
+    // A guide pulls the shared climb onto it.
+    const guided = plan({ branches: [[{ x: -10, y: -24 }, { x: -10, y: 0 }]] })
+    expect(treeLinesAt(guided, -5)).toBe(1)
+    const climb = [guided.path, ...guided.branches].find((l) => l.some((a, i) => i > 0 && (a.y + 5) * (l[i - 1]!.y + 5) < 0))!
+    expect(climb.some((q) => Math.abs(q.x + 10) < 1e-9)).toBe(true)
+  })
+
+  test("auto tree errors", () => {
+    const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }] })
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, tree: "auto" }]))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solve(p, taps({ tree: "auto", vias: "auto" })))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solve(p, taps({ tree: "auto", path: [{ x: -24, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 10 }] })))).toBe("UNSUPPORTED_ANGLE")
+    // A pad boxed in by an obstacle: nowhere to exit.
+    const boxed = tapProblem({
+      starts: [{ name: "a", at: [-14, -20] }],
+      extra: [{ type: "rect", layers: ["top"], center: { x: -14, y: -20 }, width: 6, height: 6, connectedTo: [] }],
+    })
+    // The box covers the pad itself; carve a hole for it so only the exits are blocked.
+    boxed.obstacles = boxed.obstacles.filter((o: any) => o.width !== 6).concat(
+      [[-14, -16.6], [-14, -23.4], [-10.6, -20], [-17.4, -20]].map(([x, y]) => ({ type: "rect", layers: ["top"], center: { x: x!, y: y! }, width: x === -14 ? 8 : 0.4, height: x === -14 ? 0.4 : 8, connectedTo: [] })) as any,
+    )
+    expect(codeOf(() => solve(boxed, taps({ tree: "auto", maxUncoupled: "5mm" })))).toBe("TREE_NO_ROUTE")
+  })
 })

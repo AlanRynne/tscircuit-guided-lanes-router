@@ -134,6 +134,17 @@ export interface BundleConfig {
    * and a branch's lanes merge into its parent as one group, at exact pitch.
    */
   branches?: Pt[][]
+  /**
+   * Taps only. "auto" (or options): the router finds the tree itself. `path` and `branches` become
+   * guides, cheaper to follow but not binding; the bundle still ends at the path's last point, arriving
+   * along its last straight (which must be horizontal or vertical).
+   */
+  tree?: "auto" | TreeOptions
+  /**
+   * Taps only: where each line taps the path, by connection name. The tap goes on the straight through
+   * this point instead of the nearest one. Set by `tree: "auto"`.
+   */
+  tapPoints?: Record<string, Pt>
   /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
   /** Via pad diameter. Default 0.6 mm. */
@@ -150,6 +161,22 @@ export interface BundleConfig {
   pcbTraceGap?: Length
   maxLengthSkew?: Length
   maxUncoupledLength?: Length
+}
+
+export interface TreeOptions {
+  /**
+   * 0–1. How much cheaper a shared run is: n lines together cost n^(1 − merge) times one line.
+   * 0 is plain shortest paths; 1 is one tree of least total length. Default 0.5.
+   */
+  merge?: number
+  /** Cost of a run along a guide, per mm, relative to anywhere else. Default 0.5. */
+  guideWeight?: number
+  /** Cost of a bend, in mm of run. Default 2 mm. */
+  bendCost?: Length
+  /** Planning grid spacing. Pads, guide vertices and the end always sit on grid lines. Default 0.5 mm. */
+  gridStep?: Length
+  /** Rip-up-and-reroute rounds. Default 4. */
+  rounds?: number
 }
 
 export interface GuidedLanesConfig {
@@ -183,6 +210,8 @@ export interface BundleReport {
   localSkew: number
   bumps: number
   warnings: string[]
+  /** With `tree: "auto"`: the trunk and branches found, the tree's cost and the rip-up rounds run. */
+  tree?: { path: Pt[]; branches: Pt[][]; cost: number; rounds: number }
 }
 
 export interface GuidedLanesReport {

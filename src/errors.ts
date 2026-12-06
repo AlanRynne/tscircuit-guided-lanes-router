@@ -15,6 +15,7 @@ export const ERROR_CODES = {
   SKEW_EXCEEDED: "Balance the bends, or relax the limit",
   SKEW_UNCORRECTABLE: "Lengthen the straight after the bend",
   PAIR_POLARITY_SWAP: "Swap pins",
+  TREE_NO_ROUTE: "Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled",
   TAP_OFF_PATH: "Run the path alongside the pad (or via), on the side its lane is on",
 } as const
 

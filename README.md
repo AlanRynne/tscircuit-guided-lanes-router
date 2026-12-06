@@ -58,6 +58,7 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
+| `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
 | `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below) |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
@@ -85,7 +86,24 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 
 `DIRECT-TREE` (`examples/direct.tsx`) rewires `DIRECT-GAP` as a tree: one branch up each channel between switch columns collects that column's rows 2–4, and the four branches merge into the trunk in the gap, where row 1 drops in from above. No `approach` waypoints are needed.
 
-A branch is drawn by hand. Finding the tree automatically (the shortest routes that merge early and stay grouped longest, with the drawn paths only as a guide) is future work.
+### `tree: "auto"`: the router finds the tree
+
+With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle still ends at the path's last point, arriving along its last straight (which must be horizontal or vertical); everything else is up to the planner (`src/tree.ts`), which hands its trunk and branches to the exact routing above:
+
+- It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm).
+- A line leaves its pad square, then either lands on the tree there or starts a new run that meets the tree square, away from its bends. From there it follows the tree to the end.
+- A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm).
+- A run's width grows with the lines it carries and must clear every obstacle (holes at the hole clearance). A new run may cross the band beside the tree only heading straight for it, and never crosses another line's exit.
+- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). A line whose merge or tap ends up on a bend, or too near one, or whose exit is too short for the lanes its run ended up carrying, is rerouted.
+
+The report's `tree` field gives the trunk and branches found. A pad that can't reach the tree raises `TREE_NO_ROUTE`. `vias` and `approach` aren't supported with it yet.
+
+`DIRECT-AUTO` (`examples/direct.tsx`) wires the 16 keys from one guide, the straight line through the gap. The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
+
+Limits of this first version:
+- **U1's pins aren't chosen for you.** The circuit fixes which net lands on which pin, and the tree decides the order the lines arrive in. If they differ you get `LANE_ORDER_MISMATCH`, which lists the order the tree delivers. The example's pin list was set from it.
+- Stub lengths are estimated before the lanes are ordered, so a stub can still exceed `maxUncoupled` by up to half the bundle's width (stage 1 reports it).
+- Runs are horizontal and vertical only; corners are cut to 45° as usual.
 
 A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.
 
@@ -139,7 +157,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 101 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 105 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

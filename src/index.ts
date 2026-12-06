@@ -17,6 +17,7 @@ export {
   BUMP_GAIN,
 } from "./router"
 export { parseLength, parseSpacing } from "./units"
+export { planTree, type TreePlan, type TreeProblem } from "./tree"
 
 type Listener = (ev: any) => void
 
