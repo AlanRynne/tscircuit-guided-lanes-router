@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
-import { GuidedLanesError, guidedLanes, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
+import { GuidedLanesError, guidedLanes, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
 /** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
 function srj(o: {
@@ -468,6 +468,77 @@ describe("taps: edge cases", () => {
     expect(treeLinesAt(guided, -5)).toBe(1)
     const climb = [guided.path, ...guided.branches].find((l) => l.some((a, i) => i > 0 && (a.y + 5) * (l[i - 1]!.y + 5) < 0))!
     expect(climb.some((q) => Math.abs(q.x + 10) < 1e-9)).toBe(true)
+  })
+
+  describe("auto tree: fixed pins", () => {
+    // Four pads below the trunk and one above it; the end pads in a given order (top first).
+    const five = [
+      { name: "a", at: [-18, -20] as P },
+      { name: "b", at: [-14, -20] as P },
+      { name: "c", at: [-10, -20] as P },
+      { name: "d", at: [-6, -20] as P },
+      { name: "e", at: [-12, 12] as P },
+    ]
+    const cfg = taps({ tree: "auto", maxUncoupled: "10mm" })
+    const wired = (order: string) => tapProblem({ starts: five, endOrder: order.split("") })
+    /** Lanes top to bottom where they cross x = 10. */
+    const topDown = (traces: any[]) => [..."abcde"].sort((m, n) => yAt(route(traces, n), 10) - yAt(route(traces, m), 10)).join("")
+
+    test("a scrambled order the tree can deliver is met, with no stub over maxUncoupled", () => {
+      for (const order of ["aebdc", "ebdac", "bcdea"]) {
+        const r = solve(wired(order), cfg)
+        expect(topDown(r.traces)).toBe(order)
+        // Stage 1 accepted every tap: the planner's exits and stubs were exact.
+        expect(r.traces.length).toBe(5)
+      }
+    })
+
+    test("the planner's order is stage 1's, and every plan routes or fails with a named mismatch", () => {
+      const perms = (a: string): string[] => (a.length <= 1 ? [a] : [...a].flatMap((x, i) => perms(a.slice(0, i) + a.slice(i + 1)).map((r) => x + r)))
+      // Every 15th permutation: 8 orders, a mix of achievable and not.
+      const orders = perms("abcde").filter((_, i) => i % 15 === 0)
+      let met = 0
+      for (const order of orders) {
+        const p = wired(order)
+        const code = codeOf(() => solve(p, cfg))
+        expect(["no error", "LANE_ORDER_MISMATCH"]).toContain(code)
+        if (code !== "no error") continue
+        met++
+        const plan = planBundle(p, cfg[0]!)
+        // Index 0 is the trunk's right (here the bottom).
+        expect([...plan.order].reverse().join("")).toBe(order)
+        expect(plan.order).toEqual(plan.slots!)
+      }
+      expect(met).toBeGreaterThan(2)
+    }, 30_000)
+
+    test("an order no tree can deliver → LANE_ORDER_MISMATCH, with what free pins would give", () => {
+      let err: any
+      try {
+        solve(wired("dbaec"), cfg)
+      } catch (e) {
+        err = e
+      }
+      expect(err?.code).toBe("LANE_ORDER_MISMATCH")
+      expect(err.message).toMatch(/with free pins the tree delivers [a-e](, [a-e]){4}/)
+    })
+
+    test("free pins: the planner picks the order, and wiring the pins that way routes", () => {
+      const plan = planBundle(wired("abcde"), { ...cfg[0]!, tree: { pins: "free" } })
+      expect([...plan.order].sort().join("")).toBe("abcde")
+      expect(plan.slots!.join("")).toBe("edcba")
+      const r = solve(wired([...plan.order].reverse().join("")), cfg)
+      expect(topDown(r.traces)).toBe([...plan.order].reverse().join(""))
+    })
+
+    test("the plan doesn't depend on how the connections happen to be listed", () => {
+      const p = wired("aebdc")
+      const shuffled = { ...p, connections: [...p.connections].reverse() }
+      const a = planBundle(p, cfg[0]!)
+      const b = planBundle(shuffled, cfg[0]!)
+      expect(b.path).toEqual(a.path)
+      expect(b.cost).toBeCloseTo(a.cost, 9)
+    })
   })
 
   test("auto tree errors", () => {

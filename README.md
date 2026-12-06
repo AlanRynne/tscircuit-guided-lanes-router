@@ -94,16 +94,38 @@ With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle 
 - A line leaves its pad square, then either lands on the tree there or starts a new run that meets the tree square, away from its bends. From there it follows the tree to the end.
 - A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm).
 - A run's width grows with the lines it carries and must clear every obstacle (holes at the hole clearance). A new run may cross the band beside the tree only heading straight for it, and never crosses another line's exit.
-- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). A line whose merge or tap ends up on a bend, or too near one, or whose exit is too short for the lanes its run ended up carrying, is rerouted.
+- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
+- Before a line is accepted, the planner works out the lane order the tree would give, with the same ordering code as stage 1 (`src/order.ts`). From that order it checks the line's exit and stub at its exact lane offset (`maxUncoupled` included), and that the lines it pushes aside still fit.
+- The finished tree is handed to stage 1 as a check. A line stage 1 can't route is moved off its join and the tree settles again, so a plan is only returned once stage 1 accepts it.
+
+**Pins.** By default (`pins: "fixed"`) U1's pins are fixed by the circuit, and the planner fits the tree to them:
+1. It builds the cheapest tree. If that already arrives in pin order, it's done.
+2. Otherwise it builds again holding the order from the start: lines are placed in pin order, then in reverse.
+3. Last, it reroutes the cheapest tree's out-of-order lines.
+
+If no tree fits, you get `LANE_ORDER_MISMATCH`. It names a line that has no place, and gives the order free pins would deliver.
+
+When the pins really are free (an MCU's GPIOs), ask for the cheapest tree's order:
+
+```bash
+bun run pin-order DIRECT-AUTO    # prints U1.pin1 L_K8, U1.pin2 L_K12, ...
+```
+
+`suggestPinOrder(board, bundle)` in `tools/pin-order.tsx` does the same from code. It plans with `pins: "free"`, which skips the order checks, and maps each connection to its trace name and pin. With free pins the plan isn't checked against stage 1 (the pins aren't wired for it yet). Route the board once it's rewired to check it.
 
 The report's `tree` field gives the trunk and branches found. A pad that can't reach the tree raises `TREE_NO_ROUTE`. `vias` and `approach` aren't supported with it yet.
 
-`DIRECT-AUTO` (`examples/direct.tsx`) wires the 16 keys from one guide, the straight line through the gap. The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
+`DIRECT-AUTO` (`examples/direct.tsx`) wires the 16 keys from one guide, the straight line through the gap. U1 is wired in a plain order:
+1. from pin 1, rows 2–4 column by column, nearest column first;
+2. then row 1.
 
-Limits of this first version:
-- **U1's pins aren't chosen for you.** The circuit fixes which net lands on which pin, and the tree decides the order the lines arrive in. If they differ you get `LANE_ORDER_MISMATCH`, which lists the order the tree delivers. The example's pin list was set from it.
-- Stub lengths are estimated before the lanes are ordered, so a stub can still exceed `maxUncoupled` by up to half the bundle's width (stage 1 reports it).
+The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
+
+`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. The two trees differ only in the first column; that difference is what the fixed pins cost.
+
+Limits:
 - Runs are horizontal and vertical only; corners are cut to 45° as usual.
+- Some routes still detour (the first column's lines in both examples). Route quality is the next step; see `docs/PLAN-tree-v2.md`.
 
 A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.
 
@@ -157,7 +179,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 105 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 127 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

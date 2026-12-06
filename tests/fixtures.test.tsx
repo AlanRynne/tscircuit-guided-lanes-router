@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
 import { busBoard, groundPour } from "../examples/lib"
 import { Switch } from "../examples/matrix"
+import { PLAIN_ORDER, SUGGESTED_ORDER, directAutoFixture } from "../examples/direct"
+import { suggestPinOrder } from "../tools/pin-order"
 import { minSegmentLength } from "../src"
 import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
@@ -323,10 +325,40 @@ describe("direct-wired keys", () => {
     expect(tree.branches.length).toBeGreaterThanOrEqual(4)
     expect(tree.path[tree.path.length - 1]).toEqual({ x: 30, y: 20 })
   })
+
+  /** Lane names bottom to top where the bundle crosses x = 10 (U1's pin 1 is at the bottom). */
+  const bottomUp = (r: RenderResult) => {
+    const names = new Map(r.circuitJson.filter((e) => e.type === "source_trace").map((e) => [e.source_trace_id, e.display_name]))
+    const at = (t: any) => {
+      const w = t.route.filter((q: any) => q.route_type === "wire")
+      for (let i = 0; i < w.length - 1; i++) if ((w[i].x - 10) * (w[i + 1].x - 10) <= 0 && w[i].x !== w[i + 1].x) return w[i].y
+      return NaN
+    }
+    return r.traces
+      .filter((t) => String(t.pcb_trace_id).includes("guided"))
+      .sort((a, b) => at(a) - at(b))
+      .map((t) => `K${/SW(\d+)/.exec(names.get(t.source_trace_id) ?? "")![1]}`)
+  }
+
+  test("DIRECT-AUTO: U1 is wired in a plain order and the planner fits the tree to it", async () => {
+    expect(bottomUp(await render("DIRECT-AUTO"))).toEqual(PLAIN_ORDER)
+  })
+
+  test("DIRECT-AUTO-SUGGESTED: wired in the order suggestPinOrder gives, it routes cleanly in that order", async () => {
+    const r = await render("DIRECT-AUTO-SUGGESTED")
+    expectClean(r)
+    expect(bottomUp(r)).toEqual(SUGGESTED_ORDER)
+  })
+
+  test("suggestPinOrder: the order is the planner's with free pins, whatever the board is wired in now", async () => {
+    const s = await suggestPinOrder(directAutoFixture.board, directAutoFixture.bundles[0]!)
+    expect(s.map((x) => x.pin)).toEqual(SUGGESTED_ORDER.map((_, i) => `U1.pin${i + 1}`))
+    expect(s.map((x) => x.trace)).toEqual(SUGGESTED_ORDER.map((k) => `L_${k}`))
+  })
 })
 
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED"]
   for (const id of KEYBOARDS)
     test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)

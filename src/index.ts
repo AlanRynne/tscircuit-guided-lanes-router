@@ -6,6 +6,7 @@ export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode } from "./erro
 export { GuidedLanesSolver } from "./solver"
 export {
   routeBundle,
+  planBundle,
   cleanPath,
   chamferPath,
   offsetPolyline,

@@ -110,23 +110,43 @@ export const directTreeFixture: Fixture = {
 /**
  * The same keys again, but nobody draws the tree: the only guide is the straight line through the
  * gap, and `tree: "auto"` finds the trunk and its branches (shortest routes that merge early and stay
- * grouped). U1's pins are fixed by the circuit, so they're listed in the order the tree delivers them.
+ * grouped). U1's pins are fixed by the circuit and wired in a plain order, and the planner fits the
+ * tree to them: from pin 1, rows 2–4 column by column (the column nearest U1 first, top row down), then
+ * row 1 left to right.
  */
-export const AUTO_ORDER = ["K8", "K12", "K16", "K7", "K11", "K15", "K6", "K10", "K14", "K13", "K9", "K5", "K1", "K2", "K3", "K4"]
-const autoSignals = AUTO_ORDER.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+export const PLAIN_ORDER = [
+  ...Array.from({ length: COLS }, (_, i) => [1, 2, 3].map((r) => `K${k(r, COLS - 1 - i)}`)).flat(),
+  ...Array.from({ length: COLS }, (_, c) => `K${k(0, c)}`),
+]
 
-export const directAutoFixture: Fixture = {
-  id: "DIRECT-AUTO",
-  title: "4 × 4 keys wired directly, collected by a tree the router finds from one guide line",
-  bundles: [{ bus: "KEYS", entry: "taps", tree: "auto", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], maxUncoupled: "12mm" }],
-  board: (phase) => (
-    <board width="170mm" height="110mm">
-      {phase}
-      {keys}
-      {ground}
-      <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
-      {autoSignals}
-      <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={AUTO_ORDER.map((n) => `L_${n}`)} />
-    </board>
-  ),
+/**
+ * The order the planner would pick with free pins (`suggestPinOrder`, run on DIRECT-AUTO): wiring U1
+ * this way gives the cheapest tree. Regenerate with `bun run pin-order DIRECT-AUTO`.
+ */
+export const SUGGESTED_ORDER = ["K8", "K12", "K16", "K7", "K11", "K15", "K6", "K10", "K14", "K9", "K5", "K13", "K1", "K2", "K3", "K4"]
+
+function autoFixture(id: string, title: string, order: string[]): Fixture {
+  const signals = order.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+  return {
+    id,
+    title,
+    bundles: [{ bus: "KEYS", entry: "taps", tree: "auto", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], maxUncoupled: "10mm" }],
+    board: (phase) => (
+      <board width="170mm" height="110mm">
+        {phase}
+        {keys}
+        {ground}
+        <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
+        {signals}
+        <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={order.map((n) => `L_${n}`)} />
+      </board>
+    ),
+  }
 }
+
+export const directAutoFixture = autoFixture("DIRECT-AUTO", "4 × 4 keys wired directly to U1 in plain order, collected by a tree the router finds from one guide line", PLAIN_ORDER)
+export const directAutoSuggestedFixture = autoFixture(
+  "DIRECT-AUTO-SUGGESTED",
+  "The same, with U1 wired in the order the planner suggests: the cheapest tree",
+  SUGGESTED_ORDER,
+)

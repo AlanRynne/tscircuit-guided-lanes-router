@@ -520,7 +520,17 @@ function insertBumps(seg: [Pt, Pt], plan: BumpPlan, outward: Pt, startAt: number
 /* ------------------------------------------------------------------ */
 
 /** Stage 2: find the tree for a tap bundle whose path and branches are only guides. */
-function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string): TreePlan {
+/**
+ * Stage 2 on its own: the tree `tree: "auto"` would route, with the lane order it delivers. With
+ * `pins: "free"` the order isn't held to the end pads: use `plan.order` to choose which pin each line
+ * should land on (see `tools/pin-order.tsx`).
+ */
+export function planBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0, routed: CopperSeg[] = []): TreePlan {
+  const rb = resolveBundle(srj, cfg, index)
+  return planFor({ srj, routed }, cfg, rb, cfg.entry ?? "direct", index)
+}
+
+function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.vias !== undefined || cfg.approach?.length) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take vias or approach waypoints yet')
@@ -539,9 +549,11 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   const jog = Math.max(lmin, p)
   const clusterRadius = Math.max(3 * p, 2.5)
   const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
+  const endPads: { key: string; pos: Pt }[] = []
   const starts: TreeStart[] = rb.connections.map((conn) => {
     const pads = padsOf(srj, conn, rb, "taps")
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
+    endPads.push({ key: conn.name, pos: term.pos })
     const away = pads.filter((x) => dist(x.pos, term.pos) > clusterRadius)
     if (away.length !== 1) fail("MULTI_DROP_NET", rb, `connection ${conn.name} has ${away.length} pads away from the path end; a tap lane has one`, conn.name)
     const pad = away[0]!
@@ -559,8 +571,10 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   }
   for (const c of ctx.routed) if (c.layer === rb.layer) copper.push({ a: c.a, b: c.b, half: c.width / 2 })
   const minRun = 2 * Math.SQRT1_2 * c0 + lmin
+  // The connections in the order of their end pads, as stage 1 reads them.
+  const slots = orderAtEnd(endPads, end, mul(endDir, -1)).reverse()
   try {
-    return planTree({
+    const plan = planTree({
       starts,
       end,
       endDir,
@@ -580,7 +594,29 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       minRun,
       tapRun: jog + lmin + Math.SQRT1_2 * c0,
       tapBack: Math.SQRT1_2 * c0 + lmin,
-      exitBase: lmin + jog + 0.05,
+      exitBase: lmin + jog,
+      jog,
+      maxUncoupled: rb.maxUncoupled,
+      // Fixed pins: the order stage 1 will expect, from the end pads (as it computes it).
+      endOrder: opts.pins === "free" ? undefined : slots,
+      // The fan from the end to its pads, with room for a lane's clearance around it.
+      endZone: (() => {
+        const pts = [end, ...endPads.map((x) => x.pos)]
+        const m = rb.clearance + w + p
+        return { minX: Math.min(...pts.map((q) => q.x)) - m, maxX: Math.max(...pts.map((q) => q.x)) + m, minY: Math.min(...pts.map((q) => q.y)) - m, maxY: Math.max(...pts.map((q) => q.y)) + m }
+      })(),
+      // With free pins stage 1 would refuse the order (the pins aren't wired for it yet): no check.
+      validate: opts.pins === "free" ? undefined : (t) => {
+        try {
+          routeBundle(ctx, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints }, index)
+          return undefined
+        } catch (err) {
+          if (!(err instanceof GuidedLanesError)) throw err
+          // The order is the planner's own check; a mismatch here names no single line.
+          if (err.code === "LANE_ORDER_MISMATCH") return undefined
+          return culprit(err, rb.connections.map((c) => c.name)) ?? rb.connections[0]!.name
+        }
+      },
       bounds: srj.bounds,
       merge: opts.merge ?? 0.5,
       guideWeight: opts.guideWeight ?? 0.5,
@@ -588,10 +624,24 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
       step: parseLength(opts.gridStep ?? 0.5, "gridStep"),
       rounds: opts.rounds ?? 4,
     })
+    return { ...plan, slots }
   } catch (err) {
-    if (err instanceof TreePlanError) return fail("TREE_NO_ROUTE", rb, err.message, err.key)
+    if (err instanceof TreePlanError) return fail(err.kind === "order" ? "LANE_ORDER_MISMATCH" : "TREE_NO_ROUTE", rb, err.message, err.key)
     throw err
   }
+}
+
+/** The connection a stage-1 error is about: the first one named where it happened (else in the message). */
+function culprit(err: GuidedLanesError, names: string[]): string | undefined {
+  for (const text of [err.at ?? "", err.message]) {
+    let best: { at: number; name: string } | undefined
+    for (const name of names) {
+      const m = new RegExp(`(^|[^\\w])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)
+      if (m && (!best || m.index < best.at || (m.index === best.at && name.length > best.name.length))) best = { at: m.index, name }
+    }
+    if (best) return best.name
+  }
+  return undefined
 }
 
 export interface RouteContext {
@@ -605,7 +655,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
   if (cfg.tree) {
-    const plan = planFor(ctx, cfg, rb, entry)
+    const plan = planFor(ctx, cfg, rb, entry, index)
     const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints }, index)
     return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, cost: plan.cost, rounds: plan.rounds } } }
   }

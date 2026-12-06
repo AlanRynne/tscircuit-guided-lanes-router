@@ -177,6 +177,12 @@ export interface TreeOptions {
   gridStep?: Length
   /** Rip-up-and-reroute rounds. Default 4. */
   rounds?: number
+  /**
+   * "fixed" (default): the end pads' order is the circuit's; the planner only builds trees that
+   * deliver the lines in that order. "free": the tree picks the order (`planBundle` reports it), for
+   * choosing pins; routing still checks it against the pads.
+   */
+  pins?: "fixed" | "free"
 }
 
 export interface GuidedLanesConfig {
