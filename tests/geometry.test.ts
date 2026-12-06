@@ -12,7 +12,7 @@ import {
   parseSpacing,
   planBumps,
 } from "../src"
-import { TAN_22_5, dist, polylineLength } from "../src/geometry"
+import { TAN_22_5, dist, polylineLength, removeSlivers } from "../src/geometry"
 
 const b = { label: "test" }
 const close = (a: number, e: number, tol = 1e-9) => expect(Math.abs(a - e)).toBeLessThan(tol)
@@ -118,5 +118,19 @@ describe("correction bumps", () => {
     expect(plan.height).toBeLessThanOrEqual(0.3 + 1e-12)
     expect(Math.abs(0.66 - plan.count * BUMP_GAIN * plan.height)).toBeLessThan(0.127)
     expect(plan.top).toBeGreaterThanOrEqual(3 * 0.25)
+  })
+})
+
+describe("removeSlivers", () => {
+  test("drops a µm jog but keeps both ends", () => {
+    const pts = [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5.005, y: 0.005 }, { x: 10, y: 0.005 }]
+    const out = removeSlivers(pts)
+    expect(out[0]).toEqual(pts[0]!)
+    expect(out[out.length - 1]).toEqual(pts[3]!)
+    expect(out.length).toBe(2)
+  })
+  test("keeps real bends", () => {
+    const pts = [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 6, y: 1 }, { x: 10, y: 1 }]
+    expect(removeSlivers(pts)).toEqual(pts)
   })
 })

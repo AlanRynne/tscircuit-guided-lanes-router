@@ -17,6 +17,7 @@ import {
   pointInShape,
   polylineLength,
   removeCollinear,
+  removeSlivers,
   rotate,
   segSegDist,
   segShapeDist,
@@ -1083,7 +1084,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // A via is a vertex of its own: the run to it and the run from it are on different layers.
   const lanesPts = rawPts.map((pts, li) => {
     const m = built[li]!.tap?.vias.length ?? 0
-    return [...pts.slice(0, m), ...removeCollinear(pts.slice(m))]
+    return [...pts.slice(0, m), ...removeSlivers(pts.slice(m))]
   })
 
   // Final segment-length check (skip segments that lie inside the lane's own pads).

@@ -124,6 +124,23 @@ export const dedupe = (pts: Pt[], tol = 1e-6) => {
   return out
 }
 
+/**
+ * Drop vertices that make a segment shorter than `tol` (a jog of a few µm, e.g. a lane that lands on its
+ * pad's centre line to within rounding), keeping both ends; then merge runs within `tolDeg` of straight.
+ */
+export const removeSlivers = (pts: Pt[], tol = 0.02, tolDeg = 0.5) => {
+  const out = dedupe(pts)
+  for (let i = 1; i < out.length; ) {
+    if (dist(out[i - 1]!, out[i]!) >= tol || out.length <= 2) {
+      i++
+      continue
+    }
+    // Remove the interior point of the pair (never an end).
+    out.splice(i === out.length - 1 ? i - 1 : i, 1)
+  }
+  return removeCollinear(out, tolDeg)
+}
+
 /** Remove interior points that sit on a straight run (same direction in and out). */
 export const removeCollinear = (pts: Pt[], tolDeg = 1e-6) => {
   const out = dedupe(pts)
