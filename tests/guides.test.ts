@@ -100,6 +100,78 @@ describe("guides planner: connecting", () => {
   })
 })
 
+describe("guides planner: TREE_NO_ROUTE says why and what to do", () => {
+  const old = "draw a guide nearer the pad, give the bundle more room, or raise maxuncoupled"
+  const fails = (starts: Start[], c = cfg(), extra: P[] = []) => {
+    const t0 = performance.now()
+    const err = errorOf(() => plan(board(starts, undefined, extra), freePins(c)))
+    expect(performance.now() - t0).toBeLessThan(3000)
+    expect(err).toBeInstanceOf(GuidedLanesError)
+    expect(err!.code).toBe("TREE_NO_ROUTE")
+    expect(err!.message.toLowerCase()).toContain(old)
+    return err!
+  }
+
+  test("too far: the nearest straight, its distance, and the maxUncoupled that would allow it", () => {
+    const err = fails([{ name: "far", at: [-35, -25] }, Y])
+    expect(err.at).toBe("far")
+    expect(err.message).toContain("the nearest straight (branch 0, (-10.000, -20.000) to (-10.000, 0.000)) is 25.50 mm away")
+    expect(err.message).toContain("over maxUncoupled 10 mm (the way in is 30.00 mm); raise maxUncoupled to at least 31 mm")
+  })
+
+  test("raising maxUncoupled as told lets the pad through", () => {
+    expect(() => plan(board([{ name: "far", at: [-35, -25] }, Y]), freePins(cfg({ maxUncoupled: "31mm" })))).not.toThrow()
+  })
+
+  test("too near: the distance it has and the distance the exit and jog need", () => {
+    const err = fails([{ name: "c", at: [5, -0.8] }], cfg({ branches: [] }))
+    expect(err.at).toBe("c")
+    expect(err.message).toContain("is only 0.80 mm from the straight, which needs 1.20 mm for its exit and jog; draw the guide at least 1.3 mm from the pad")
+  })
+
+  test("blocked by a pad: it names where the pad is", () => {
+    // A column of foreign pads between the pad and the branch; the trunk is out of maxUncoupled.
+    const column: P[] = Array.from({ length: 18 }, (_, j) => [-11.5, -20 + j])
+    const err = fails([{ name: "x", at: [-15, -12] }], cfg(), column)
+    expect(err.at).toBe("x")
+    expect(err.message).toContain("its tap is blocked by the pad/obstacle at (-11.500, -12.000)")
+  })
+
+  test("blocked by another line's stub", () => {
+    const err = fails([1, 2, 3, 4, 5, 6].map((i) => ({ name: `s${i}`, at: [-13, -3 - i * 1.5] as P })), cfg({ branches: [[{ x: -10, y: -9 }, { x: -10, y: 0 }]] }))
+    expect(err.message).toMatch(/its tap is blocked by the stub of line s\d near \(/)
+  })
+
+  test("no room for N lanes on that straight: the usable stretch against where the pad's foot falls", () => {
+    // The trunk is 5 mm long and the pads are 33 mm off its end: no foot, with 5 lanes' corners.
+    const five = [1, 2, 3, 4, 5].map((i) => ({ name: `s${i}`, at: [-13, -1 - i * 1.2] as P }))
+    const err = fails(five, cfg({ path: [{ x: 20, y: 0 }, { x: 25, y: 0 }], branches: [], maxUncoupled: "40mm" }))
+    expect(err.message).toContain("no room for 5 lanes on that straight")
+    expect(err.message).toContain("its usable stretch (after the corner cuts) is 0.00 to 5.00 mm along it of 5.00, and the pad's foot is at -33.00 mm")
+  })
+
+  test("a straight stage 1 keeps refusing: its last words are in the message", () => {
+    // `near` is 2.4 mm under a trunk that five other lines have spread to within 1 mm of it, and no other guide is there.
+    const five = [-20, -16, -12, -4, 0].map((x, i) => ({ name: `l${i}`, at: [x, -6] as P }))
+    const err = fails([...five, { name: "near", at: [8, -2.4] }], cfg({ branches: [] }))
+    expect(err.at).toBe("near")
+    expect(err.message).toContain("stage 1 refused every straight it tried (last: SEGMENT_TOO_SHORT")
+  })
+})
+
+describe("guides planner: it gives up promptly, with a GuidedLanesError", () => {
+  test("every straight too short for any tap: one prompt TREE_NO_ROUTE naming a pad", () => {
+    const starts: Start[] = [X, Y, { name: "a", at: [-7, -8] }, { name: "b", at: [-18, 6] }, { name: "c", at: [12, 6] }]
+    const t0 = performance.now()
+    const err = errorOf(() => solve(board(starts), cfg({ path: [{ x: 20, y: 0 }, { x: 25, y: 0 }], branches: [], maxUncoupled: "80mm" })))
+    expect(performance.now() - t0).toBeLessThan(3000)
+    expect(err).toBeInstanceOf(GuidedLanesError)
+    expect(err!.code).toBe("TREE_NO_ROUTE")
+    expect(starts.map((s) => s.name)).toContain(err!.at!)
+    expect(err!.message).toContain("no room for 5 lanes on that straight")
+  })
+})
+
 describe("guides planner: order", () => {
   const six: Start[] = [X, Y, { name: "a", at: [-7, -8] }, { name: "b", at: [-18, 6] }, { name: "c", at: [12, 6] }, { name: "d", at: [-13, -16] }]
 

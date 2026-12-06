@@ -651,8 +651,8 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
         if (err.code === "LANE_ORDER_MISMATCH") return undefined
         // Every line the error names, the first named first.
         const text = `${err.at ?? ""} ${err.message}`
-        const hit = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
-        return hit.length ? hit : undefined
+        const hit: string[] = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
+        return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message }
       }
     }, fixed)
     return Object.keys(joins).length ? { ...result, joins } : result
@@ -742,7 +742,7 @@ function guidesPlan(
   starts: TreeStart[],
   shapes: RectShape[],
   k: { cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[] },
-  validate?: (plan: TreePlan) => string[] | undefined,
+  validate?: (plan: TreePlan) => { names: string[]; message: string } | undefined,
   fixed: { key: string; a: Pt; b: Pt }[] = [],
 ): TreePlan {
   /**
@@ -750,6 +750,8 @@ function guidesPlan(
    * second time on that straight, the whole straight ("line|node|straight").
    */
   const banned = new Set<string>()
+  /** The last thing stage 1 said against each line's taps. */
+  const lastRefusal = new Map<string, string>()
   const pickOf = new Map<string, { node: number; i: number; cost: number; spot: string }>()
   const spotOf = (key: string, node: number, i: number, t: number) => `${key}|${node}|${i}|${t.toFixed(3)}`
   const tree = treeParents(lines)
@@ -768,10 +770,17 @@ function guidesPlan(
   }
   /** Stubs already placed this round (other lines' copper to keep clear of). */
   let placed: { key: string; a: Pt; b: Pt }[] = []
-  const clearOf = (s: TreeStart, a: Pt, b: Pt, st: (typeof straights)[number]) =>
-    !placed.some((q) => q.key !== s.key && segSegDist(a, b, q.a, q.b) - w < rb.clearance - 1e-6) &&
-    !shapes.some((sh, oi) => !s.own.has(oi) && segShapeDist(a, b, sh) - w / 2 < rb.clearance - 1e-6) &&
-    !straights.some((o) => o !== st && segSegDist(a, b, o.C, o.D) < 1e-6 && pointSegDist(b, o.C, o.D) > 1e-6)
+  /** What a stub a-b of line s runs into, as words (undefined: nothing). */
+  const blockerOf = (s: TreeStart, a: Pt, b: Pt, st: (typeof straights)[number]): string | undefined => {
+    const q = placed.find((q) => q.key !== s.key && segSegDist(a, b, q.a, q.b) - w < rb.clearance - 1e-6)
+    if (q) return `the stub of line ${q.key} near ${fmt(q.a)}`
+    const oi = shapes.findIndex((sh, oi) => !s.own.has(oi) && segShapeDist(a, b, sh) - w / 2 < rb.clearance - 1e-6)
+    if (oi >= 0) return `the pad/obstacle at ${fmt(shapes[oi]!.center)}`
+    const o = straights.find((o) => o !== st && segSegDist(a, b, o.C, o.D) < 1e-6 && pointSegDist(b, o.C, o.D) > 1e-6)
+    if (o) return `another guide's straight from ${fmt(o.C)} to ${fmt(o.D)}`
+    return undefined
+  }
+  const clearOf = (s: TreeStart, a: Pt, b: Pt, st: (typeof straights)[number]) => !blockerOf(s, a, b, st)
   // A bend costs this much more than its length; the out-run is tried in these steps.
   const bendCost = 2
   const outs = [0, ...Array.from({ length: 16 }, (_, j) => (j + 1) * 0.5).flatMap((a) => [a, -a])]
@@ -815,6 +824,57 @@ function guidesPlan(
     }
     return best
   }
+  const nameOf = (node: number) => (node === 0 ? "the trunk" : `branch ${node - 1}`)
+  /** Why line s found no straight, in words with numbers: the nearest straight and the check that refused it. */
+  const whyLost = (s: TreeStart, carry: number[]): string => {
+    let near: { st: (typeof straights)[number]; d: number } | undefined
+    for (const st of straights) {
+      const d = pointSegDist(s.pos, st.C, st.D)
+      if (dist(st.C, st.D) > 1e-9 && (!near || d < near.d - 1e-9)) near = { st, d }
+    }
+    if (!near) return "there is no guide straight at all"
+    const { node, i, C, D } = near.st
+    const L = dist(C, D)
+    const u = dir(C, D)
+    const t0 = dot(sub(s.pos, C), u)
+    const lat = dot(sub(s.pos, C), perpLeft(u))
+    const n = node === 0 ? k.N : Math.max(1, carry[node]!)
+    const where = `the nearest straight (${nameOf(node)}, ${fmt(C)} to ${fmt(D)}) is ${near.d.toFixed(2)} mm away`
+    const line = lines[node]!
+    const cut = Math.SQRT1_2 * k.cornerFor(n) + k.lmin
+    const lo = i === 0 ? 0 : cut
+    const merge = node > 0 && i === line.length - 2 ? ((Math.max(1, carry[parents[node]!]!) - 1) * p) / 2 + k.jog : 0
+    const hi = L - (i === line.length - 2 && node === 0 ? 0 : cut + merge)
+    const e = mul(perpLeft(u), -Math.sign(lat))
+    const band = k.lmin + k.jog
+    if (Math.abs(lat) > rb.maxUncoupled) {
+      // The stub is the pad's distance to the straight plus the run along it to the nearest usable spot.
+      const need = Math.abs(lat) + Math.max(0, lo - t0, t0 - hi)
+      return `${where}, over maxUncoupled ${+rb.maxUncoupled.toFixed(3)} mm (the way in is ${need.toFixed(2)} mm); raise maxUncoupled to at least ${Math.ceil(need + 1)} mm`
+    }
+    let inRange = false
+    let blocked: string | undefined
+    let close: string | undefined
+    for (const a of outs) {
+      const t = t0 + a
+      if (t < lo - 1e-9 || t > hi + 1e-9) continue
+      inRange = true
+      const F = add(C, mul(u, t))
+      const need = (a ? w / 2 : s.half(e)) + band
+      if (Math.abs(lat) < need) {
+        close ??= `the pad is only ${Math.abs(lat).toFixed(2)} mm from the straight, which needs ${need.toFixed(2)} mm for its exit and jog; draw the guide at least ${(Math.ceil(need * 10) / 10).toFixed(1)} mm from the pad`
+        continue
+      }
+      if (a) {
+        const B = add(s.pos, mul(u, a))
+        if (Math.abs(a) < s.half(mul(u, Math.sign(a))) + k.lmin) continue
+        blocked ??= blockerOf(s, s.pos, B, near.st) ?? blockerOf(s, B, F, near.st)
+      } else blocked ??= blockerOf(s, s.pos, F, near.st)
+    }
+    if (!inRange) return `${where}, but no room for ${n} lane${n > 1 ? "s" : ""} on that straight: its usable stretch (after the corner cuts) is ${Math.max(0, lo).toFixed(2)} to ${hi.toFixed(2)} mm along it of ${L.toFixed(2)}, and the pad's foot is at ${t0.toFixed(2)} mm; lengthen the straight or draw one nearer the pad`
+    if (blocked) return `${where}, but its tap is blocked by ${blocked}${blocked.startsWith("the pad") ? "; draw the guide clear of it or move the pad" : ""}`
+    return `${where}, but ${close ?? "no tap position along it is clear"}`
+  }
   const build = (): TreePlan => {
     let carry = lines.map(() => 1)
     let picks: (Pick | undefined)[] = []
@@ -840,7 +900,11 @@ function guidesPlan(
       carry = next
     }
     const lost = starts.find((_, si) => !picks[si])
-    if (lost) fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${lost.key} has room for its tap; draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, lost.key)
+    if (lost) {
+      const refused = lastRefusal.get(lost.key)
+      const why = refused ? `stage 1 refused every straight it tried (last: ${refused})` : whyLost(lost, carry)
+      fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${lost.key} has room for its tap: ${why}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, lost.key)
+    }
     // Drop arms nothing reaches and the leading straights of each arm before its first joiner.
     const used = counts(picks).map((c) => c > 0)
     const firstUse = lines.map((line, n) => {
@@ -870,20 +934,29 @@ function guidesPlan(
   return { order, path: lines[0]!, branches, tapPoints, approach, cost, rounds: 0, slots: k.slots }
   }
   // Route each tree with stage 1; a line it refuses gives up that straight and the tree is rebuilt.
+  // Every pass bans a spot or a straight, so there are finitely many; the cap is a backstop, and giving
+  // up reports what stage 1 last said about the line.
+  const giveUp = (bad: string, why: string): never => {
+    const said = lastRefusal.get(bad)
+    return fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${bad} has room for its tap: ${why}${said ? ` (stage 1 said: ${said})` : ""}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, bad)
+  }
+  const cap = 8 * starts.length + 8
   for (let tries = 0; ; tries++) {
     const plan = build()
-    const named = validate && tries < 8 * starts.length ? validate(plan) : undefined
+    const named = validate?.(plan)
     if (!named) return plan
     // Of the lines it names, the one with the longest way in gives up its straight.
     const costOf = (n: string) => pickOf.get(n)?.cost ?? -1
-    const bad = named.reduce((m, n) => (costOf(n) > costOf(m) ? n : m))
-    const si = starts.findIndex((x) => x.key === bad)
+    const bad = named.names.reduce((m, n) => (costOf(n) > costOf(m) ? n : m))
+    lastRefusal.set(bad, named.message)
     const q = pickOf.get(bad)
-    if (si < 0 || !q) return plan
+    if (!q) return giveUp(bad, "stage 1 refused the tree and the refusal could not be pinned on a tap")
+    if (tries >= cap) return giveUp(bad, `gave up after ${tries + 1} rebuilds`)
     const whole = `${bad}|${q.node}|${q.i}`
-    banned.add([...banned].some((b) => b.startsWith(`${whole}|`)) ? whole : q.spot)
+    const next = [...banned].some((b) => b.startsWith(`${whole}|`)) ? whole : q.spot
+    if (banned.has(next)) return giveUp(bad, "stage 1 refused the same straight again")
+    banned.add(next)
   }
-
 }
 
 /** The connection a stage-1 error is about: the first one named where it happened (else in the message). */
