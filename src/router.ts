@@ -157,8 +157,8 @@ interface Stub {
 /* ------------------------------------------------------------------ */
 
 const fmt = (p: Pt) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`
-const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string): never => {
-  throw new GuidedLanesError(code, b.label, detail, at)
+const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1">): never => {
+  throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 
 const obstacleShape = (o: SrjObstacle): RectShape => ({
@@ -774,7 +774,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         // Every line the error names, the first named first.
         const text = (err.also ?? [err]).map((e) => `${e.at ?? ""} ${e.message}`).join(" ")
         const hit: string[] = rb.connections.map((c) => c.name).map((n) => ({ n, at: new RegExp(`(^|[^\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).exec(text)?.index ?? -1 })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.n)
-        return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message }
+        return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message, error: err }
       }
     }
     let result: TreePlan
@@ -899,7 +899,7 @@ function guidesPlan(
   starts: TreeStart[],
   shapes: RectShape[],
   k: { cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[] },
-  validate?: (plan: TreePlan) => { names: string[]; message: string } | undefined,
+  validate?: (plan: TreePlan) => { names: string[]; message: string; error?: GuidedLanesError } | undefined,
   fixed: { key: string; a: Pt; b: Pt }[] = [],
 ): TreePlan {
   /**
@@ -909,6 +909,8 @@ function guidesPlan(
   const banned = new Set<string>()
   /** The last thing stage 1 said against each line's taps. */
   const lastRefusal = new Map<string, string>()
+  /** The same, as the error stage 1 threw (attached to TREE_NO_ROUTE as `stage1`). */
+  const lastError = new Map<string, GuidedLanesError>()
   const pickOf = new Map<string, { node: number; i: number; cost: number; spot: string }>()
   const spotOf = (key: string, node: number, i: number, t: number) => `${key}|${node}|${i}|${t.toFixed(3)}`
   const tree = treeParents(lines)
@@ -1060,7 +1062,7 @@ function guidesPlan(
     if (lost) {
       const refused = lastRefusal.get(lost.key)
       const why = refused ? `stage 1 refused every straight it tried (last: ${refused})` : whyLost(lost, carry)
-      fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${lost.key} has room for its tap: ${why}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, lost.key)
+      fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${lost.key} has room for its tap: ${why}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, lost.key, { stage1: lastError.get(lost.key) })
     }
     // Drop arms nothing reaches and the leading straights of each arm before its first joiner.
     const used = counts(picks).map((c) => c > 0)
@@ -1095,7 +1097,7 @@ function guidesPlan(
   // up reports what stage 1 last said about the line.
   const giveUp = (bad: string, why: string): never => {
     const said = lastRefusal.get(bad)
-    return fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${bad} has room for its tap: ${why}${said ? ` (stage 1 said: ${said})` : ""}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, bad)
+    return fail("TREE_NO_ROUTE", rb, `no guide straight beside pad ${bad} has room for its tap: ${why}${said ? ` (stage 1 said: ${said})` : ""}. Draw a guide nearer the pad, give the bundle more room, or raise maxUncoupled`, bad, { stage1: lastError.get(bad) })
   }
   const cap = 8 * starts.length + 8
   for (let tries = 0; ; tries++) {
@@ -1107,6 +1109,7 @@ function guidesPlan(
     // Ties go to the smaller name, so the choice doesn't depend on the lane order (a mirrored board reverses it).
     const bad = named.names.reduce((m, n) => (costOf(n) > costOf(m) || (costOf(n) === costOf(m) && n < m) ? n : m))
     lastRefusal.set(bad, named.message)
+    if (named.error) lastError.set(bad, named.error)
     const q = pickOf.get(bad)
     if (!q) return giveUp(bad, "stage 1 refused the tree and the refusal could not be pinned on a tap")
     if (tries >= cap) return giveUp(bad, `gave up after ${tries + 1} rebuilds`)
@@ -1498,7 +1501,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const jog = Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       if (qLat * Math.sign(tap.lat) <= 0 || Math.abs(qLat) < half + lmin + jog - 1e-9)
-        fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at)
+        fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
       const st = buildStub(tap.T, e, S, u, Math.abs(qLat) - jog, rb, at)
       st.pts.unshift(lane.start.pos, ...tap.vias.slice(0, -1), ...tap.approach.slice(0, -1))
       if (tap.approach.length) {
@@ -1856,6 +1859,7 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
           rb,
           `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
           where(c),
+          port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
         )
       }
     }

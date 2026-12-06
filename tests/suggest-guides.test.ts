@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { cleanPath, formatGuides, planBundle, suggestGuides, type BundleConfig } from "../src"
+import { cleanPath, formatGuides, planBundle, suggestGuides, type BundleConfig, type GuidedLanesError } from "../src"
 import { checkPlan, checkTree, codeOf, renderBoard, type P, type Spec } from "./helpers/plan"
 
 /** The small board of tests/plan.test.ts: six pads under and over a trunk along y = 0, end row at x = 30. Only the trunk is drawn. */
@@ -45,5 +45,32 @@ describe("suggestGuides", () => {
 
   test('vias: "auto" is refused: the guides planner places no vias', () => {
     expect(codeOf(() => suggestGuides(renderBoard(spec), { ...cfg, vias: "auto" }))).toBe("UNKNOWN_BUNDLE")
+  })
+})
+
+describe("stage 1's refusals are data, not only text (what suggestGuides' nudge reads)", () => {
+  const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+  const plan = (s: Spec) => {
+    try {
+      planBundle(renderBoard(s), { bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "guides" } })
+    } catch (e) {
+      return e as GuidedLanesError
+    }
+    throw new Error("expected TREE_NO_ROUTE")
+  }
+
+  test("a pad too close to its straight: TREE_NO_ROUTE carries stage 1's short-tap refusal", () => {
+    const e = plan({ starts: [start("a", [-15, -6]), start("b", [-10, -6]), start("c", [0, 1.2])] })
+    expect(e.code).toBe("TREE_NO_ROUTE")
+    expect(e.stage1?.refusal).toEqual({ kind: "short-tap", pad: expect.any(String) })
+  })
+
+  test("a lane passing too close to another bus's pad: the pad and the lane segment", () => {
+    const e = plan({ starts: [start("a", [-15, -6]), start("b", [-10, 6]), { name: "c", at: [0, 0.6], bus: "OTHER" }] })
+    const r = e.stage1?.refusal
+    expect(r?.kind).toBe("near-pad")
+    if (r?.kind !== "near-pad") return
+    expect(r.lane[0].y).toBeCloseTo(r.lane[1].y, 9) // a run along the trunk
+    expect(e.stage1!.message).toContain(`pad ${r.pad}`)
   })
 })
