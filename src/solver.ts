@@ -1,6 +1,7 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
+import { checkFit, fitError, type FitResult } from "./fit"
 import { withFanoutExits } from "./fanout"
 import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
@@ -15,22 +16,26 @@ export class GuidedLanesSolver extends BaseSolver {
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
+  /** The pre-route fit check of each bundle, by index (empty with `checkFit: false`). */
+  fits: FitResult[] = []
+  readonly checkFit: boolean
   /** With `unguided: "pass"`: the phase's connections that belong to no bundle, left for tscircuit's default autorouter. */
   unguided: string[] = []
   readonly unguidedMode: "error" | "pass"
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass" }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean }) {
     super()
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
+    this.checkFit = params.checkFit ?? true
     this.unguidedMode = params.unguided ?? "error"
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode }] as any
+    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit }] as any
   }
 
   override _setup() {
@@ -48,6 +53,13 @@ export class GuidedLanesSolver extends BaseSolver {
           bundleLabel(this.bundles[0]!, 0),
           `${left.length} connection(s) in this phase belong to no bundle: ${left.map((c) => c.name).join(", ")}`,
         )
+      // Fail fast, before any bundle is routed: every bundle must fit its drawn guide.
+      if (this.checkFit)
+        this.bundles.forEach((b, i) => {
+          const fit = checkFit(this.srj, b, i)
+          this.fits[i] = fit
+          if (fit.misfits.length) throw fitError(this.srj, b, i, fit)
+        })
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
     }
@@ -125,7 +137,14 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   getReport(): GuidedLanesReport {
-    const report: GuidedLanesReport = { bundles: this.routed.map((r) => r.report) }
+    const report: GuidedLanesReport = {
+      bundles: this.routed.map((r, i) => {
+        const f = this.fits[i]
+        if (!f) return r.report
+        const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }
+        return { ...r.report, fit }
+      }),
+    }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
     return report
   }
