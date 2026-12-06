@@ -489,9 +489,10 @@ describe("taps: edge cases", () => {
     const cfg = taps({ tree: "auto", maxUncoupled: "6mm" })[0]!
     const extra = [...wall(-10, -8), ...wall(-6, -4)]
     const plan = planBundle(tapProblem({ starts, extra }), { ...cfg, tree: { pins: "free" } })
-    // Corners now need room for the block they join, so this plan no longer has to dogleg with short
-    // straights (it once did, with the first of a, b going round a corner a trunk's lanes couldn't take):
-    // what must hold is that the free plan is a tree and that its order wires and routes.
+    // Corners are sized for the lanes their run carries, not for all 8: a and b's branch may dogleg through
+    // the two offset gaps (the tree costs ~179; it cost ~238 when every corner had to take all 8 lanes and
+    // one line went round the board). Whatever it does, it is a tree whose order wires and routes.
+    expect(plan.cost).toBeLessThan(190)
     checkTree(plan)
     const r = solve(tapProblem({ starts, extra, endOrder: [...plan.order].reverse() }), [cfg])
     expect(r.traces.length).toBe(8)
