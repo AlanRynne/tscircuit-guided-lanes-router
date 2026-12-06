@@ -260,6 +260,29 @@ describe("key matrices: rows on top, columns on the bottom", () => {
   })
 })
 
+describe("direct-wired keys", () => {
+  test("DIRECT-GAP: 16 lines, all on top with no vias, at 0.6 mm pitch through the gap between the first two rows", async () => {
+    const r = await render("DIRECT-GAP")
+    expectClean(r)
+    const lines = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+    expect(lines.length).toBe(16)
+    expect(r.circuitJson.filter((e) => e.type === "pcb_via").length).toBe(0)
+    for (const t of lines) expect(t.route.every((q: any) => q.route_type === "wire" && q.layer === "top")).toBe(true)
+    const { ys, gaps } = pitchesAtX(lanesOf({ ...r, traces: lines }), 10)
+    expect(ys.length).toBe(16)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    // Between row 1's locating holes (bottom edge y = 26) and row 2's pin-2 pads (top edge y ≈ 15.1).
+    for (const y of ys) {
+      expect(y + 0.1).toBeLessThan(26)
+      expect(y - 0.1).toBeGreaterThan(15.13)
+    }
+    // Ground stays on the bottom layer.
+    const ground = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))
+    expect(ground.length).toBe(15)
+    for (const t of ground) expect(t.route.every((q: any) => q.layer === "bottom")).toBe(true)
+  })
+})
+
 describe("measured checks", () => {
   test("uncoupled length per end is reported and within the limit", async () => {
     for (const id of ["G1", "G4", "D1"]) {

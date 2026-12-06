@@ -74,6 +74,8 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via the router places on their column line (`vias: "auto"`), row 1 drops in from above, and rows 2–4 stay on top and come up just right of the keyboard, following `approach` waypoints. A `vias` entry may also be a chain of vias whose runs alternate layers, for a line that has to cross to the other layer and back.
 
+`examples/direct.tsx` (`DIRECT-GAP`) wires the same 16 keys directly, one line per switch with no diodes, rows or columns, and collects all 16 in that gap. Row 1 drops in from above, row 2 rises in from below, and rows 3 and 4 run up the free channels between the switch columns (`approach` waypoints). All on the top layer; ground is chained on the bottom.
+
 A bundle collects lines only along one path heading towards its end; it can't merge two arms that meet at a corner. Lines arriving from different directions need one bundle each.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
@@ -126,7 +128,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 94 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 96 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

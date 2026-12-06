@@ -11,17 +11,17 @@ import type { Fixture } from "./lib"
  *   joins the bundle on top; each row joins from the row's last diode as the bundle runs down
  *   the keyboard's right edge. The bundle then carries all 8 lines into U1, the MCU stand-in.
  */
-const ROWS = 4
-const COLS = 4
+export const ROWS = 4
+export const COLS = 4
 const PITCH = 19.05 // standard key spacing
-const sx = (c: number) => -62 + c * PITCH
-const sy = (r: number) => 28 - r * PITCH
-const k = (r: number, c: number) => r * COLS + c + 1
+export const sx = (c: number) => -62 + c * PITCH
+export const sy = (r: number) => 28 - r * PITCH
+export const k = (r: number, c: number) => r * COLS + c + 1
 
 // MX-style switch: two plated pins and the three locating holes.
-const PIN1 = { x: -3.81, y: 2.54 }
-const PIN2 = { x: 2.54, y: 5.08 }
-const Switch = (p: { name: string; x: number; y: number }) => (
+export const PIN1 = { x: -3.81, y: 2.54 }
+export const PIN2 = { x: 2.54, y: 5.08 }
+export const Switch = (p: { name: string; x: number; y: number }) => (
   <chip
     name={p.name}
     pcbX={p.x}
@@ -68,7 +68,7 @@ for (let c = 0; c < COLS; c++)
  * goes on the bottom; anything touching an SMD pad (the diodes, so the rows) stays on top.
  * (The routing data names connections `source_trace_N`, so the layer can't come from the trace name.)
  */
-const straightLinks = async (srj: any) => {
+export const straightLinks = async (srj: any) => {
   const listeners: Record<string, ((e: any) => void)[]> = {}
   const padLayers = (q: any) => srj.obstacles.find((o: any) => o.circuitJsonMetadata?.pcb_port_id === q.pcb_port_id)?.layers ?? [q.layer]
   const traces = srj.connections.map((c: any) => {

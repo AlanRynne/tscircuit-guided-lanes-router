@@ -1,0 +1,78 @@
+import type { ReactElement } from "react"
+import { PadRow, type Fixture } from "./lib"
+import { COLS, PIN1, ROWS, Switch, k, straightLinks, sx, sy } from "./matrix"
+
+/**
+ * The same 4 × 4 keys, wired directly: no diodes, rows or columns. Each switch's pin 1 has its own
+ * line to the MCU, and all 16 lines are collected in the gap between the first and second rows of
+ * keys by one guided bundle (`entry: "taps"`), into U1 on the right.
+ *
+ * - Row 1 (above the gap) drops straight in from above.
+ * - Row 2 (below the gap) rises straight in from below.
+ * - Rows 3 and 4 stay on top: out of the switch to the left, up the free channel between that switch
+ *   column and the one before, and into the bundle from below (`approach` waypoints). In each
+ *   channel the row-4 line runs outside the row-3 line, so the two never cross.
+ *
+ * Pin 2 of every switch is ground, chained on the bottom layer (across each row, and down the right
+ * side); it isn't routed to U1.
+ */
+const GAP_Y = 20
+const JOIN_Y = 14 // where rows 3 and 4 turn in towards the bundle, below it
+const channelX = (c: number) => sx(c) - 19.05 / 2 // halfway between switch columns c − 1 and c
+const pinY = (r: number) => sy(r) + PIN1.y
+
+/** The order the lanes arrive at U1, bottom (pin 1) to top. */
+function laneOrder() {
+  // Below the bundle, lines join in order along the gap; the last to join takes the lowest lane.
+  const below: string[] = []
+  for (let c = 0; c < COLS; c++) for (const r of [3, 2, 1]) below.push(`K${k(r, c)}`)
+  // Above it, the first to join takes the lowest of the upper lanes.
+  const above = Array.from({ length: COLS }, (_, c) => `K${k(0, c)}`)
+  return [...below.reverse(), ...above]
+}
+
+const keys: ReactElement[] = []
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) keys.push(<Switch key={`sw${k(r, c)}`} name={`SW${k(r, c)}`} x={sx(c)} y={sy(r)} />)
+
+// Ground: pin 2 chained across each row, and down the right-hand column (both pins through-hole, so
+// the straight-link phase puts them on the bottom layer).
+const ground: ReactElement[] = []
+for (let r = 0; r < ROWS; r++)
+  for (let c = 0; c < COLS - 1; c++) ground.push(<trace key={`g${r}-${c}`} from={`.SW${k(r, c)} > .pin2`} to={`.SW${k(r, c + 1)} > .pin2`} routingPhaseIndex={0} />)
+for (let r = 0; r < ROWS - 1; r++)
+  ground.push(<trace key={`gv${r}`} from={`.SW${k(r, COLS - 1)} > .pin2`} to={`.SW${k(r + 1, COLS - 1)} > .pin2`} routingPhaseIndex={0} />)
+
+const order = laneOrder()
+const signals = order.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+
+// Rows 3 and 4: left to the channel, then up it. Row 4's line runs outside row 3's.
+const approach = []
+for (let c = 0; c < COLS; c++)
+  for (const [r, dx] of [[2, 0.6], [3, -0.6]] as const)
+    approach.push([{ x: channelX(c) + dx, y: pinY(r) }, { x: channelX(c) + dx, y: JOIN_Y }])
+
+export const directFixture: Fixture = {
+  id: "DIRECT-GAP",
+  title: "4 × 4 keys wired directly: 16 lines collected between the first two rows",
+  bundles: [
+    {
+      bus: "KEYS",
+      entry: "taps",
+      path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
+      approach,
+      // Row 4's lines run ~50 mm up their channel before they join.
+      maxUncoupled: "60mm",
+    },
+  ],
+  board: (phase) => (
+    <board width="170mm" height="110mm">
+      <autoroutingphase name="ground" phaseIndex={0} algorithmFn={straightLinks} />
+      {phase}
+      {keys}
+      {ground}
+      <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
+      {signals}
+      <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={order.map((n) => `L_${n}`)} />
+    </board>
+  ),
+}
