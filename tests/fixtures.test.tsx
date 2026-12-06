@@ -364,8 +364,34 @@ describe("direct-wired keys", () => {
   })
 })
 
+describe("MATRIX-SKETCH: the sketched tree on the key matrix", () => {
+  test("the matrix is all on the bottom, each row hopping each column it crosses; the bundle is all on top", async () => {
+    const r = await render("MATRIX-SKETCH")
+    expectClean(r)
+    const links = r.traces.filter((t) => String(t.pcb_trace_id).endsWith("_link"))
+    const bundle = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+    expect(bundle.length).toBe(8)
+    // Hops: the only top-layer copper in the matrix, 3 mm each, one per row per column it crosses. Rows
+    // 1–3 cross three columns each; row 4 runs below the columns' ends.
+    const hops: number[] = []
+    for (const t of links)
+      t.route.forEach((q: any, i: number) => {
+        const n = t.route[i + 1]
+        if (q.route_type === "wire" && n?.route_type === "wire" && q.layer === "top" && n.layer === "top") hops.push(Math.hypot(n.x - q.x, n.y - q.y))
+      })
+    expect(hops.length).toBe(9)
+    for (const h of hops) expect(h).toBeCloseTo(3, 6)
+    // Each line comes up through one via where it leaves for the tree, then runs on top.
+    for (const t of bundle) {
+      const wires = t.route.filter((q: any) => q.route_type === "wire")
+      expect(wires.filter((q: any) => q.layer === "top").length).toBeGreaterThan(1)
+      expect(t.route.filter((q: any) => q.route_type === "via").length).toBe(1)
+    }
+  })
+})
+
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH"]
   for (const id of KEYBOARDS)
     test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)

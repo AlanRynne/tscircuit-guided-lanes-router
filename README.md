@@ -86,6 +86,15 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 
 `DIRECT-TREE` (`examples/direct.tsx`) rewires `DIRECT-GAP` as a tree: one branch up each channel between switch columns collects that column's rows 2–4, and the four branches merge into the trunk in the gap, where row 1 drops in from above. No `approach` waypoints are needed.
 
+`DIRECT-SKETCH` uses a hand-sketched tree exactly as drawn: the trunk, two runs along the gaps between key rows that turn up a channel, and a climb up the last channel. U1 is wired in the order that tree delivers, and `maxUncoupled` is 12 mm.
+
+`MATRIX-SKETCH` puts the same tree on the key matrix. On top its climbs would cross every row line, so the whole matrix moves to the bottom, diodes too.
+- In phase 0 each row hops over the columns it crosses: two vias 3 mm apart, with the top in between.
+- The top is left to the bundle. Every line comes up through one via where it leaves for the tree (`vias: "auto"`).
+- The bottom ground pour fills around the matrix and through the hops, which leave room for it beside each column.
+- Rows 2–4 leave from the diode nearest a climb. The runs under the rows end up unused, because every line has a climb closer.
+- The last climb is 4 mm longer than drawn, to reach row 4.
+
 ### `tree: "auto"`: the router finds the tree
 
 With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle still ends at the path's last point, arriving along its last straight (which must be horizontal or vertical); everything else is up to the planner (`src/tree.ts`), which hands its trunk and branches to the exact routing above:
@@ -179,7 +188,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 127 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 133 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top

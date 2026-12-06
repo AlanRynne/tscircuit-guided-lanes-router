@@ -565,10 +565,12 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
     return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own }
   })
   const copper: { a: Pt; b: Pt; half: number }[] = []
-  for (const t of srj.traces ?? []) {
-    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire" && r.layer === rb.layer)
-    for (let i = 0; i < wires.length - 1; i++) copper.push({ a: wires[i]!, b: wires[i + 1]!, half: wires[i]!.width / 2 })
-  }
+  for (const t of srj.traces ?? [])
+    // Consecutive wire points on this layer only: a via between two points breaks the run.
+    t.route.forEach((a, i) => {
+      const b = t.route[i + 1]
+      if (a.route_type === "wire" && b?.route_type === "wire" && a.layer === rb.layer && b.layer === rb.layer) copper.push({ a: a as SrjWire, b: b as SrjWire, half: (a as SrjWire).width / 2 })
+    })
   for (const c of ctx.routed) if (c.layer === rb.layer) copper.push({ a: c.a, b: c.b, half: c.width / 2 })
   const minRun = 2 * Math.SQRT1_2 * c0 + lmin
   // The connections in the order of their end pads, as stage 1 reads them.
