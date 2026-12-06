@@ -24,7 +24,7 @@ const board = (starts: Start[], endOrder = starts.map((s) => s.name), extra: P[]
     return { name: s.name, pointsToConnect: [{ x: s.at[0], y: s.at[1], layer: "top", pcb_port_id: `${s.name}_a` }, { x: end[0], y: end[1], layer: "top", pcb_port_id: `${s.name}_b` }] }
   })
   const buses = [{ busId: "BUS", name: "BUS", connectionNames: starts.map((s) => s.name), traceWidth: 0.2 }]
-  return { layerCount: 2, minTraceWidth: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses } as SimpleRouteJsonInput
+  return { layerCount: 2, minTraceWidth: 0.15, minTraceToPadEdgeClearance: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses } as SimpleRouteJsonInput
 }
 const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
 const branch = [{ x: -10, y: -20 }, { x: -10, y: 0 }]

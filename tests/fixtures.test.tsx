@@ -8,7 +8,8 @@ import { busBoard, groundPour } from "../examples/lib"
 import { PIN1, Switch, sx, sy } from "../examples/matrix"
 import { PLAIN_ORDER, SKETCH_ORDER, SUGGESTED_ORDER, directAutoFixture } from "../examples/direct"
 import { suggestPinOrder } from "../tools/pin-order"
-import { minSegmentLength } from "../src"
+import { boardRules, minSegmentLength } from "../src"
+import { drcThresholds } from "./helpers/drc-probe"
 import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
 import { writePcbSnapshot } from "./fixtures/snapshot"
@@ -494,5 +495,54 @@ describe("measured checks", () => {
     const measured = lanesOf(r).map(polylineLength).sort()
     const reported = r.report!.bundles[0]!.lanes.map((l) => l.length).sort()
     measured.forEach((m, i) => expect(m).toBeCloseTo(reported[i]!, 9))
+  })
+})
+
+/**
+ * Zero drift: on every fixture, each rule the router routes by equals what tscircuit's DRC enforces on
+ * the same board. A rule passes the DRC at exactly the router's value and fails 0.01 mm under it.
+ */
+describe("design rules: no drift from tscircuit's DRC", () => {
+  for (const f of allFixtures)
+    testFor(f.id)(`${f.id}: every rule the router reads matches @tscircuit/checks`, async () => {
+      const r = await render(f.id)
+      expect(r.srj).toBeDefined()
+      const ours = boardRules(r.srj!)
+      const board = r.circuitJson.find((e) => e.type === "pcb_board")
+      const drc = drcThresholds(board)
+      for (const k of Object.keys(drc) as (keyof typeof drc)[]) {
+        const at = { rule: k, ours: ours[k], drc: drc[k] }
+        // Passes at our value (the DRC allows 0.005 mm of slack on some checks), fails 0.01 mm under it.
+        expect({ ...at, passesAtOurs: drc[k] <= ours[k] + 1e-6 }).toEqual({ ...at, passesAtOurs: true })
+        expect({ ...at, failsUnder: drc[k] > ours[k] - 0.01 }).toEqual({ ...at, failsUnder: true })
+      }
+      // Vias: the board's own minimums (the DRC doesn't size vias; tscircuit's board record is the rule).
+      expect(ours.viaPadDiameter).toBe(board.min_via_pad_diameter)
+      expect(ours.viaHoleDiameter).toBe(board.min_via_hole_diameter)
+      // The edge: the board's outline, or its rectangle.
+      const outline = board.outline ?? [
+        { x: board.center.x - board.width / 2, y: board.center.y - board.height / 2 },
+        { x: board.center.x + board.width / 2, y: board.center.y - board.height / 2 },
+        { x: board.center.x + board.width / 2, y: board.center.y + board.height / 2 },
+        { x: board.center.x - board.width / 2, y: board.center.y + board.height / 2 },
+      ]
+      expect(ours.outline.map((q) => [q.x, q.y])).toEqual(outline.map((q: Pt) => [expect.closeTo(q.x, 6), expect.closeTo(q.y, 6)]))
+      // What each routed bundle reports it used.
+      for (const b of r.report?.bundles ?? []) {
+        expect(b.rules.clearance).toBe(ours.traceToPad)
+        expect(b.rules.boardEdge).toBe(ours.boardEdge)
+      }
+    })
+})
+
+describe("R1: rules from the board and from <GuidedBus>/<GuidedPair>", () => {
+  test("the bus takes its pitch, spacing to other signals and impedance from <GuidedBus>; the pair its impedance from <GuidedPair>", async () => {
+    const r = await render("R1")
+    expectClean(r)
+    const [bus, pair] = r.report!.bundles
+    expect(bus!.pitch).toBeCloseTo(0.6, 9)
+    expect(bus!.rules).toEqual({ clearance: 0.15, spacingToOtherSignals: 1, boardEdge: 0.5, viaDiameter: 0.45, viaHoleDiameter: 0.25, targetImpedance: "50ohm" })
+    expect(pair!.rules.targetImpedance).toBe("90ohm")
+    expect(pair!.pitch).toBeCloseTo(0.15 + 0.15, 9)
   })
 })

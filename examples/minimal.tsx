@@ -1,6 +1,6 @@
 import React from "react"
 import { RootCircuit } from "@tscircuit/core"
-import { guidedLanes } from "../src"
+import { guidedLanes, GuidedBus } from "../src"
 
 /** A header: n bare pads in a column, 1.27 mm apart. */
 const Header = ({ name, x, y }: { name: string; x: number; y: number }) => (
@@ -13,27 +13,25 @@ const Header = ({ name, x, y }: { name: string; x: number; y: number }) => (
   } />
 )
 
+// 1. Routing phase: guidedLanes() is the algorithmFn.
+const lanes = guidedLanes({
+  bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }] }],
+  onReport: (r) => console.log(JSON.stringify(r.bundles[0]!.lanes.map((l: any) => [l.connection, +l.length.toFixed(1)]))),
+})
+
 const board = (
   <board width="60mm" height="30mm">
     <Header name="J1" x={-22} y={0} />
     <Header name="J2" x={22} y={5} />
 
-    {/* 1. Routing phase: guidedLanes() is the algorithmFn. */}
-    <autoroutingphase
-      name="lanes"
-      phaseIndex={1}
-      algorithmFn={guidedLanes({
-        bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }], pcbTraceSpacing: "0.4mm" }],
-        onReport: (r) => console.log(JSON.stringify(r.bundles[0]!.lanes.map((l: any) => [l.connection, +l.length.toFixed(1)]))),
-      })}
-    />
+    <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />
 
     {/* 2. The traces, tagged with that phase... */}
     {[1, 2, 3, 4].map((k) => (
       <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
     ))}
-    {/* 3. ...and the bus that groups them. */}
-    <bus name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={["D1", "D2", "D3", "D4"]} />
+    {/* 3. ...and the bus that groups them; <GuidedBus> is tscircuit's <bus>, with its pitch also handed to the phase. */}
+    <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.4mm" connections={["D1", "D2", "D3", "D4"]} />
   </board>
 )
 

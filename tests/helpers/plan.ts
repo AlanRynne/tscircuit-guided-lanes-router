@@ -44,7 +44,7 @@ export const renderBoard = (s: Spec, f: Frame = same): SimpleRouteJsonInput => {
   })
   const corners = ([[-40, -30], [40, 30]] as P[]).map((c) => f.pt(c))
   return {
-    layerCount: 2, minTraceWidth: 0.15, obstacles, connections,
+    layerCount: 2, minTraceWidth: 0.15, minTraceToPadEdgeClearance: 0.15, obstacles, connections,
     bounds: { minX: Math.min(...corners.map((c) => c[0])), maxX: Math.max(...corners.map((c) => c[0])), minY: Math.min(...corners.map((c) => c[1])), maxY: Math.max(...corners.map((c) => c[1])) },
     buses: buses.map((id) => ({ busId: id, name: id, connectionNames: s.starts.filter((x) => (x.bus ?? "BUS") === id).map((x) => x.name), traceWidth: 0.2 })),
   } as SimpleRouteJsonInput

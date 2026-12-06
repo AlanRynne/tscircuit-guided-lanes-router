@@ -27,6 +27,8 @@ function srj(o: {
   return {
     layerCount: 2,
     minTraceWidth: 0.15,
+    // Hand-built routing data: the board rules a tscircuit board would send.
+    minTraceToPadEdgeClearance: 0.15,
     obstacles,
     connections,
     bounds: { minX: -40, maxX: 40, minY: -20, maxY: 20 },
@@ -286,7 +288,7 @@ describe("taps: edge cases", () => {
       obstacles.push({ type: "rect", layers: ["top"], center: end, width: 1.5, height: 0.6, connectedTo: [s.name], circuitJsonMetadata: { pcb_port_id: pts[1]!.pcb_port_id } })
       return { name: s.name, pointsToConnect: pts }
     })
-    return { layerCount: 2, minTraceWidth: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses: bus(o.starts.map((s) => s.name)) } as SimpleRouteJsonInput
+    return { layerCount: 2, minTraceWidth: 0.15, minTraceToPadEdgeClearance: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses: bus(o.starts.map((s) => s.name)) } as SimpleRouteJsonInput
   }
   const east = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
   const taps = (extra: Partial<BundleConfig> = {}): BundleConfig[] => [{ bus: "BUS", path: east, entry: "taps", maxUncoupled: "20mm", ...extra }]
@@ -343,7 +345,7 @@ describe("taps: edge cases", () => {
       { route_type: "wire", x: -20, y: -15, width: 0.25, layer: "bottom" },
     ] }]
     p.obstacles[0]!.connectedTo.push("col")
-    expect(codeOf(() => solve(p, taps({ vias: "auto" })))).toBe("SEGMENT_TOO_SHORT")
+    expect(codeOf(() => solve(p, taps({ vias: "auto", viaDiameter: "0.6mm", viaHoleDiameter: "0.3mm" })))).toBe("SEGMENT_TOO_SHORT")
   })
 
   test("a line can join after a bend; it never runs on the segments before its join", () => {

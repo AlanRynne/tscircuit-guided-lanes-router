@@ -1,4 +1,5 @@
-import type { Fixture } from "../../examples/lib"
+import { unusedPhase, type Fixture } from "../../examples/lib"
+import { GuidedBus } from "../../src"
 import { KEYPAD_SUGGESTED, PLAIN_ORDER, keypadBoard, keypadBundle } from "../../examples/keypad"
 
 /** examples/minimal.tsx as a fixture, so the site can render and compare it like the others. */
@@ -20,8 +21,8 @@ const Header = ({ name, x, y }: { name: string; x: number; y: number }) => (
 export const minimalFixture: Fixture = {
   id: "MINIMAL",
   title: "Minimal: a 4-line bus between two headers (examples/minimal.tsx)",
-  bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }], pcbTraceSpacing: "0.4mm" }],
-  board: (phase) => (
+  bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }] }],
+  board: (phase, lanes = unusedPhase()) => (
     <board width="60mm" height="30mm">
       <Header name="J1" x={-22} y={0} />
       <Header name="J2" x={22} y={5} />
@@ -29,7 +30,7 @@ export const minimalFixture: Fixture = {
       {[1, 2, 3, 4].map((k) => (
         <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
       ))}
-      <bus name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={["D1", "D2", "D3", "D4"]} />
+      <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.4mm" connections={["D1", "D2", "D3", "D4"]} />
     </board>
   ),
 }

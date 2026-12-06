@@ -30,23 +30,21 @@ Peer dependency: `@tscircuit/core`. Not on npm yet.
 A 4-line bus between two headers (`examples/minimal.tsx`, run it with `bun examples/minimal.tsx`):
 
 ```tsx
-import { guidedLanes } from "guided-lanes"
+import { guidedLanes, GuidedBus } from "guided-lanes"
 
-<autoroutingphase
-  name="lanes"
-  phaseIndex={1}
-  algorithmFn={guidedLanes({
-    bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }], pcbTraceSpacing: "0.4mm" }],
-  })}
-/>
+const lanes = guidedLanes({
+  bundles: [{ bus: "DATA", path: [{ x: -16, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 5 }, { x: 16, y: 5 }] }],
+})
+
+<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />
 
 {[1, 2, 3, 4].map((k) => (
   <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
 ))}
-<bus name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={["D1", "D2", "D3", "D4"]} />
+<GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.4mm" connections={["D1", "D2", "D3", "D4"]} />
 ```
 
-Three things to remember: the phase (`algorithmFn`), every trace tagged with that `routingPhaseIndex`, and a `<bus>` that groups them. A pair's traces must carry `routingPhaseIndex` too: `<differentialpair>` has no phase prop of its own.
+Three things to remember: the phase (`algorithmFn`), every trace tagged with that `routingPhaseIndex`, and a `<GuidedBus>` (tscircuit's `<bus>`, whose pitch also reaches the router) that groups them. A pair's traces must carry `routingPhaseIndex` too: `<differentialpair>` has no phase prop of its own.
 
 ### Getting the pin order
 
@@ -132,13 +130,46 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
 
+## Design rules
+
+The router routes by tscircuit's rules, never its own: wherever tscircuit has a value (including its defaults when the board leaves one unset), the router uses exactly that value, so a route it accepts passes tscircuit's DRC.
+
+| Rule | From |
+| --- | --- |
+| Trace to pad, and trace to trace | `<board minTraceToPadEdgeClearance>` (default 0.1 mm; the DRC uses it between traces too) |
+| Trace to non-plated hole | `minTraceToHoleEdgeClearance` (0.2 mm) |
+| Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
+| Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
+| Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
+| Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
+
+A bundle config value that disagrees with tscircuit's is refused with `CONFIG_CONFLICT`, naming both values, rather than silently ignored. Each bundle's report carries the rules it was routed by (`report.bundles[i].rules`), and `boardRules(srj)` returns the phase's rules. A test on every fixture (`tests/fixtures.test.tsx`, "no drift") measures each rule against `@tscircuit/checks` on the same board.
+
+### `<GuidedBus>` and `<GuidedPair>`
+
+Use them in place of `<bus>` and `<differentialpair>`, with the same props plus `phase`, the value `guidedLanes()` returns. They render tscircuit's own element with every prop as given, and hand the props tscircuit drops (`pcbTraceSpacing`, `pcbSpacingToOtherSignals`, `targetImpedance`, `targetDifferentialImpedance`) to the phase, so each value is written once:
+
+```tsx
+import { guidedLanes, GuidedBus, GuidedPair } from "guided-lanes"
+
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path: usbPath }] })
+
+<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />
+<GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.6mm"
+  pcbSpacingToOtherSignals="1mm" connections={["D1", "D2", "D3", "D4"]} />
+<GuidedPair phase={lanes} name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm"
+  targetDifferentialImpedance="90ohm" />
+```
+
+`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (that needs a stackup). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+
 ## Config
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name if tscircuit ever sends one (see [notes](docs/NOTES.md)) |
+| `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° |
-| `layer` | the bus's first allowed layer, else `"top"` | One layer per bundle |
+| `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | One layer per bundle; one outside the bus's `pcbAllowedLayers` is refused |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
@@ -146,9 +177,10 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
-| `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below) |
-| `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
-| `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps used only when tscircuit's value is missing |
+| `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, the board's `minViaPadDiameter` and `minViaHoleDiameter` | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below). Vias smaller than the board's minimums are refused |
+| `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
+| `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
+| `circuit` | none | The `RootCircuit`: names traces in errors, and finds a named pair when the phase holds several |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
@@ -160,7 +192,7 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 `examples/matrix.tsx` uses both: a 4 × 4 key matrix with rows on the top layer and columns on the bottom, each column coming up through a via above the keyboard. With the MCU below the right edge (`MATRIX`), one bundle collects the columns along the top and the rows down the right edge. With the MCU at the top right (`MATRIX-TR`), the columns and rows arrive from different directions, so each gets its own bundle into its own group of pins.
 
-`vias: "auto"` lets the router decide. A line gets one via when its pad isn't on the bundle layer, or when all of its net's existing copper (earlier phases' traces) runs on the other layer: it stays on its own layer up to the bundle and changes layer only there. The via goes where the line, run straight from its pad, crosses its own lane, and the lane starts at the via: no stub and no jog. This needs a pitch of at least half the via plus half the trace plus the clearance (0.55 mm for a 0.6 mm via and 0.2 mm traces), else `PITCH_TOO_SMALL`. Lines with `approach` waypoints never get one.
+`vias: "auto"` lets the router decide. A line gets one via when its pad isn't on the bundle layer, or when all of its net's existing copper (earlier phases' traces) runs on the other layer: it stays on its own layer up to the bundle and changes layer only there. The via goes where the line, run straight from its pad, crosses its own lane, and the lane starts at the via: no stub and no jog. This needs a pitch of at least half the via plus half the trace plus the clearance (0.35 mm for the default 0.3 mm via, 0.2 mm traces and a 0.1 mm clearance), else `PITCH_TOO_SMALL`. Lines with `approach` waypoints never get one.
 
 With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via the router places on their column line (`vias: "auto"`), row 1 drops in from above, and rows 2–4 stay on top and come up just right of the keyboard, following `approach` waypoints. A `vias` entry may also be a chain of vias whose runs alternate layers, for a line that has to cross to the other layer and back.
 
@@ -284,14 +316,14 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`.
 
 ## Limits
 
 - One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
 - `entry: "fanout"` is implemented as "start from the given points with no pad shape". How a fanout phase's exits appear to a later phase is still unverified.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
-- Paths are absolute board coordinates; the `<GuidedBus>` wrapper with port-relative waypoints is future work.
+- Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 
 ## Development
 

@@ -19,6 +19,8 @@ export interface JoinWorld {
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
   /** How far the centreline stays inside `bounds`. */
   edge: number
+  /** Least centre-to-centre spacing to another net's trace of the given width (pcbSpacingToOtherSignals), if any. */
+  spacingToOther?: (otherWidth: number) => number
   /** Shortest leg the planner would draw; legs under it are only a last resort. */
   lmin: number
   /** Other nets' pads and holes, with the clearance each needs. */
@@ -56,7 +58,7 @@ class Index {
       this.add({ shape, a: shape.center, b: shape.center, need: clear + w.width / 2 + SAFE, x0: shape.center.x - r, y0: shape.center.y - r, x1: shape.center.x + r, y1: shape.center.y + r })
     }
     for (const c of w.copper)
-      this.add({ a: c.a, b: c.b, need: w.clearance + (w.width + c.width) / 2 + SAFE, x0: Math.min(c.a.x, c.b.x), y0: Math.min(c.a.y, c.b.y), x1: Math.max(c.a.x, c.b.x), y1: Math.max(c.a.y, c.b.y) })
+      this.add({ a: c.a, b: c.b, need: Math.max(w.clearance + (w.width + c.width) / 2, w.spacingToOther?.(c.width) ?? 0) + SAFE, x0: Math.min(c.a.x, c.b.x), y0: Math.min(c.a.y, c.b.y), x1: Math.max(c.a.x, c.b.x), y1: Math.max(c.a.y, c.b.y) })
   }
   private add(it: Item) {
     const id = this.items.length

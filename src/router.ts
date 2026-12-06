@@ -28,12 +28,14 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
+import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { diagnoseNoRoute } from "./diagnose"
 import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
+  Length,
   TreeOptions,
   BundleReport,
   LaneReport,
@@ -52,7 +54,8 @@ import type {
 export const DEFAULT_MAX_UNCOUPLED = 5
 /** Wider `maxUncoupled` values (mm) the guides planner retries with, in order, when the bus left it unset and the default gave TREE_NO_ROUTE. */
 export const MAX_UNCOUPLED_LADDER = [14, 20, 30]
-export const DEFAULT_CLEARANCE = 0.15
+/** Clearance when the routing data has none: the DRC's own default (see rules.ts). */
+export const DEFAULT_CLEARANCE = DRC_DEFAULTS.traceToPad
 export const BUMP_MAX_DISTANCE_FROM_BEND = 15
 /** Each bump adds 2h(√2 − 1) ≈ 0.83·h of length. */
 export const BUMP_GAIN = 2 * (Math.SQRT2 - 1)
@@ -104,7 +107,16 @@ interface ResolvedBundle {
   connections: SrjConnection[]
   width: number
   pitch: number
+  /** Edge-to-edge clearance to other nets' traces and pads: the board's trace-to-pad clearance. */
   clearance: number
+  /** Least centre-to-centre spacing to a trace of `otherWidth` outside the bundle (`pcbSpacingToOtherSignals`), if declared. */
+  spacingToOther?: (otherWidth: number) => number
+  /** The phase's design rules. */
+  rules: BoardRules
+  /** Via pad and hole for vias this bundle places. */
+  viaDiameter: number
+  viaHoleDiameter: number
+  targetImpedance?: number | string
   layer: string
   maxUncoupled: number
   skewLimit?: number
@@ -264,11 +276,38 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
   const buses = srj.buses ?? []
   const pairs = srj.differentialPairs ?? []
   const connByName = new Map(srj.connections.map((c) => [c.name, c]))
+  const rules = boardRules(srj)
+  const declared = cfg.declared
+  const mm = (v: number) => `${+v.toFixed(4)} mm`
+  /**
+   * Zero drift: where tscircuit has a value, the router uses it, and a config value that differs is an
+   * error rather than silently ignored. Returns tscircuit's value, else the config's.
+   */
+  const fromTscircuit = (field: string, theirs: number | undefined, source: string, ours: number | undefined): number | undefined => {
+    if (theirs !== undefined && ours !== undefined && Math.abs(theirs - ours) > 1e-9)
+      fail("CONFIG_CONFLICT", b, `${field} is ${mm(ours)} in the bundle config but ${mm(theirs)} in tscircuit (${source}); the router only uses tscircuit's value`)
+    return theirs ?? ours
+  }
+  const cfgLength = (v: Length | undefined, what: string) => (v !== undefined ? parseLength(v, what) : undefined)
   const clearance =
-    cfg.clearance !== undefined
-      ? parseLength(cfg.clearance, "clearance")
-      : (srj.minTraceToPadEdgeClearance ?? srj.defaultObstacleMargin ?? DEFAULT_CLEARANCE)
+    fromTscircuit("clearance", srj.minTraceToPadEdgeClearance, "the board's minTraceToPadEdgeClearance", cfgLength(cfg.clearance, "clearance")) ??
+    DEFAULT_CLEARANCE
+  // Vias are the board's smallest unless the config asks for larger; smaller would fail the board's rules.
+  const via = (v: Length | undefined, what: string, min: number, rule: string) => {
+    const n = cfgLength(v, what)
+    if (n !== undefined && n < min - 1e-9) fail("CONFIG_CONFLICT", b, `${what} ${mm(n)} is under the board's ${rule} of ${mm(min)}`)
+    return n ?? min
+  }
+  const viaDiameter = via(cfg.viaDiameter, "viaDiameter", rules.viaPadDiameter, "minViaPadDiameter")
+  const viaHoleDiameter = via(cfg.viaHoleDiameter, "viaHoleDiameter", rules.viaHoleDiameter, "minViaHoleDiameter")
+  if (viaHoleDiameter >= viaDiameter) fail("CONFIG_CONFLICT", b, `the via hole (${mm(viaHoleDiameter)}) must be smaller than its pad (${mm(viaDiameter)})`)
+  let widthForSpacing = 0
+  const spacingToOther =
+    declared?.pcbSpacingToOtherSignals === undefined
+      ? undefined
+      : (other: number) => parseSpacing(declared.pcbSpacingToOtherSignals!, Math.max(other, widthForSpacing), "pcbSpacingToOtherSignals")
   const warnings: string[] = []
+  const common = { clearance, spacingToOther, rules, viaDiameter, viaHoleDiameter }
 
   const pickConns = (names: string[]) =>
     names.map((n) => connByName.get(n) ?? fail("UNKNOWN_BUNDLE", b, `connection ${n} isn't in this phase`))
@@ -277,6 +316,11 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     if (names.length < min) fail("UNKNOWN_BUNDLE", b, `the bundle has ${names.length} connection(s); it needs ${min} or more`)
     const dup = names.find((n, i) => names.indexOf(n) !== i)
     if (dup !== undefined) fail("UNKNOWN_BUNDLE", b, `connection ${dup} is listed twice`)
+  }
+  /** The connections' own width, as tscircuit routes them (the widest, when they differ). */
+  const connWidth = (conns: SrjConnection[]) => {
+    const ws = conns.map((c) => c.nominalTraceWidth ?? c.width).filter((w): w is number => w !== undefined)
+    return ws.length ? Math.max(...ws) : undefined
   }
 
   const isPair = cfg.pair !== undefined || (cfg.bus === undefined && buses.length === 0)
@@ -296,19 +340,36 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     const connections = pickConns(bus.connectionNames)
     checkMembers(bus.connectionNames, 1)
     const width =
-      bus.traceWidth ??
-      (cfg.pcbTraceWidth !== undefined ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth") : srj.minTraceWidth)
-    const pitch = parseSpacing(cfg.pcbTraceSpacing ?? "3w", width, "pcbTraceSpacing")
-    const layer = cfg.layer ?? bus.allowedLayers?.[0] ?? "top"
-    const skewLimit =
-      bus.maxLengthSkew ?? (cfg.maxLengthSkew !== undefined ? parseLength(cfg.maxLengthSkew, "maxLengthSkew") : undefined)
+      fromTscircuit(
+        "pcbTraceWidth",
+        bus.traceWidth ?? connWidth(connections),
+        bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : "the traces' width",
+        cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+      ) ?? srj.minTraceWidth
+    widthForSpacing = width
+    const declaredPitch = declared?.pcbTraceSpacing !== undefined ? parseSpacing(declared.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined
+    const pitch =
+      fromTscircuit(
+        "pcbTraceSpacing",
+        declaredPitch,
+        "the <GuidedBus> pcbTraceSpacing",
+        cfg.pcbTraceSpacing !== undefined ? parseSpacing(cfg.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined,
+      ) ?? parseSpacing("3w", width)
+    const allowed = bus.allowedLayers
+    if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
+      fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
+    const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
+    const layer = cfg.layer ?? preferred ?? allowed?.[0] ?? "top"
+    if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
+    const skewLimit = fromTscircuit("maxLengthSkew", bus.maxLengthSkew, "the <bus> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew"))
     return {
       label: cfg.bus ?? bus.busId,
       kind: "bus",
       connections,
       width,
       pitch,
-      clearance,
+      ...common,
+      targetImpedance: declared?.targetImpedance,
       layer,
       maxUncoupled: parseLength(cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupled"),
       skewLimit,
@@ -316,9 +377,11 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     }
   }
 
-  // Pair. The routing data has no pair names (checked in M0), so match by name only when one is sent.
+  // Pair. The routing data has no pair names (checked in M0), so match by name only when one is sent,
+  // or when the circuit (config.circuit) says which pair carries it.
   let pair: (typeof pairs)[number] | undefined
-  if (typeof cfg.pair === "number") pair = pairs[cfg.pair]
+  if (cfg.pairIndex !== undefined) pair = pairs[cfg.pairIndex]
+  else if (typeof cfg.pair === "number") pair = pairs[cfg.pair]
   else if (typeof cfg.pair === "string") {
     pair = pairs.find((p) => p.name === cfg.pair)
     if (!pair && pairs.length === 1 && pairs[0]!.name === undefined) {
@@ -331,30 +394,36 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       "UNKNOWN_BUNDLE",
       b,
       typeof cfg.pair === "string" && pairs.length > 1
-        ? `the routing data carries no pair names and the phase holds ${pairs.length} pairs; name the pair by its index (0–${pairs.length - 1})`
+        ? `the routing data carries no pair names and the phase holds ${pairs.length} pairs; name the pair by its index (0–${pairs.length - 1}), or pass the circuit in the config`
         : `pair ${cfg.pair ?? "(default)"} isn't in this phase; it holds ${pairs.length} pairs`,
     )
   const connections = pickConns(pair.connectionNames)
   checkMembers(pair.connectionNames, 2)
   const width =
-    cfg.pcbTraceWidth !== undefined
-      ? parseLength(cfg.pcbTraceWidth, "pcbTraceWidth")
-      : (connections[0]!.nominalTraceWidth ?? connections[0]!.width ?? srj.nominalTraceWidth ?? srj.minTraceWidth)
-  const gap = pair.traceGap ?? (cfg.pcbTraceGap !== undefined ? parseLength(cfg.pcbTraceGap, "pcbTraceGap") : undefined)
+    fromTscircuit("pcbTraceWidth", connWidth(connections) ?? srj.nominalTraceWidth, "the traces' width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth")) ??
+    srj.minTraceWidth
+  widthForSpacing = width
+  const gap = fromTscircuit("pcbTraceGap", pair.traceGap, "the <differentialpair> pcbTraceGap", cfgLength(cfg.pcbTraceGap, "pcbTraceGap"))
   if (gap === undefined) return fail("MISSING_PAIR_GAP", b, "a pair needs a gap and none was given")
   const maxUncoupled =
-    pair.maxUncoupledLength ??
-    parseLength(cfg.maxUncoupledLength ?? cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupledLength")
+    fromTscircuit(
+      cfg.maxUncoupledLength !== undefined ? "maxUncoupledLength" : "maxUncoupled",
+      pair.maxUncoupledLength,
+      "the <differentialpair> maxUncoupledLength",
+      cfgLength(cfg.maxUncoupledLength ?? cfg.maxUncoupled, "maxUncoupledLength"),
+    ) ?? DEFAULT_MAX_UNCOUPLED
   return {
     label,
     kind: "pair",
     connections,
     width,
     pitch: width + gap,
-    clearance,
+    ...common,
+    targetImpedance: declared?.targetDifferentialImpedance,
     layer: cfg.layer ?? "top",
     maxUncoupled,
-    skewLimit: pair.lengthTolerance ?? (cfg.maxLengthSkew !== undefined ? parseLength(cfg.maxLengthSkew) : undefined),
+    // tscircuit always sends a pair's lengthTolerance (its maxLengthSkew, 0.1 mm when unset).
+    skewLimit: fromTscircuit("maxLengthSkew", pair.lengthTolerance, "the <differentialpair> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew")),
     gap,
     polarity: pair.connectionNames,
     warnings,
@@ -676,7 +745,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
   const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
   const endPads: { key: string; pos: Pt }[] = []
   // vias: "auto": a line whose net runs on the other layer starts from a via on that copper.
-  const viaD = parseLength(cfg.viaDiameter ?? 0.6, "viaDiameter")
+  const viaD = rb.viaDiameter
   const viaLayer = cfg.viaLayer ?? (rb.layer === "top" ? "bottom" : "top")
   const sameNetOf = netMatcher(srj)
   const viaSite = (name: string, pad: Pad): TreeStart["via"] => {
@@ -690,7 +759,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
           if (a.route_type === "wire" && b?.route_type === "wire" && a.layer === viaLayer && b.layer === viaLayer) segs.push({ a: a as SrjWire, b: b as SrjWire })
         })
     if (pad.layers.includes(rb.layer) && !(layers.size > 0 && !layers.has(rb.layer))) return undefined
-    const room = viaD / 2 + rb.clearance
+    const room = viaD / 2 + rb.rules.viaToPad
     return {
       d: viaD,
       cost: parseLength(typeof cfg.tree === "object" ? cfg.tree.viaCost ?? 3 : 3, "viaCost"),
@@ -698,13 +767,13 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       minDist: padHalfExtent(pad, { x: 1, y: 0 }) + room,
       // On every layer the via crosses: clear of other nets' pads and copper.
       ok: (q) =>
-        srj.obstacles.every((o) => o.isCopperPour || o.connectedTo.some((x) => sameNetOf(x, name)) || segShapeDist(q, q, obstacleShape(o)) - viaD / 2 >= rb.clearance - 1e-9) &&
+        srj.obstacles.every((o) => o.isCopperPour || o.connectedTo.some((x) => sameNetOf(x, name)) || segShapeDist(q, q, obstacleShape(o)) - viaD / 2 >= (o.isNonPlatedHole ? rb.rules.traceToHole : rb.rules.viaToPad) - 1e-9) &&
         (srj.traces ?? []).every(
           (t) =>
             sameNetOf(t.connection_name ?? t.pcb_trace_id, name) ||
             t.route.every((a, i) => {
               const b = t.route[i + 1]
-              return !(a.route_type === "wire" && b?.route_type === "wire") || pointSegDist(q, a as SrjWire, b as SrjWire) - (a as SrjWire).width / 2 - viaD / 2 >= rb.clearance - 1e-9
+              return !(a.route_type === "wire" && b?.route_type === "wire") || pointSegDist(q, a as SrjWire, b as SrjWire) - (a as SrjWire).width / 2 - viaD / 2 >= Math.max(rb.clearance, rb.rules.viaToTrace) - 1e-9
             }),
         ),
     }
@@ -823,7 +892,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       // Holes may need more clearance than pads: grow them by the difference.
       obstacles: obstacles.map((o) => {
         const sh = obstacleShape(o)
-        const extra = o.isNonPlatedHole ? Math.max(0, (srj.minTraceToHoleEdgeClearance ?? rb.clearance) - rb.clearance) : 0
+        const extra = o.isNonPlatedHole ? Math.max(0, rb.rules.traceToHole - rb.clearance) : 0
         return { ...sh, width: sh.width + 2 * extra, height: sh.height + 2 * extra }
       }),
       copper,
@@ -1256,8 +1325,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Taps: each start pad (or its via) joins the path beside it.
   const tapOf = new Map<string, Tap>()
   if (taps) {
-    const viaD = parseLength(cfg.viaDiameter ?? 0.6, "viaDiameter")
-    const viaHole = parseLength(cfg.viaHoleDiameter ?? 0.3, "viaHoleDiameter")
+    const viaD = rb.viaDiameter
+    const viaHole = rb.viaHoleDiameter
     const viaLayer = cfg.viaLayer ?? (rb.layer === "top" ? "bottom" : "top")
     // Each via (or chain of vias) belongs to the start pad nearest its first via. Runs alternate layers,
     // ending on viaLayer into the last via, which changes onto the bundle layer.
@@ -1729,6 +1798,14 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       totalLength: lengths.reduce((a, b) => a + b, 0),
       bends: lanesPts.reduce((a, pts) => a + countBends(pts), 0),
       longestLine: Math.max(...lengths),
+      rules: {
+        clearance: rb.clearance,
+        ...(rb.spacingToOther ? { spacingToOtherSignals: rb.spacingToOther(w) } : {}),
+        boardEdge: rb.rules.boardEdge,
+        viaDiameter: rb.viaDiameter,
+        viaHoleDiameter: rb.viaHoleDiameter,
+        ...(rb.targetImpedance !== undefined ? { targetImpedance: rb.targetImpedance } : {}),
+      },
       warnings: rb.warnings,
     },
   }
@@ -1760,7 +1837,7 @@ function joinExtras(
   const { srj } = ctx
   const sameNet = netMatcher(srj)
   const out: Record<string, Pt[][]> = {}
-  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
+  const holeClear = rb.rules.traceToHole
   const all: CopperSeg[] = [...ctx.routed, ...lanes]
   for (const t of srj.traces ?? []) {
     const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
@@ -1769,13 +1846,10 @@ function joinExtras(
     for (const r of t.route)
       if (r.route_type === "via")
         for (const layer of [String(r.from_layer), String(r.to_layer)])
-          all.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? 0.6), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
+          all.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? rb.rules.existingViaDiameter), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
   }
-  // The board itself (the bounds are a margin larger); copper stays inside by the edge clearance.
-  const outline = (srj as unknown as { outline?: Pt[] }).outline
-  const boardBox = outline?.length
-    ? { minX: Math.min(...outline.map((q) => q.x)), maxX: Math.max(...outline.map((q) => q.x)), minY: Math.min(...outline.map((q) => q.y)), maxY: Math.max(...outline.map((q) => q.y)) }
-    : srj.bounds
+  // The board's outline box; the joins keep inside it by the edge clearance, and checkClearance checks the outline itself.
+  const boardBox = outlineBox(rb.rules.outline)
   // Nets with the fewest pads first: the big net (a ground) finds its way around the small ones, not the other way round.
   for (const [name, m] of [...merged].sort((x, y) => x[1].cands.length - y[1].cands.length)) {
     const tap = m.cands[m.at]!
@@ -1785,7 +1859,8 @@ function joinExtras(
       width: w,
       clearance: rb.clearance,
       bounds: boardBox,
-      edge: ((srj as unknown as { minBoardEdgeClearance?: number }).minBoardEdgeClearance ?? rb.clearance) + w / 2 + 0.1,
+      spacingToOther: rb.spacingToOther,
+      edge: rb.rules.boardEdge + w / 2 + 0.1,
       lmin,
       shapes: srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole) && !o.connectedTo.some(mine)).map((o) => ({ shape: obstacleShape(o), clear: o.isNonPlatedHole ? holeClear : rb.clearance })),
       copper: all.filter((c) => c.layer === rb.layer && !mine(c.connection)),
@@ -1831,22 +1906,23 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
   const { srj } = ctx
   const endPorts = new Set(lanes.flatMap((l) => l.endPads.map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
-  const holeClear = srj.minTraceToHoleEdgeClearance ?? rb.clearance
+  const holeClear = rb.rules.traceToHole
   const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
-  const b = srj.bounds
   const sameNet = netMatcher(srj)
+  // The board edge: copper keeps the board's edge clearance inside its outline, as the DRC measures it.
+  const { outline, boardEdge } = rb.rules
   for (const c of copper) {
-    for (const q of [c.a, c.b])
-      if (q.x < b.minX - EPS || q.x > b.maxX + EPS || q.y < b.minY - EPS || q.y > b.maxY + EPS)
-        fail("OBSTACLE_COLLISION", rb, `copper leaves the board at ${fmt(q)}`, where(c))
+    const d = edgeClearance(c.a, c.b, c.width, outline)
+    if (d < boardEdge - 1e-6)
+      fail("OBSTACLE_COLLISION", rb, d < 0 ? `copper leaves the board near ${fmt(c.a)}` : `copper comes within ${d.toFixed(3)} mm of the board edge; needs ${boardEdge} mm`, where(c))
   }
   // Pads, holes and other fixed copper on this layer.
   for (const o of srj.obstacles) {
     // Copper pours are filled after routing and keep their own clearance from everything.
     if (o.isCopperPour) continue
     const shape = obstacleShape(o)
-    const need = o.isNonPlatedHole ? holeClear : rb.clearance
     for (const c of copper) {
+      const need = o.isNonPlatedHole ? holeClear : c.role === "via" ? rb.rules.viaToPad : rb.clearance
       if (!o.layers.includes(c.layer) && !o.isNonPlatedHole) continue
       if (o.connectedTo.some((n) => sameNet(n, c.connection))) continue
       const d = segShapeDist(c.a, c.b, shape) - c.width / 2
@@ -1879,13 +1955,19 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
     for (const r of t.route)
       if (r.route_type === "via")
         for (const layer of [String(r.from_layer), String(r.to_layer)])
-          others.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? 0.6), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
+          others.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? rb.rules.existingViaDiameter), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
   for (const o of others) {
     for (const c of copper) {
       if (o.layer !== c.layer || sameNet(o.connection, c.connection)) continue
-      const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
-      if (gap < rb.clearance - 1e-6)
-        fail("OBSTACLE_COLLISION", rb, `passes ${Math.max(0, gap).toFixed(3)} mm from a trace of ${o.connection} (${o.bundle}); needs ${rb.clearance} mm`, where(c))
+      const centre = segSegDist(c.a, c.b, o.a, o.b)
+      const gap = centre - (c.width + o.width) / 2
+      const need = c.role === "via" && o.role === "via" ? rb.rules.viaToVia : rb.clearance
+      if (gap < need - 1e-6)
+        fail("OBSTACLE_COLLISION", rb, `passes ${Math.max(0, gap).toFixed(3)} mm from a ${o.role === "via" ? "via" : "trace"} of ${o.connection} (${o.bundle}); needs ${need} mm`, where(c))
+      // pcbSpacingToOtherSignals is centre to centre, between traces.
+      const spacing = rb.spacingToOther && c.role !== "via" && o.role !== "via" ? rb.spacingToOther(o.width) : 0
+      if (centre < spacing - 1e-6)
+        fail("OBSTACLE_COLLISION", rb, `runs ${centre.toFixed(3)} mm centre to centre from a trace of ${o.connection} (${o.bundle}); pcbSpacingToOtherSignals needs ${+spacing.toFixed(4)} mm`, where(c))
     }
   }
   // Lanes of this bundle against each other, and each lane against itself (a path that folds back).

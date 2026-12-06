@@ -1,16 +1,23 @@
 import type { ReactElement } from "react"
-import { guidedLanes, type BundleConfig } from "../src"
+import { guidedLanes, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 
 export type AlgorithmFn = (srj: any) => Promise<any>
 export interface Fixture {
   id: string
   title: string
   bundles: BundleConfig[]
-  board: (lanesPhase: ReactElement) => ReactElement
+  /** `phase` is the guidedLanes() phase, for a board's <GuidedBus>/<GuidedPair>; absent when another router renders the board. */
+  board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement
 }
 
 /** Default export for a fixture's .circuit.tsx: the board with its lanes phase wired to guided-lanes. */
-export const circuitOf = (f: Fixture) => () => f.board(lanesPhase(guidedLanes({ bundles: f.bundles })))
+export const circuitOf = (f: Fixture) => () => {
+  const phase = guidedLanes({ bundles: f.bundles })
+  return f.board(lanesPhase(phase), phase)
+}
+
+/** A guidedLanes() phase that routes nothing, for <GuidedBus>/<GuidedPair> when another router renders the board. */
+export const unusedPhase = () => guidedLanes({ bundles: [] })
 
 export const lanesPhase = (algorithmFn: AlgorithmFn) => (
   <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />

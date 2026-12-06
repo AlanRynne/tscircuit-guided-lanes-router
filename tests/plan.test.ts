@@ -145,7 +145,8 @@ describe("default planner", () => {
   }, 30_000)
 
   test("a pad the guides can't reach: guides alone refuses, the default re-plans with search", () => {
-    const far = { ...base, starts: [...base.starts, start("z", [-30, 30])] }
+    // z sits inside the board edge clearance (the board is 60 mm tall, centred on y = 0).
+    const far = { ...base, starts: [...base.starts, start("z", [-30, 28])] }
     const c = cfg("guides", { maxUncoupled: "6mm" })
     const board = renderBoard(wired(far, { ...c, tree: { planner: "search" } as any }))
     expect(codeOf(() => planBundle(board, c))).toBe("TREE_NO_ROUTE")
