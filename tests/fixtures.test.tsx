@@ -281,6 +281,34 @@ describe("direct-wired keys", () => {
     expect(ground.length).toBe(15)
     for (const t of ground) expect(t.route.every((q: any) => q.layer === "bottom")).toBe(true)
   })
+  test("DIRECT-TREE: each channel branch carries 3 lines at 0.6 mm pitch and merges into the trunk at exact pitch", async () => {
+    const r = await render("DIRECT-TREE")
+    expectClean(r)
+    const lines = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+    expect(lines.length).toBe(16)
+    expect(r.circuitJson.filter((e) => e.type === "pcb_via").length).toBe(0)
+    // Trunk, past the last merge: all 16 at constant pitch.
+    const { ys, gaps } = pitchesAtX(lanesOf({ ...r, traces: lines }), 10)
+    expect(ys.length).toBe(16)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    // Up each channel, after the last row has joined: three vertical runs, 0.6 mm apart.
+    const Y = 14 // above row 2's join, below the merge into the trunk
+    for (let c = 0; c < 4; c++) {
+      const cx = -62 + c * 19.05 - 9.525
+      const xs: number[] = []
+      for (const t of lines) {
+        const w = t.route as any[]
+        for (let i = 0; i < w.length - 1; i++) {
+          const [a, b] = [w[i], w[i + 1]]
+          if (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.x - cx) < 2 && (a.y - Y) * (b.y - Y) <= 0) xs.push(a.x)
+        }
+      }
+      xs.sort((a, b) => a - b)
+      expect(xs.length).toBe(3)
+      expect(xs[1]! - xs[0]!).toBeCloseTo(0.6, 9)
+      expect(xs[2]! - xs[1]!).toBeCloseTo(0.6, 9)
+    }
+  })
 })
 
 describe("measured checks", () => {

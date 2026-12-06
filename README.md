@@ -57,6 +57,7 @@ Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pu
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
+| `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
 | `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, 0.6 mm, 0.3 mm | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below) |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. **Stopgap:** `<bus pcbTraceSpacing>` doesn't reach the router |
@@ -76,7 +77,17 @@ With the MCU level with the gap between the first and second rows (`MATRIX-GAP`)
 
 `examples/direct.tsx` (`DIRECT-GAP`) wires the same 16 keys directly, one line per switch with no diodes, rows or columns, and collects all 16 in that gap. Row 1 drops in from above, row 2 rises in from below, and rows 3 and 4 run up the free channels between the switch columns (`approach` waypoints). All on the top layer; ground is chained on the bottom.
 
-A bundle collects lines only along one path heading towards its end; it can't merge two arms that meet at a corner. Lines arriving from different directions need one bundle each.
+### Branches: a tree of paths
+
+`branches` turns the path into a tree. Each branch is a polyline whose last point lies on the main path or on another branch (its parent). Pads join whichever path runs nearest them, exactly as above. A branch's lanes then merge into the parent as one block, on the side the branch arrives from, at the parent's pitch: the branch is just one more joiner, placed where it meets its parent. The 90° merge corner is cut to 45° like any other bend. Branches may nest.
+
+A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PATH`. One that doubles back into its parent (a turn of more than 90°) raises `UNSUPPORTED_ANGLE`. `branches` needs `entry: "taps"`.
+
+`DIRECT-TREE` (`examples/direct.tsx`) rewires `DIRECT-GAP` as a tree: one branch up each channel between switch columns collects that column's rows 2–4, and the four branches merge into the trunk in the gap, where row 1 drops in from above. No `approach` waypoints are needed.
+
+A branch is drawn by hand. Finding the tree automatically (the shortest routes that merge early and stay grouped longest, with the drawn paths only as a guide) is future work.
+
+A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
 
@@ -128,7 +139,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 96 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 101 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

@@ -382,4 +382,66 @@ describe("taps: edge cases", () => {
     expect(solve(tapProblem({ starts, extra: [blocker(0, 0)] }), taps()).traces.length).toBe(1)
     expect(codeOf(() => solve(tapProblem({ starts, extra: [blocker(-20, -4.5)] }), taps({ vias: [{ x: -20, y: -3 }] })))).toBe("OBSTACLE_COLLISION")
   })
+  /** Where the top-layer copper of each lane crosses the horizontal line y = y0. */
+  const xsAtY = (traces: any[], y0: number) => {
+    const xs: number[] = []
+    for (const t of traces) {
+      const w = (t.route as any[]).filter((q) => q.route_type === "wire" && q.layer === "top")
+      for (let i = 0; i < w.length - 1; i++)
+        if ((w[i].y - y0) * (w[i + 1].y - y0) <= 0 && w[i].y !== w[i + 1].y) xs.push(w[i].x + ((y0 - w[i].y) * (w[i + 1].x - w[i].x)) / (w[i + 1].y - w[i].y))
+    }
+    return xs.sort((a, b) => a - b)
+  }
+
+  test("a tree: lines tap a branch, the branch merges into the trunk as one block at exact pitch", () => {
+    const starts = [{ name: "b1", at: [-6, -12] as P }, { name: "b2", at: [-6, -8] as P }, { name: "top", at: [-18, 6] as P }]
+    const p = tapProblem({ starts, endOrder: ["top", "b1", "b2"] })
+    const branches = [[{ x: -10, y: -16 }, { x: -10, y: 0 }]]
+    const { traces } = solve(p, taps({ branches }))
+    // Up the branch: b1 alone below b2's tap, then both at 0.6 mm pitch.
+    expect(xsAtY(traces, -10).length).toBe(1)
+    const both = xsAtY(traces, -4)
+    expect(both.length).toBe(2)
+    expect(both[1]! - both[0]!).toBeCloseTo(0.6, 9)
+    // Along the trunk: all three at 0.6 mm pitch, the branch's block on the side it came from (south).
+    const ys = Object.fromEntries(starts.map((x) => [x.name, yAt(route(traces, x.name), 10)]))
+    expect(ys.b2!).toBeLessThan(ys.b1!)
+    expect(ys.b1!).toBeLessThan(ys.top!)
+    expect(ys.b1! - ys.b2!).toBeCloseTo(0.6, 9)
+    expect(ys.top! - ys.b1!).toBeCloseTo(0.6, 9)
+    // Every bend is 45° or less.
+    for (const t of traces) {
+      const pts = (t.route as any[]).map((q) => ({ x: q.x, y: q.y }))
+      for (let i = 1; i < pts.length - 1; i++) expect(Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))).toBeLessThanOrEqual(45 + 1e-6)
+    }
+  })
+
+  test("a branch can end on another branch", () => {
+    const starts = [{ name: "inner", at: [-6, -8] as P }, { name: "outer", at: [-17, -19] as P }]
+    const p = tapProblem({ starts, endOrder: ["outer", "inner"] })
+    const branches = [
+      [{ x: -10, y: -22 }, { x: -10, y: 0 }],
+      [{ x: -24, y: -15 }, { x: -10, y: -15 }],
+    ]
+    const { traces } = solve(p, taps({ branches }))
+    expect(yAt(route(traces, "outer"), 10) - yAt(route(traces, "inner"), 10)).toBeCloseTo(0.6, 9)
+    // Up the first branch: only "outer" between the second branch's merge (y = -15) and inner's tap (y = -8)...
+    expect(xsAtY(traces, -12).length).toBe(1)
+    // ...then both, 0.6 mm apart.
+    const xs = xsAtY(traces, -4)
+    expect(xs.length).toBe(2)
+    expect(xs[1]! - xs[0]!).toBeCloseTo(0.6, 9)
+  })
+
+  test("branch errors: off the tree, merging backwards, in a loop, or without taps", () => {
+    const p = tapProblem({ starts: [{ name: "a", at: [-6, -8] }] })
+    expect(codeOf(() => solve(p, taps({ branches: [[{ x: -10, y: -16 }, { x: -10, y: -2 }]] })))).toBe("TAP_OFF_PATH")
+    expect(codeOf(() => solve(p, taps({ branches: [[{ x: 0, y: -16 }, { x: 0, y: -6 }, { x: -10, y: 4 }, { x: -10, y: 0 }]] })))).toBe("UNSUPPORTED_ANGLE")
+    const loop = [
+      [{ x: 0, y: -10 }, { x: 0, y: -4 }],
+      [{ x: -3, y: -4 }, { x: 0, y: -4 }, { x: 0, y: -7 }],
+    ]
+    expect(codeOf(() => solve(p, taps({ branches: loop })))).toBe("TAP_OFF_PATH")
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, branches: [[{ x: -10, y: -16 }, { x: -10, y: 0 }]] }]))).toBe("UNKNOWN_BUNDLE")
+  })
 })

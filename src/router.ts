@@ -11,6 +11,7 @@ import {
   isMultipleOf45,
   len,
   lineIntersection,
+  pointSegDist,
   mul,
   perpLeft,
   pointInShape,
@@ -111,7 +112,12 @@ interface LanePlan {
 }
 
 interface Tap {
-  /** Centerline segment the tap joins, distance along the centerline, and lateral offset (+ left). */
+  /** Tree node the tap joins (0 = the trunk, i + 1 = branch i). */
+  node: number
+  /** The straight it joins, as drawn: its index in that node's line, and its two ends. */
+  segA: Pt
+  segB: Pt
+  /** Segment index in the node's line, distance along it, and lateral offset (+ left). */
   k: number
   s: number
   lat: number
@@ -597,6 +603,38 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - 2 * TAN_22_5 * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
   const centerline = chamferPath(path, c0, rb)
 
+  // A tree of paths (taps only): each branch ends on the trunk or on another branch, and its lanes
+  // carry on into its parent. nodeLines[0] is the trunk's centerline, nodeLines[i + 1] branch i as drawn.
+  if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
+  const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
+  const nodeLines: Pt[][] = [centerline, ...branchPaths]
+  const parentOf: number[] = [-1]
+  branchPaths.forEach((bp, bi) => {
+    const M = bp[bp.length - 1]!
+    const onLine = (line: Pt[]) => line.slice(0, -1).some((a, i) => pointSegDist(M, a, line[i + 1]!) < 1e-6)
+    const parent = nodeLines.findIndex((line, ni) => ni !== bi + 1 && onLine(line))
+    if (parent < 0) fail("TAP_OFF_PATH", rb, `branch ${bi} ends at ${fmt(M)}, which isn't on the trunk or another branch`, `branch ${bi}`)
+    parentOf.push(parent)
+  })
+  for (let ni = 1; ni < nodeLines.length; ni++) {
+    const seen = new Set<number>()
+    for (let x = ni; x > 0; x = parentOf[x]!) {
+      if (seen.has(x)) fail("TAP_OFF_PATH", rb, `branches ${[...seen].map((q) => q - 1).join(", ")} end on each other in a loop`, `branch ${ni - 1}`)
+      seen.add(x)
+    }
+  }
+  /** Where a point on a node's line sits: segment index and distance along the line. */
+  const along = (ni: number, M: Pt) => {
+    const line = nodeLines[ni]!
+    let acc = 0
+    for (let k = 0; k < line.length - 1; k++) {
+      const L = dist(line[k]!, line[k + 1]!)
+      if (pointSegDist(M, line[k]!, line[k + 1]!) < 1e-6) return { k, s: acc + dot(sub(M, line[k]!), dir(line[k]!, line[k + 1]!)) }
+      acc += L
+    }
+    return { k: 0, s: 0 }
+  }
+
   // Taps: each start pad (or its via) joins the path beside it.
   const tapOf = new Map<string, Tap>()
   if (taps) {
@@ -642,8 +680,6 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (approachFor.has(lane.conn.name)) fail("MULTI_DROP_NET", rb, `two approach lists are nearest to ${lane.start.label}`, `approach ${ai}`)
       approachFor.set(lane.conn.name, pts)
     })
-    const cum = [0]
-    for (let k = 1; k < centerline.length; k++) cum.push(cum[k - 1]! + dist(centerline[k - 1]!, centerline[k]!))
     for (const l of lanes) {
       const chain = viaFor.get(l.conn.name) ?? { vias: [], runLayers: [] }
       const approach = approachFor.get(l.conn.name) ?? []
@@ -651,14 +687,19 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const via = chain.vias[chain.vias.length - 1]
       const T = via ?? approach[approach.length - 1] ?? l.start.pos
       let best: Tap | undefined
-      for (let k = 0; k < centerline.length - 1; k++) {
-        const C = centerline[k]!
-        const u = dir(C, centerline[k + 1]!)
-        const t = dot(sub(T, C), u)
-        const lat = dot(sub(T, C), perpLeft(u))
-        if (t < -1e-9 || t > dist(C, centerline[k + 1]!) + 1e-9 || Math.abs(lat) < 1e-6) continue
-        if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, ...chain, approach, viaD, viaHole }
-      }
+      nodeLines.forEach((line, node) => {
+        let acc = 0
+        for (let k = 0; k < line.length - 1; k++) {
+          const C = line[k]!
+          const L = dist(C, line[k + 1]!)
+          const u = dir(C, line[k + 1]!)
+          const t = dot(sub(T, C), u)
+          const lat = dot(sub(T, C), perpLeft(u))
+          if (t >= -1e-9 && t <= L + 1e-9 && Math.abs(lat) > 1e-6 && (!best || Math.abs(lat) < Math.abs(best.lat)))
+            best = { node, segA: C, segB: line[k + 1]!, k, s: acc + t, lat, T, ...chain, approach, viaD, viaHole }
+          acc += L
+        }
+      })
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
       if (autoVias && !approach.length && wantsVia(l)) {
         // The via goes where the line, run straight from its pad, crosses its own lane; the lane starts there.
@@ -680,11 +721,29 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Step 3: order the lanes at both ends. Taps: right-hand joiners fill from the right, the last to join
   // nearest its pads, so no stub crosses a lane that is already running; left-hand joiners mirror that.
+  // In a tree, each node is ordered on its own and a branch joins its parent as one block, where it
+  // ends, from the side it comes in on (a turn keeps left and right, so the block stays in order).
+  const orderOf = (node: number): string[] => {
+    const joiners: { s: number; lat: number; keys: () => string[] }[] = []
+    for (const l of lanes) {
+      const t = tapOf.get(l.conn.name)!
+      if (t.node === node) joiners.push({ s: t.s, lat: t.lat, keys: () => [l.conn.name] })
+    }
+    branchPaths.forEach((bp, bi) => {
+      if (parentOf[bi + 1] !== node) return
+      const M = bp[bp.length - 1]!
+      const { k, s } = along(node, M)
+      const line = nodeLines[node]!
+      const lat = dot(sub(bp[bp.length - 2]!, line[k]!), perpLeft(dir(line[k]!, line[k + 1]!)))
+      joiners.push({ s, lat, keys: () => orderOf(bi + 1) })
+    })
+    return joiners
+      .sort((a, b) => (a.lat < 0) !== (b.lat < 0) ? (a.lat < 0 ? -1 : 1) : a.lat < 0 ? b.s - a.s : a.s - b.s)
+      .flatMap((j) => j.keys())
+  }
+  const nodeOrder = taps ? nodeLines.map((_, ni) => orderOf(ni)) : []
   const startOrder = taps
-    ? lanes
-        .map((l) => ({ key: l.conn.name, t: tapOf.get(l.conn.name)! }))
-        .sort((a, b) => (a.t.lat < 0) !== (b.t.lat < 0) ? (a.t.lat < 0 ? -1 : 1) : a.t.lat < 0 ? b.t.s - a.t.s : a.t.s - b.t.s)
-        .map((x) => x.key)
+    ? nodeOrder[0]!
     : orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.start.pos })), P0, u0)
   const endOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.end.pos })), Pn, uN).reverse()
   if (startOrder.join("|") !== endOrder.join("|")) {
@@ -697,7 +756,55 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Step 4: offsets.
   const offsets = ordered.map((_, i) => laneOffset(i, N, p))
-  const cores = offsets.map((d) => offsetPolyline(centerline, d))
+  // Each tree node's lanes sit around its own line; a branch's line carries on along its block of lanes
+  // in the parent (the parent's line offset to the block's centre), so its lanes become the parent's.
+  const virtual: Pt[][] = [centerline]
+  const virtualOf = (ni: number): Pt[] => {
+    if (virtual[ni]) return virtual[ni]!
+    const parent = parentOf[ni]!
+    const PV = virtualOf(parent)
+    const po = nodeOrder[parent]!
+    const block = nodeOrder[ni]!
+    const a = po.indexOf(block[0]!)
+    const shift = laneOffset(a + (block.length - 1) / 2, po.length, p)
+    const PD = offsetPolyline(PV, shift)
+    const bp = branchPaths[ni - 1]!
+    const from = bp[bp.length - 2]!
+    const dB = dir(from, bp[bp.length - 1]!)
+    const at = `branch ${ni - 1}`
+    // Where the branch's last straight meets its block of lanes in the parent: the hit nearest its drawn end.
+    let hit: { x: Pt; i: number } | undefined
+    for (let i = 0; i < PD.length - 1; i++) {
+      const x = lineIntersection(from, dB, PD[i]!, dir(PD[i]!, PD[i + 1]!))
+      if (!x || dot(sub(x, from), dB) <= 1e-9) continue
+      const tt = dot(sub(x, PD[i]!), dir(PD[i]!, PD[i + 1]!))
+      if (tt < -1e-9 || tt > dist(PD[i]!, PD[i + 1]!) + 1e-9) continue
+      if (!hit || dist(x, bp[bp.length - 1]!) < dist(hit.x, bp[bp.length - 1]!)) hit = { x, i }
+    }
+    if (!hit) return fail("TAP_OFF_PATH", rb, `branch ${ni - 1}'s last straight never meets its lanes in the parent; end it square or at 45° onto a straight`, at)
+    const turn = Math.abs(turnDeg(dB, dir(PD[hit.i]!, PD[hit.i + 1]!)))
+    if (turn > 90 + 1e-6) fail("UNSUPPORTED_ANGLE", rb, `branch ${ni - 1} meets its parent at ${turn.toFixed(0)}°, heading back against it; it must merge at 90° or less`, at)
+    const m = block.length
+    const dM = ((m - 1) * p) / 2
+    const cB = defaultCornerLength(dM, w)
+    const v = chamferPath([...bp.slice(0, -1), hit.x, ...PD.slice(hit.i + 1)], cB, { label: `${rb.label}" ${at} "` })
+    virtual[ni] = v
+    return v
+  }
+  /** Each lane: its tree node and its offset there. */
+  const placeOf = new Map<string, { node: number; d: number }>()
+  if (taps)
+    nodeOrder.forEach((order, ni) => {
+      for (const name of order) if (!placeOf.has(name) && tapOf.get(name)!.node === ni) placeOf.set(name, { node: ni, d: 0 })
+    })
+  for (const [name, pl] of placeOf) {
+    const order = nodeOrder[pl.node]!
+    pl.d = laneOffset(order.indexOf(name), order.length, p)
+  }
+  const cores = ordered.map((l, i) => {
+    const pl = placeOf.get(l.conn.name)
+    return pl ? offsetPolyline(virtualOf(pl.node), pl.d) : offsetPolyline(centerline, offsets[i]!)
+  })
 
   // Step 6: segment lengths on the lane cores (stub-adjusted ends are checked below).
   cores.forEach((core, li) => {
@@ -736,6 +843,19 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       return first
     }
     let tap = tapOf.get(name)
+    if (tap && branchPaths.length) {
+      // The tap's straight, as drawn, within its node's line (corner cuts and the merge add vertices).
+      const V = virtualOf(tap.node)
+      const ud = dir(tap.segA, tap.segB)
+      const k = V.slice(0, -1).findIndex((a, i) => {
+        const uv = dir(a, V[i + 1]!)
+        if (dot(uv, ud) < 1 - 1e-9 || Math.abs(dot(sub(a, tap!.segA), perpLeft(ud))) > 1e-6) return false
+        const t = dot(sub(tap!.T, a), uv)
+        return t >= -1e-9 && t <= dist(a, V[i + 1]!) + 1e-9
+      })
+      if (k < 0) fail("TAP_OFF_PATH", rb, `pad ${lane.start.label} sits beside a stretch of the path that corner cuts or a merge took away`, `lane ${name}`)
+      tap = { ...tap, k }
+    }
     if (tap?.autoVia) {
       // Straight from the pad (on the via layer) to the via on the lane line; the lane starts at the via.
       const k = tap.k
@@ -829,7 +949,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Compare lanes across a common perpendicular through each centerline segment's midpoint:
   // lane vertices sit at different places along the path, so vertex-to-vertex compares unlike sections.
   let localSkew = 0
-  for (let k = 0; k < centerline.length - 1; k++) {
+  for (let k = 0; k < (branchPaths.length ? 0 : centerline.length - 1); k++) {
     const M = mul(add(centerline[k]!, centerline[k + 1]!), 0.5)
     const nK = perpLeft(dir(centerline[k]!, centerline[k + 1]!))
     localSkew = Math.max(localSkew, spread(pathCum.map((c, li) => c[k]! + dist(cores[li]![k]!, add(M, mul(nK, offsets[li]!))))))

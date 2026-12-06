@@ -128,6 +128,12 @@ export interface BundleConfig {
    * path. 90° corners are cut to 45°. Each list belongs to the start pad nearest its first point.
    */
   approach?: Pt[][]
+  /**
+   * Taps only: more paths, making the guide a tree. Each branch ends on the trunk or on another
+   * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
+   * and a branch's lanes merge into its parent as one group, at exact pitch.
+   */
+  branches?: Pt[][]
   /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
   /** Via pad diameter. Default 0.6 mm. */

@@ -76,3 +76,41 @@ export const directFixture: Fixture = {
     </board>
   ),
 }
+
+/**
+ * The same direct-wired keys, collected by a tree instead of approach waypoints: one branch up each
+ * channel between switch columns, merging into the trunk in the gap. Rows 2–4 of the column to a
+ * channel's right tap into its branch and climb together; row 1 drops into the trunk from above.
+ */
+const BRANCH_FROM_Y = pinY(3) - 3.5 // just below the last row's pins
+const branches = Array.from({ length: COLS }, (_, c) => [
+  { x: channelX(c), y: BRANCH_FROM_Y },
+  { x: channelX(c), y: GAP_Y },
+])
+
+/** Lane order at U1, bottom (pin 1) to top: the branches as blocks, last to merge lowest; then row 1. */
+function treeOrder() {
+  const out: string[] = []
+  for (let c = COLS - 1; c >= 0; c--) for (const r of [1, 2, 3]) out.push(`K${k(r, c)}`)
+  for (let c = 0; c < COLS; c++) out.push(`K${k(0, c)}`)
+  return out
+}
+const treeLanes = treeOrder()
+const treeSignals = treeLanes.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+
+export const directTreeFixture: Fixture = {
+  id: "DIRECT-TREE",
+  title: "4 × 4 keys wired directly, collected by a tree: one branch per channel into the trunk",
+  bundles: [{ bus: "KEYS", entry: "taps", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], branches, maxUncoupled: "10mm" }],
+  board: (phase) => (
+    <board width="170mm" height="110mm">
+      <autoroutingphase name="ground" phaseIndex={0} algorithmFn={straightLinks} />
+      {phase}
+      {keys}
+      {ground}
+      <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
+      {treeSignals}
+      <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={treeLanes.map((n) => `L_${n}`)} />
+    </board>
+  ),
+}
