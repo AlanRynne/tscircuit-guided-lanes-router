@@ -1,4 +1,5 @@
 import { GuidedLanesError } from "./errors"
+import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
 import { cleanPath, minSegmentLength, netMatcher, obstacleShape, resolveBundle, routeBundle, routePlan, type ResolvedBundle, type RouteContext, type RoutedBundle } from "./router"
 import type { BundleConfig, RelaxConfig, RelaxReport, SrjWire } from "./types"
@@ -14,55 +15,15 @@ import type { BundleConfig, RelaxConfig, RelaxReport, SrjWire } from "./types"
  * rising stiffness, and in the end by keeping stage 1's route. So relaxing never makes a valid route invalid,
  * longer, or bendier.
  *
- * The relaxer and tuner are injected. The types below mirror `relaxTree` in src/relax.ts (Phase 2 brief B)
- * structurally, so it plugs in as the default with one line once it merges; until then the default relaxer
- * returns its input and the pipeline keeps stage 1's route.
+ * The relaxer and tuner are injected: the default relaxer is `relaxTree` (src/relax.ts), the default tuner
+ * routes the relaxed config as it is until stub tuning (Phase 2 brief F) lands.
  */
 
-/* ---- The relaxer's interface (brief B). Declared here so the pipeline builds without src/relax.ts. ---- */
-
-export interface RelaxPt {
-  x: number
-  y: number
-  layer?: string
-}
-export interface RelaxObstacle {
-  shape: RectShape
-  clearance: number
-  layers: string[]
-  net?: string[]
-}
-export interface RelaxInput {
-  /** Trunk, start to end, as stage 1 used it (after cleanPath, before corner cuts). */
-  path: RelaxPt[]
-  /** Each ends on the trunk or another branch (merge point). */
-  branches: RelaxPt[][]
-  /** Points that may not move: path ends, pad-side branch starts, and vertices the pipeline pins when it backs off. */
-  pinned: RelaxPt[]
-  /** Envelope half-width: lanes on that segment × pitch / 2 + clearance. `part` is "path" or a branch index. */
-  halfWidth: (part: "path" | number, segment: number) => number
-  /** Other nets only; own-net copper is open. */
-  obstacles: RelaxObstacle[]
-  outline?: Pt[]
-  boardEdge: number
-  /** Soft pull to a guide (the drawn one, or stage 1's when backing off); 0 = free. */
-  guide?: { path: RelaxPt[]; branches: RelaxPt[][]; stiffness: number }
-  geometry: "45" | "any-angle"
-  minSegment: number
-  /** Iteration cap (the `relax.maxIterations` option). Not in brief B's interface; a relaxer may ignore it. */
-  maxIterations?: number
-}
-export interface RelaxResult {
-  path: RelaxPt[]
-  branches: RelaxPt[][]
-  iterations: number
-  lengthBefore: number
-  lengthAfter: number
-}
+export type { RelaxPt, RelaxObstacle, RelaxInput, RelaxResult } from "./relax"
 export type RelaxFn = (input: RelaxInput) => RelaxResult
 
 /** The tune step: given the relaxed bundle config, return the one the recheck routes. */
-export interface TuneInput {
+export interface TuneStepInput {
   ctx: RouteContext
   /** The bundle config with the relaxed guide (for a planned tree: the plan, flattened into a config). */
   cfg: BundleConfig
@@ -70,25 +31,25 @@ export interface TuneInput {
   /** Stage 1's route. */
   stage1: RoutedBundle
 }
-export type TuneFn = (t: TuneInput) => BundleConfig
+export type TuneStep = (t: TuneStepInput) => BundleConfig
 
 const polyLength = (pts: Pt[]) => pts.slice(1).reduce((s, q, i) => s + dist(pts[i]!, q), 0)
 
-/** Until src/relax.ts lands: hands the guide back unchanged, so the pipeline keeps stage 1's route. */
+/** Hands the guide back unchanged, so the pipeline keeps stage 1's route (for comparisons and tests). */
 export const identityRelax: RelaxFn = (input) => {
   const len = polyLength(input.path) + input.branches.reduce((s, b) => s + polyLength(b), 0)
   return { path: input.path, branches: input.branches, iterations: 0, lengthBefore: len, lengthAfter: len }
 }
 
 /** Until stub tuning (brief F) lands: routes the relaxed config as it is. */
-export const identityTune: TuneFn = (t) => t.cfg
+export const identityTune: TuneStep = (t) => t.cfg
 
 /** Leaves room for later length tuning before relaxing (as GridLess reserves meander room). No zones yet. */
 export const reserveTuningRoom = (input: RelaxInput, _stage1: RoutedBundle): RelaxInput => input
 
 export interface PipelineOptions {
   relax?: RelaxFn
-  tune?: TuneFn
+  tune?: TuneStep
 }
 
 export interface ResolvedRelaxOptions {
@@ -124,7 +85,7 @@ const PIN_REACH = 1.5
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
   const stage1 = routeBundle(ctx, cfg, index)
   if (!relax) return stage1
-  const relaxFn = opts.relax ?? identityRelax
+  const relaxFn = opts.relax ?? relaxTree
   const tuneFn = opts.tune ?? identityTune
   const before = { length: stage1.report.totalLength, bends: stage1.report.bends }
   const report: RelaxReport = { lengthBefore: before.length, lengthAfter: before.length, bendsBefore: before.bends, bendsAfter: before.bends, iterations: 0, rechecks: 0, backedOff: false, kept: "stage1" }
@@ -257,7 +218,8 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
   for (const c of counts) for (let k = 0; k < c.length; k++) if (!c[k]) c[k] = Math.max(c[k - 1] ?? 0, c[k + 1] ?? 0, 1)
   const halfWidth = (part: "path" | number, segment: number) => {
     const n = counts[part === "path" ? 0 : part + 1]?.[segment] ?? N
-    return (n * rb.pitch) / 2 + rb.clearance
+    // The copper's half width; each obstacle carries its own clearance, which relaxTree adds (so it isn't counted twice).
+    return ((n - 1) * rb.pitch) / 2 + rb.width / 2
   }
   const pinned: Pt[] = [guide.path[0]!, guide.path[guide.path.length - 1]!, ...guide.branches.map((b) => b[0]!)]
   return {
@@ -284,7 +246,7 @@ function segmentShape(a: Pt, b: Pt, width: number): RectShape {
 
 /* ---- Recheck ---- */
 
-function recheck(ctx: RouteContext, cfg: BundleConfig, index: number, stage1: RoutedBundle, guide: Stage1Guide, path: Pt[], branches: Pt[][], tune: TuneFn): RoutedBundle {
+function recheck(ctx: RouteContext, cfg: BundleConfig, index: number, stage1: RoutedBundle, guide: Stage1Guide, path: Pt[], branches: Pt[][], tune: TuneStep): RoutedBundle {
   const oldLines = [guide.path, ...guide.branches]
   const newLines = [path, ...branches]
   if (stage1.tree) {

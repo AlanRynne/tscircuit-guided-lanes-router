@@ -89,8 +89,8 @@ describe("relax pipeline", () => {
   test("off by default: no relax report, the same route as before", () => {
     const off = solveGuidedLanes(board(), { bundles: [bus()] })
     expect(off.report.bundles[0]!.relax).toBeUndefined()
-    const on = solveGuidedLanes(board(), { bundles: [bus()], relax: true })
-    // The built-in relaxer is a stand-in until src/relax.ts lands: it hands the guide back, and stage 1's route stands.
+    const on = solveGuidedLanes(board(), { bundles: [bus()], relax: true, pipeline: { relax: identityRelax } })
+    // A relaxer that hands the guide back: no recheck, and stage 1's route stands.
     expect(on.traces).toEqual(off.traces)
     expect(on.report.bundles[0]!.relax).toMatchObject({ kept: "stage1", backedOff: false, rechecks: 0, lengthBefore: off.report.bundles[0]!.totalLength })
     expect(on.report.bundles[0]!.relax!.reason).toContain("left the guide as it was")
@@ -153,10 +153,10 @@ describe("relax pipeline", () => {
     expect(seen!.path.map((p) => [p.x, p.y])).toEqual(uPath.map((p) => [p.x, p.y]))
     expect(seen!.path.every((p) => p.layer === "top")).toBe(true)
     expect(seen!.pinned).toEqual([uPath[0], uPath[uPath.length - 1]])
-    // 4 lanes at 0.6 mm pitch + 0.15 mm clearance, on every straight.
-    for (let k = 0; k < uPath.length - 1; k++) expect(seen!.halfWidth("path", k)).toBeCloseTo((4 * 0.6) / 2 + 0.15, 9)
-    // Own pads are open; the other net's pad is an obstacle.
-    expect(seen!.obstacles.map((o) => o.net)).toEqual([["OTHER"]])
+    // The copper's half width (4 lanes at 0.6 mm pitch, 0.2 mm wide) on every straight; the clearance goes on the obstacle.
+    for (let k = 0; k < uPath.length - 1; k++) expect(seen!.halfWidth("path", k)).toBeCloseTo((3 * 0.6) / 2 + 0.1, 9)
+    // Own pads are open; the other net's pad is an obstacle, with the board's clearance.
+    expect(seen!.obstacles.map((o) => [o.net, o.clearance])).toEqual([[["OTHER"], 0.15]])
     expect(seen!.guide).toMatchObject({ stiffness: 0.5 })
     expect(seen!).toMatchObject({ geometry: "45", maxIterations: 50, boardEdge: 0.2 })
     expect(seen!.minSegment).toBeCloseTo(0.3, 9)
@@ -174,6 +174,15 @@ describe("relax pipeline", () => {
     expect(straight.report.bundles[0]!.relax).toMatchObject({ kept: "stage1", rechecks: 0 })
     const none = solveGuidedLanes(board(), { bundles: [bus({ path: undefined })], relax: true, pipeline: { relax: cornerCut(3) } })
     expect(none.report.bundles[0]!.relax!.reason).toContain("no path drawn")
+  })
+
+  test("the default relaxer (relaxTree) shortens the U and keeps it clean", () => {
+    const off = solveGuidedLanes(board([padInCorner]), { bundles: [bus()] })
+    const on = solveGuidedLanes(board([padInCorner]), { bundles: [bus()], relax: true })
+    const r = on.report.bundles[0]!
+    expect(r.relax!.kept).toBe("relaxed")
+    expect(r.totalLength).toBeLessThan(off.report.bundles[0]!.totalLength)
+    expect(r.bends).toBeLessThanOrEqual(off.report.bundles[0]!.bends)
   })
 
   test("a bundle's own relax wins over the phase's; bad options are refused before routing", () => {
@@ -217,24 +226,28 @@ describe("relax pipeline on every fixture", () => {
       } catch {
         return // a board stage 1 refuses on its own; relaxing doesn't change that
       }
-      const on = solveGuidedLanes(srj, { ...base, relax: true, pipeline: { relax: cornerCut(3) } }, declarations).report
-      on.bundles.forEach((b, i) => {
-        const was = off.bundles[i]!
-        expect(b.totalLength).toBeLessThanOrEqual(was.totalLength + 1e-6)
-        expect(b.bends).toBeLessThanOrEqual(was.bends)
-        expect(b.relax).toBeDefined()
-        expect(b.relax!.lengthBefore).toBeCloseTo(was.totalLength, 9)
-      })
+      // relaxTree (the default) and the corner-cutting stand-in, which backs off more often.
+      for (const pipeline of [{}, { relax: cornerCut(3) }]) {
+        const on = solveGuidedLanes(srj, { ...base, relax: true, pipeline }, declarations).report
+        if (process.env.RELAX_LOG) console.log(f.id, pipeline.relax ? "cut" : "tree", JSON.stringify(on.bundles.map((b, i) => [+off.bundles[i]!.totalLength.toFixed(2), +b.totalLength.toFixed(2), off.bundles[i]!.bends, b.bends, b.relax?.kept, b.relax?.rechecks, b.relax?.reason?.slice(0, 90)])))
+        on.bundles.forEach((b, i) => {
+          const was = off.bundles[i]!
+          expect(b.totalLength).toBeLessThanOrEqual(was.totalLength + 1e-6)
+          expect(b.bends).toBeLessThanOrEqual(was.bends)
+          expect(b.relax).toBeDefined()
+          expect(b.relax!.lengthBefore).toBeCloseTo(was.totalLength, 9)
+        })
+      }
     })
   }
 })
 
 describe("relaxed routes pass tscircuit's DRC", () => {
-  for (const id of ["G5", "D4", "MATRIX"])
-    test(`${id} with relax on: relaxed, no routing errors, DRC 0`, async () => {
+  for (const id of ["G4", "G5", "D2", "D4"])
+    test(`${id} with relax on (relaxTree): relaxed, no routing errors, DRC 0`, async () => {
       const f = allFixtures.find((x) => x.id === id)!
       let report: GuidedLanesReport | undefined
-      const lanes = guidedLanes({ bundles: f.bundles, relax: true, pipeline: { relax: cornerCut(3) }, onReport: (r) => (report = r) })
+      const lanes = guidedLanes({ bundles: f.bundles, relax: true, onReport: (r) => (report = r) })
       const c = new RootCircuit()
       c.add(f.board(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />, lanes))
       await c.renderUntilSettled()

@@ -152,15 +152,15 @@ The check is never stricter than routing itself (a fuzz test holds it to that): 
 With `relax: true` (top level, or per bundle), each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
 
 1. **Route.** Stage 1 routes the bundle on its guide, exactly as above. Its failures are the bundle's failures.
-2. **Relax.** The guide stage 1 used (the drawn path and branches, or the tree the planner found) is pulled taut and smooth on the same side of every obstacle, with an envelope of lanes × pitch / 2 + clearance per straight. Only other nets' pads, holes and traces count; the path ends and branch starts stay put.
-3. **Tune.** A hook for stub tuning between relax and recheck (nothing yet).
+2. **Relax.** `relaxTree` ([Relaxation core](docs/NOTES.md)) pulls the guide stage 1 used (the drawn path and branches, or the tree the planner found) taut and smooth on the same side of every obstacle, keeping the lanes' copper its clearance from other nets' pads, holes and traces. The path ends and branch starts stay put.
+3. **Tune.** A hook between relax and recheck that may change the config the recheck routes with (nothing by default).
 4. **Recheck.** Stage 1 again, on the relaxed guide, so a kept route passes every check stage 1's did.
 
 A relaxed route is kept only if it rechecks cleanly and neither its total length nor its bends rise. Otherwise the pipeline backs off: it pins the guide's stage-1 corners nearest the failure, then pulls the whole guide back towards stage 1's (stiffness 1, 4, 16), and in the end keeps stage 1's route. Relaxing never makes a routed bundle fail, longer or bendier. `report.bundles[i].relax` says what happened: `lengthBefore`/`lengthAfter`, `bendsBefore`/`bendsAfter`, `iterations`, `rechecks`, `backedOff`, `kept` (`"relaxed"` or `"stage1"`) and, when stage 1's route was kept, the `reason`.
 
 Options: `relax: { guideStiffness, geometry, maxIterations }`. `guideStiffness` (default 0) pulls the relaxed guide towards the drawn one; `geometry: "45"` (default) snaps it back to 45° runs; `"any-angle"` keeps its angles, which stage 1 refuses until any-angle routing lands (so it backs off to stage 1 today); `maxIterations` caps the relaxer (default 200). A bundle's own `relax` wins over the phase's, so `relax: false` on one bundle opts it out.
 
-The relaxer itself (`src/relax.ts`) is a separate Phase 2 piece. Until it lands, the built-in relaxer hands the guide back unchanged and every bundle keeps stage 1's route. `guidedLanes({ pipeline: { relax, tune } })` takes your own, with `relaxTree`'s interface (`RelaxInput` → `RelaxResult`, exported).
+On the fixtures, relaxing shortens bent buses and pairs (G4 228.5 → 202.8 mm, G5 278.8 → 258.8 mm with 8 fewer bends, D2 78.0 → 66.8 mm, D4 95.7 → 86.9 mm) and the DIRECT-AUTO-SUGGESTED keyboard (1696.7 → 1683.5 mm). Most tap trees back off to stage 1 for now: moving a straight that lines tap into leaves a tap off its straight or a stub too short. `guidedLanes({ pipeline: { relax, tune } })` takes your own relaxer and tune step (`RelaxInput` → `RelaxResult`, as `relaxTree`).
 
 ## Design rules
 
@@ -437,4 +437,4 @@ CI runs typecheck, build and the quick suite on every push; `test:all` runs nigh
 
 ## Notes and license
 
-What tscircuit core gives a routing phase (M0 findings) and where this package departs from the original spec are in [docs/NOTES.md](docs/NOTES.md); the tree-planner roadmap is in [docs/PLAN-tree-v2.md](docs/PLAN-tree-v2.md). MIT, see [LICENSE](LICENSE).
+What tscircuit core gives a routing phase (M0 findings) and where this package departs from the original spec are in [docs/NOTES.md](docs/NOTES.md); the tree-planner roadmap is in [docs/PLAN-tree-v2.md](docs/PLAN-tree-v2.md), and how the relaxation core (`relaxTree`, Phase 2) pulls a route taut is in [its notes](docs/NOTES.md#relaxation-core-w2-srcrelaxts). MIT, see [LICENSE](LICENSE).
