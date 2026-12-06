@@ -188,6 +188,20 @@ guidedLanes({
 
 Copper must be named `top`, `inner1`, …, `bottom` in order, with a dielectric between each two, and match the board's layer count; a malformed stackup is `INVALID_STACKUP`. When tscircuit has a stackup too, a config one that differs is `CONFIG_CONFLICT`. The stackup in use is in `report.stackup` (with `source: "tscircuit"` or `"config"`, and a warning when its layers add up to far more or less than the `<board>` thickness). `viaBarrelLength(stackup, "top", "inner1")` and `dielectricAround(stackup, "top")` (height and Dk to the neighbouring copper, for microstrip and stripline) query it. `examples/stackup.tsx` prints a 4-layer JLCPCB board's.
 
+### Other nets in the phase
+
+By default every connection in the phase must belong to a bundle, else `UNGUIDED_CONNECTION`. With `unguided: "pass"` the router routes its bundles, then hands the rest (an enable line beside the bus, a power trace across it) to tscircuit's default autorouter, with the lanes as fixed copper (`examples/handoff.tsx`, `bun examples/handoff.tsx`):
+
+```tsx
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }], unguided: "pass" })
+
+<trace name="EN" from=".J1 > .pin4" to=".J2 > .pin4" routingPhaseIndex={1} />   // in no bundle: routed by the default autorouter
+```
+
+The hand-off runs inside this phase because tscircuit gives a phase's connections to no later phase: a connection a custom phase leaves unrouted stays unrouted, even with a default-router phase after it (`probes/p10-handoff.tsx`). It is the same follow-up core runs after its own fanout preset. The autorouter is tscircuit's default solver (`AutoroutingPipelineSolver9_PreloadedTraceGraph`) on this phase's routing data, so it routes by the board's rules as it would without this phase. `report.unguided` lists the connections handed on and those it routed. If it fails, the lanes are kept, the failure is in `report.unguided.error`, and tscircuit flags each trace it didn't route as missing.
+
+Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscircuit routes them afterwards with its default router, around the lanes. So the simplest pattern needs no option at all: tag only the bundle's traces. `unguided: "pass"` is for the cases where other traces land in the phase anyway, such as a net with a `routingPhaseIndex`, or a phase that selects its connections.
+
 ## Config
 
 | Field | Default | Meaning |
@@ -207,6 +221,7 @@ Copper must be named `top`, `inner1`, …, `bottom` in order, with a dielectric 
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
+| `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
@@ -340,7 +355,7 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 ## Errors
 
-The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
+The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
 `UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`.
 
