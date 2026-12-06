@@ -1,3 +1,13 @@
 node_modules
 dist
 probes/out-*.json
+# mixer: generated routing output, and every screenshot but the named milestones
+mixer/out/
+mixer/mixer/
+mixer/screenshots/
+screenshots/mixer/*
+!screenshots/mixer/p1-one-strip.png
+!screenshots/mixer/p5-two-strips-thorough.png
+!screenshots/mixer/p6-four-strips-row36.png
+!screenshots/mixer/p7-strips-keys-guides.png
+!screenshots/mixer/p7-two-gaps.png
