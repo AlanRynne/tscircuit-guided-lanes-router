@@ -17,6 +17,8 @@ export interface SrjConnection {
   nominalTraceWidth?: number
   width?: number
   pointsToConnect: SrjPoint[]
+  /** The net the connection belongs to, as obstacles name it in `connectedTo` (tscircuit sets it). */
+  netConnectionName?: string
 }
 
 export interface SrjObstacle {
@@ -167,6 +169,12 @@ export interface BundleConfig {
 }
 
 export interface TreeOptions {
+  /**
+   * Guides planner only: a connection with a `netConnectionName` also takes every other pad of that net
+   * on the bundle's layer as one of its own pads, so a net with many pads (GND, power) is one lane that
+   * taps at the pad nearest a guide, with the rest joined by short same-net stubs. Default false.
+   */
+  mergeNets?: boolean
   /**
    * 0–1. How much cheaper a shared run is: n lines together cost n^(1 − merge) times one line.
    * 0 is plain shortest paths; 1 is one tree of least total length. Default 0.5.

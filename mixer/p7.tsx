@@ -8,10 +8,13 @@ import { StripP, PlanesP } from "./p1"
 
 const PL = 1
 export const SIGNALS: [string, string][] = [...STRIP_SIGNALS, ["WIPER", "FD .pin2"]]
+/** GNDTRACE=1: GND is one more line to the breakout row (one extra XB pad) instead of staying on the inner planes alone. */
+export const GNDTRACE = !!process.env.GNDTRACE
 const ALL = [
   ...[1, 2, 3, 4].flatMap((n) => SIGNALS.map(([s, p]) => ({ name: `CH${n}_${s}`, pin: stripPin(n, p) }))),
   ...TRANSPORT.map((t, i) => ({ name: t.net, pin: `.TRANSPORT .SWT${i + 1} .pin1` })),
   ...NAV.map((t, i) => ({ name: t.net, pin: `.NAV .SWN${i + 1} .pin1` })),
+  ...(GNDTRACE ? [{ name: "GND", pin: ".TRANSPORT .SWT1 .pin3" }] : []),
 ]
 /** Breakout order, pin1 rightmost: from BO_ORDER (comma-separated names), else the listing order. */
 const ORDER: string[] = process.env.BO_ORDER ? process.env.BO_ORDER.split(",") : ALL.map((l) => l.name)

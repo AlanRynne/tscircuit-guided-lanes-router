@@ -228,3 +228,56 @@ describe("guides planner: determinism and metrics", () => {
     expect(b.longestLine).toBeCloseTo(Math.max(...b.lanes.map((l) => l.length)), 9)
   })
 })
+
+describe("guides planner: a net with several pads is one lane", () => {
+  /** The ordinary board plus a net "GND" with pads at `pads` (and its end pad in the row). */
+  const withGnd = (pads: P[], lines: Start[], gndEnd = 0) => {
+    const p = board(lines)
+    const n = lines.length + 1
+    const rowY = (i: number) => ((n - 1) / 2 - i) * 1.27
+    // Re-wire the end row: the lines in order, GND at index gndEnd.
+    const names = lines.map((l) => l.name)
+    names.splice(gndEnd, 0, "GND")
+    const obstacles: any[] = []
+    const connections: any[] = []
+    const mk = (name: string, at: P[]) => {
+      const end: P = [30, rowY(names.indexOf(name))]
+      at.forEach((a, i) => obstacles.push(pad(name, a, `${name}_${i}`)))
+      obstacles.push(pad(name, end, `${name}_e`))
+      connections.push({ name, pointsToConnect: [...at.map((a, i) => ({ x: a[0], y: a[1], layer: "top", pcb_port_id: `${name}_${i}` })), { x: end[0], y: end[1], layer: "top", pcb_port_id: `${name}_e` }] })
+    }
+    for (const l of lines) mk(l.name, [l.at])
+    mk("GND", pads)
+    return { ...p, obstacles, connections, buses: [{ busId: "BUS", name: "BUS", connectionNames: names, traceWidth: 0.2 }] } as SimpleRouteJsonInput
+  }
+  const lines: Start[] = [X, Y, { name: "a", at: [-7, -8] }, { name: "c", at: [12, 6] }]
+  const gnd: P[] = [[-4, 7], [2, 9], [-1, 14]]
+
+  test("three GND pads: one lane taps the nearest, the others are joined by stubs; all copper clear", () => {
+    const free = plan(withGnd(gnd, lines), freePins())
+    expect(Object.keys(free.joins!)).toEqual(["GND"])
+    expect(free.joins!.GND!.length).toBe(2)
+    expect(Object.keys(free.tapPoints).sort()).toEqual(["GND", "a", "c", "x", "y"])
+    // Wire the end row in the planned order.
+    const p2 = withGnd(gnd, lines)
+    const rowY = (n: string) => ((free.order.length - 1) / 2 - [...free.order].reverse().indexOf(n)) * 1.27
+    p2.obstacles.forEach((o: any) => { if (o.center.x === 30 && o.connectedTo[0]) o.center.y = rowY(o.connectedTo[0]) })
+    p2.connections.forEach((c: any) => { c.pointsToConnect[c.pointsToConnect.length - 1].y = rowY(c.name) })
+    const routed = solve(p2)
+    const gndTraces = routed.traces.filter((t: any) => t.connection_name === "GND")
+    expect(gndTraces.length).toBe(3) // lane + two stubs
+    expect(routed.traces.filter((t: any) => t.connection_name !== "GND").length).toBe(4)
+    expect(minGap(routed.traces)).toBeGreaterThan(0.15)
+    // every GND pad is touched by GND copper
+    for (const [x, y] of gnd) expect(gndTraces.some((t: any) => t.route.some((r: any) => Math.hypot(r.x - x, r.y - y) < 1e-6))).toBe(true)
+  })
+
+  test("a pad boxed in by another net's pads → TREE_NO_ROUTE naming the net", () => {
+    const boxed = withGnd([...gnd, [20, 15]], lines)
+    // a foreign pad ring around [20, 15]
+    for (const d of [[-1.4, 0], [1.4, 0], [0, -1.2], [0, 1.2]]) boxed.obstacles.push(pad("other", [20 + d[0]!, 15 + d[1]!]) as any)
+    const err = errorOf(() => plan(boxed, freePins()))
+    expect(err?.code).toBe("TREE_NO_ROUTE")
+    expect(err?.at).toBe("GND")
+  })
+})
