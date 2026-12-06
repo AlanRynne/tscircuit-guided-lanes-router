@@ -1,6 +1,14 @@
 # Plan: tree planner v2 (fix the rough parts, ground pour, harder tests)
 
-Status: proposal. Builds on `tree: "auto"` (commit 8125b81).
+Status: M1–M5 and most of M7 are done. Builds on `tree: "auto"` (commit 8125b81).
+
+**Where it stands**
+- M1 ground pour, M2 shared ordering module, M3 fixed pins and exact exits: done.
+- M4: the measuring part is done (`detour`, `grouped`, total length, bends and longest line in the report, `src/metrics.ts`). Branch-level rip-up, several starting orders and guide corridors are not done: the guides planner (`planner: "guides"`) made them less pressing.
+- M5: done for the search planner (`MATRIX-AUTO`).
+- M6 (45° runs): not started, still optional.
+- M7: invariants, equivalence and scenario tests for both planners are in (`tests/plan.test.ts`), plus the guides planner's fuzz and the mixer boards. Open: one `test.todo` for a search-planner bug (a free-pin order refused when wired and re-planned with fixed pins).
+- New since this plan: the guides planner (README), and same-net lanes for power nets (experimental, not yet on p7's GND).
 
 ## What's rough today
 

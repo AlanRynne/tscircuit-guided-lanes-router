@@ -122,7 +122,7 @@ bun run pin-order DIRECT-AUTO    # prints U1.pin1 L_K8, U1.pin2 L_K12, ...
 
 `suggestPinOrder(board, bundle)` in `tools/pin-order.tsx` does the same from code. It plans with `pins: "free"`, which skips the order checks, and maps each connection to its trace name and pin. With free pins the plan isn't checked against stage 1 (the pins aren't wired for it yet). Route the board once it's rewired to check it.
 
-The report's `tree` field gives the trunk and branches found. A pad that can't reach the tree raises `TREE_NO_ROUTE`. `vias` and `approach` aren't supported with it yet.
+The report's `tree` field gives the trunk and branches found. A pad that can't reach the tree raises `TREE_NO_ROUTE`. `approach` isn't supported with it (the planner chooses where each line leaves its pad); `vias: "auto"` is: see below.
 
 `DIRECT-AUTO` (`examples/direct.tsx`) wires the 16 keys from one guide, the straight line through the gap. U1 is wired in a plain order:
 1. from pin 1, rows 2–4 column by column, nearest column first;
@@ -139,6 +139,26 @@ Limits:
 A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.
 
 Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObstacleMargin`, then 0.15 mm.
+
+### `vias: "auto"` with `tree: "auto"`: columns on the other layer
+
+A line whose net already runs on the other layer (a key-matrix column) may start from any point on that copper: it gets a via there and a zero-length exit. The planner picks the site (axis-aligned with the pad, along its own copper, clear of other nets) and charges `viaCost` (default 3 mm) for the via. Rows never change layer. `MATRIX-AUTO` (`examples/matrix.tsx`) is the 4 × 4 matrix with one guide line and no approach points or vias. Limits: one via per line, a column's copper must run straight from its pad, and a line that needs a via but has no site fails with `TREE_NO_ROUTE`.
+
+### `planner: "guides"`: the drawn tree is the tree
+
+```ts
+tree: { planner: "guides" }
+```
+
+Nothing is searched. The `path` and `branches` are the tree, and each line takes the nearest guide straight it can reach square (room for its exit and a 45° jog, clear of pads and other lines' stubs, within `maxUncoupled`). When a pad's own neighbours are in the way it takes one bend: out along the guide, then square onto it. Arms nothing taps are dropped.
+
+Then everything follows from the taps: each arm orders its lines by where they tap, and a branch joins its parent as one block (the leading-order rule of stage 1), so the end pins' order is just the trunk's order and `pins: "free"` and fixed pins always agree. Corners are sized by the lanes each part carries. Every tree is routed by stage 1; a tap it refuses moves to another spot, then another straight, and the tree is rebuilt.
+
+When to use it, and the contract: it is much faster (seconds for 32 lines; the search planner takes minutes on that board) and predictable, but it only ever taps guides you drew. A pad with no guide within `maxUncoupled` gives `TREE_NO_ROUTE` naming it: draw a guide nearer the pad or raise `maxUncoupled`. The search planner (`planner: "search"`, the default) invents routes and so needs fewer guides.
+
+The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mixer/problems.tsx`): one strip (p1), two (p5), four (p6), and four plus the key column (p7, 32 lines to one breakout row).
+
+**Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane that taps at its nearest pad; every other pad of the net is joined to the nearest joined pad by a short same-net stub. This works on small boards and is tested, but not yet on a dense board like p7's GND (37 pads): pads boxed in by other nets' pads can't be reached. Not recommended yet.
 
 ## Errors
 
