@@ -103,7 +103,7 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `planner` | `"search"` | `"search"` grows the tree over a grid; `"guides"` takes the drawn guides as the tree (below) |
+| `planner` | `"guides"` | `"guides"` takes the drawn guides as the tree (below) and falls back to `"search"` if they cannot carry every line, or when `vias: "auto"` is set; `"search"` grows the tree over a grid |
 | `pins` | `"fixed"` | `"fixed"`: the end pads' order is the circuit's; `"free"`: the tree picks the order |
 | `merge` | 0.5 | 0–1: how much cheaper a shared run is |
 | `guideWeight` | 0.5 | Cost of a run along a guide relative to elsewhere |
@@ -173,7 +173,7 @@ Nothing is searched. The `path` and `branches` are the tree, and each line takes
 
 Then everything follows from the taps: each arm orders its lines by where they tap, and a branch joins its parent as one block (the leading-order rule of stage 1), so the end pins' order is just the trunk's order and `pins: "free"` and fixed pins always agree. Corners are sized by the lanes each part carries. Every tree is routed by stage 1; a tap it refuses moves to another spot, then another straight, and the tree is rebuilt.
 
-When to use it, and the contract: it is much faster (seconds for 32 lines; the search planner takes minutes on that board) and predictable, but it only ever taps guides you drew. A pad with no guide within `maxUncoupled` gives `TREE_NO_ROUTE` naming it: draw a guide nearer the pad or raise `maxUncoupled`. The search planner (`planner: "search"`, the default) invents routes and so needs fewer guides.
+When to use it, and the contract: it is much faster (seconds for 32 lines; the search planner takes minutes on that board) and predictable, but it only ever taps guides you drew. A pad with no guide within `maxUncoupled` gives `TREE_NO_ROUTE` naming it: draw a guide nearer the pad or raise `maxUncoupled`. The search planner (`planner: "search"`) invents routes and so needs fewer guides. Guides is the default: if it gives `TREE_NO_ROUTE` the bundle is re-planned with search, so set `planner: "guides"` explicitly to get the error instead.
 
 The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mixer/problems.tsx`): one strip (p1), two (p5), four (p6), and four plus the key column (p7, 32 lines to one breakout row).
 

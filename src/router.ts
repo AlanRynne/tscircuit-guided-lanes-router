@@ -612,7 +612,22 @@ export function planBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index =
 /** What stage 1 takes of a plan's vias: an explicit (empty) list, and each line's via by name. */
 const viaCfg = (v?: Record<string, Pt>) => (v ? { vias: [] as Pt[][], plannedVias: v } : {})
 
+/**
+ * The planner a bundle gets: `tree.planner` if given; else the guides planner (the drawn tree is the tree),
+ * falling back to the search planner when the guides can't carry every line, or when `vias: "auto"` needs it.
+ */
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
+  const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
+  if (explicit || cfg.vias === "auto") return planForWith(ctx, cfg, rb, entry, index, explicit ?? "search")
+  try {
+    return planForWith(ctx, cfg, rb, entry, index, "guides")
+  } catch (e) {
+    if (e instanceof GuidedLanesError && (e.code === "TREE_NO_ROUTE" || e.code === "LANE_ORDER_MISMATCH")) return planForWith(ctx, cfg, rb, entry, index, "search")
+    throw e
+  }
+}
+
+function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides"): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
@@ -620,7 +635,7 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   if (cfg.vias !== undefined && cfg.vias !== "auto") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
   if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("UNKNOWN_BUNDLE", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
   if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
-  const opts: TreeOptions = cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree
+  const opts: TreeOptions = { ...(cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree), planner }
   const guide = cleanPath(cfg.path!, rb)
   const end = guide[guide.length - 1]!
   const endDir = dir(guide[guide.length - 2]!, end)
