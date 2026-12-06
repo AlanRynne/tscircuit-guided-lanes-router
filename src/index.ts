@@ -102,7 +102,13 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     let timer: ReturnType<typeof setTimeout> | undefined
     const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, unguided: config.unguided })
     // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
-    const autorouter = config.unguided === "pass" ? await loadDefaultAutorouter() : undefined
+    // A load failure only matters if something is handed on: it then lands in report.unguided.error.
+    const autorouter: UnguidedRouter | undefined =
+      config.unguided === "pass"
+        ? await loadDefaultAutorouter().catch((error) => () => {
+            throw error
+          })
+        : undefined
     const router: GuidedLanesAutorouter = {
       input: srj,
       isRouting: false,

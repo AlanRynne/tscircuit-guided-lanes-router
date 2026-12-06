@@ -131,3 +131,13 @@ describe("unguided nets on a board", () => {
     expect(cj.filter((e) => e.type === "pcb_trace").length).toBeGreaterThanOrEqual(5)
   }, 120_000)
 })
+
+test("a hand-off that can't load the autorouter still routes the bundles", () => {
+  const failing = () => {
+    throw new Error("cannot load")
+  }
+  const data = srj()
+  data.connections = data.connections.slice(0, 3)
+  expect(solveGuidedLanes(data, { bundles, unguided: "pass" }, undefined, failing).traces.length).toBe(3)
+  expect(solveGuidedLanes(srj(), { bundles, unguided: "pass" }, undefined, failing).report.unguided!.error).toBe("cannot load")
+})
