@@ -126,7 +126,7 @@ Probe scripts are in `probes/`. `bun run m0` reruns the `bus_lanes` baseline.
 
 ```bash
 bun install
-bun test             # 82 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
+bun test             # 94 tests: geometry, property, routing data, and every spec fixture rendered in tscircuit with DRC
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun run build

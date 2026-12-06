@@ -268,7 +268,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
   }
 }
 
-function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBundle, entry: "direct" | "fanout" | "taps"): Pad[] {
+function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBundle, entry: "direct" | "fanout" | "taps", checkLayer = true): Pad[] {
   return conn.pointsToConnect.map((p, k) => {
     const pos = { x: p.x, y: p.y }
     const portId = p.pcb_port_id ?? p.pointId
@@ -276,7 +276,7 @@ function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBund
     ob ??= srj.obstacles.find((o) => o.connectedTo.includes(conn.name) && pointInShape(pos, obstacleShape(o), 1e-6))
     const layers = ob?.layers ?? [p.layer]
     const label = p.port_selector ?? portId ?? `${conn.name}[${k}]`
-    if (!layers.includes(rb.layer) && p.layer !== rb.layer)
+    if (checkLayer && !layers.includes(rb.layer) && p.layer !== rb.layer)
       fail("LAYER_MISMATCH", rb, `pad ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
     return { point: p, pos, shape: entry !== "fanout" && ob ? obstacleShape(ob) : undefined, layers, label }
   })
@@ -527,7 +527,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     fail("PITCH_TOO_SMALL", rb, `pitch ${p.toFixed(3)} mm leaves ${(p - w).toFixed(3)} mm between ${w} mm lanes, under the ${rb.clearance} mm clearance`)
 
   // Pads for every lane.
-  const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry)]))
+  // With tap vias, a start pad may sit on the other layer only: its layer is checked once its via is known.
+  const deferLayers = entry === "taps" && cfg.vias !== undefined
+  const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry, !deferLayers)]))
+  const onBundleLayer = (pad: Pad) => pad.layers.includes(rb.layer) || pad.point.layer === rb.layer
+  const layerMismatch = (pad: Pad) => fail("LAYER_MISMATCH", rb, `pad ${pad.label} is on ${pad.layers.join("/")}, the bundle is on ${rb.layer}`, pad.label)
   for (const [name, pads] of padsByConn)
     if (pads.length < 2) fail("MULTI_DROP_NET", rb, `connection ${name} has ${pads.length} pad(s); a lane needs one at each end`, name)
 
@@ -664,6 +668,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         if (rb.pitch - viaD / 2 - w / 2 < rb.clearance - 1e-9)
           fail("PITCH_TOO_SMALL", rb, `a ${viaD} mm via on a lane leaves ${(rb.pitch - viaD / 2 - w / 2).toFixed(3)} mm to the next lane, under the ${rb.clearance} mm clearance`, at)
         best = { ...best!, autoVia: viaLayer }
+      }
+      // Deferred layer check: everything but a start pad that leaves through a via must be on the bundle layer.
+      if (deferLayers) {
+        for (const pad of l.endPads) if (!onBundleLayer(pad)) layerMismatch(pad)
+        if (!best!.vias.length && !best!.autoVia && !onBundleLayer(l.start)) layerMismatch(l.start)
       }
       tapOf.set(l.conn.name, best!)
     }

@@ -206,6 +206,60 @@ describe("router fixtures: integration", () => {
   })
 })
 
+describe("key matrices: rows on top, columns on the bottom", () => {
+  const guided = (r: RenderResult) => r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
+  const links = (r: RenderResult) => r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))
+  const vias = (r: RenderResult) => r.circuitJson.filter((e) => e.type === "pcb_via")
+  const colX = [0, 1, 2, 3].map((c) => -62 + c * 19.05 - 3.81)
+
+  for (const id of ["MATRIX", "MATRIX-TR", "MATRIX-GAP"])
+    test(`${id}: matrix links keep their layers; one via per column, on its column line; rows never change layer`, async () => {
+      const r = await render(id)
+      expectClean(r)
+      for (const t of links(r)) {
+        const layers = new Set(t.route.map((q: any) => q.layer))
+        expect(layers.size).toBe(1)
+        const vertical = t.route.every((q: any) => Math.abs(q.x - t.route[0].x) < 1e-6)
+        if (layers.has("bottom")) expect(vertical && colX.some((x) => Math.abs(t.route[0].x - x) < 1e-6)).toBe(true)
+      }
+      const vs = vias(r)
+      expect(vs.length).toBe(4)
+      expect(vs.map((v: any) => v.x).sort((a: number, b: number) => a - b)).toEqual(colX.map((x) => expect.closeTo(x, 6)))
+      // Lines with a via start on the bottom; every other bundle line stays on top throughout.
+      for (const t of guided(r)) {
+        const hasVia = t.route.some((q: any) => q.route_type === "via")
+        const wireLayers = t.route.filter((q: any) => q.route_type === "wire").map((q: any) => q.layer)
+        if (hasVia) expect(wireLayers[0]).toBe("bottom")
+        else expect(new Set(wireLayers)).toEqual(new Set(["top"]))
+      }
+    })
+
+  test("MATRIX-GAP: all 8 lines run through the gap at 0.6 mm pitch, between the first two rows of keys", async () => {
+    const r = await render("MATRIX-GAP")
+    const lanes = guided(r).map((t) => t.route.filter((p: any) => p.route_type === "wire" && p.layer === "top").map((p: any) => ({ x: p.x, y: p.y })))
+    const { ys, gaps } = pitchesAtX(lanes, 10) // past the keyboard, before U1: every line is in the bundle
+    expect(ys.length).toBe(8)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    // The gap: below row 1's row line (y ≈ 22.7) and above row 2's switch pins (y ≈ 15.1).
+    for (const y of ys) {
+      expect(y).toBeLessThan(22.7 - 0.5)
+      expect(y).toBeGreaterThan(15.1 + 0.5)
+    }
+  })
+
+  test("MATRIX-GAP: each column's auto via sits on its own lane, and the lane leaves it straight along the gap", async () => {
+    const r = await render("MATRIX-GAP")
+    for (const t of guided(r).filter((t) => t.route.some((q: any) => q.route_type === "via"))) {
+      const i = t.route.findIndex((q: any) => q.route_type === "via")
+      const v = t.route[i]
+      const next = t.route[i + 2]
+      expect(next.layer).toBe("top")
+      expect(next.y).toBeCloseTo(v.y, 9)
+      expect(next.x).toBeGreaterThan(v.x)
+    }
+  })
+})
+
 describe("measured checks", () => {
   test("uncoupled length per end is reported and within the limit", async () => {
     for (const id of ["G1", "G4", "D1"]) {

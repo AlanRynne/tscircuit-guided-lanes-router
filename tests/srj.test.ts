@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
-import { dir, turnDeg } from "../src/geometry"
+import { dir, segSegDist, turnDeg } from "../src/geometry"
 import { GuidedLanesError, guidedLanes, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
 /** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
@@ -263,5 +263,123 @@ describe("taps: lanes that join along the path, with vias", () => {
     const p = srj({ lanes, buses: bus(lanes.map((l) => l.name)) })
     expect(codeOf(() => solve(p, [{ bus: "BUS", path: tapPath, entry: "taps", vias: [{ x: -20, y: -3 }], maxUncoupled: "10mm" }]))).toBe("LAYER_MISMATCH")
     expect(codeOf(() => solve(p, [{ bus: "BUS", path: [{ x: -10, y: 0 }, { x: 25, y: 0 }], entry: "taps", maxUncoupled: "10mm" }]))).toBe("TAP_OFF_PATH")
+  })
+})
+
+describe("taps: edge cases", () => {
+  type P = [number, number]
+  /** Lanes from start pads (each on `startLayers`) to an end row at x = 30, centred on `endY`, top first. */
+  const tapProblem = (o: { starts: { name: string; at: P; layers?: string[] }[]; endY?: number; endOrder?: string[]; extra?: any[] }) => {
+    const order = o.endOrder ?? o.starts.map((s) => s.name)
+    const obstacles: any[] = [...(o.extra ?? [])]
+    const connections = o.starts.map((s) => {
+      const k = order.indexOf(s.name)
+      const end = { x: 30, y: (o.endY ?? 0) + ((order.length - 1) / 2 - k) * 1.27 }
+      const layers = s.layers ?? ["top"]
+      const pts = [
+        { x: s.at[0], y: s.at[1], layer: layers[0]!, pcb_port_id: `${s.name}_a` },
+        { x: end.x, y: end.y, layer: "top", pcb_port_id: `${s.name}_b` },
+      ]
+      obstacles.push({ type: "rect", layers, center: { x: s.at[0], y: s.at[1] }, width: 1.5, height: 0.6, connectedTo: [s.name], circuitJsonMetadata: { pcb_port_id: pts[0]!.pcb_port_id } })
+      obstacles.push({ type: "rect", layers: ["top"], center: end, width: 1.5, height: 0.6, connectedTo: [s.name], circuitJsonMetadata: { pcb_port_id: pts[1]!.pcb_port_id } })
+      return { name: s.name, pointsToConnect: pts }
+    })
+    return { layerCount: 2, minTraceWidth: 0.15, obstacles, connections, bounds: { minX: -40, maxX: 40, minY: -30, maxY: 30 }, buses: bus(o.starts.map((s) => s.name)) } as SimpleRouteJsonInput
+  }
+  const east = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+  const taps = (extra: Partial<BundleConfig> = {}): BundleConfig[] => [{ bus: "BUS", path: east, entry: "taps", maxUncoupled: "20mm", ...extra }]
+  const route = (traces: any[], name: string) => traces.find((t) => t.connection_name === name)!.route as any[]
+  /** Where a lane crosses x = x0 on the top layer. */
+  const yAt = (r: any[], x0: number) => {
+    const w = r.filter((q) => q.route_type === "wire")
+    for (let i = 0; i < w.length - 1; i++)
+      if (w[i].layer === "top" && w[i + 1].layer === "top" && (w[i].x - x0) * (w[i + 1].x - x0) <= 0 && w[i].x !== w[i + 1].x)
+        return w[i].y + ((x0 - w[i].x) * (w[i + 1].y - w[i].y)) / (w[i + 1].x - w[i].x)
+    return NaN
+  }
+
+  test("start pads only on the other layer reach the bundle through vias (auto and explicit)", () => {
+    const starts = [{ name: "a", at: [-20, -6] as P, layers: ["bottom"] }, { name: "b", at: [-12, -6] as P, layers: ["bottom"] }]
+    const p = tapProblem({ starts, endOrder: ["a", "b"] })
+    for (const vias of ["auto", [{ x: -20, y: -3 }, { x: -12, y: -3 }]] as BundleConfig["vias"][]) {
+      const { traces } = solve(p, taps({ vias }))
+      for (const n of ["a", "b"]) {
+        const r = route(traces, n)
+        expect(r[0]).toMatchObject({ route_type: "wire", layer: "bottom" })
+        expect(r.filter((q) => q.route_type === "via").length).toBe(1)
+      }
+    }
+    // Without a via, a bottom-only start pad still can't join a top bundle.
+    expect(codeOf(() => solve(p, taps({ vias: [] })))).toBe("LAYER_MISMATCH")
+    expect(codeOf(() => solve(p, taps()))).toBe("LAYER_MISMATCH")
+  })
+
+  test("an auto via on its lane clears the lane beside it; a via too big for the pitch → PITCH_TOO_SMALL", () => {
+    const starts = [0, 1, 2].map((k) => ({ name: `c${k}`, at: [-20 + k * 8, -6] as P, layers: ["top", "bottom"] }))
+    const p = tapProblem({ starts })
+    p.traces = starts.map((s) => ({ type: "pcb_trace" as const, pcb_trace_id: `${s.name}_col`, connection_name: `${s.name}_col`, route: [
+      { route_type: "wire" as const, x: s.at[0], y: s.at[1], width: 0.25, layer: "bottom" },
+      { route_type: "wire" as const, x: s.at[0], y: 15, width: 0.25, layer: "bottom" },
+    ] }))
+    for (const o of p.obstacles) for (const s of starts) if (o.center.x === s.at[0] && o.center.y === s.at[1]) o.connectedTo.push(`${s.name}_col`)
+    const { traces, report } = solve(p, taps({ vias: "auto" }))
+    const b = report.bundles[0]!
+    for (const s of starts) {
+      const v = route(traces, s.name).find((q) => q.route_type === "via")!
+      for (const o of starts.filter((x) => x !== s)) {
+        const w = route(traces, o.name).filter((q) => q.route_type === "wire" && q.layer === "top")
+        for (let i = 0; i < w.length - 1; i++) expect(segSegDist(v, v, w[i], w[i + 1]) - 0.3 - b.width / 2).toBeGreaterThanOrEqual(0.15 - 1e-9)
+      }
+    }
+    expect(codeOf(() => solve(p, taps({ vias: "auto", viaDiameter: "1mm" })))).toBe("PITCH_TOO_SMALL")
+  })
+
+  test("an auto via needs room between its pad and its lane → SEGMENT_TOO_SHORT", () => {
+    const p = tapProblem({ starts: [{ name: "c", at: [-20, -0.8], layers: ["top", "bottom"] }] })
+    p.traces = [{ type: "pcb_trace", pcb_trace_id: "col", connection_name: "col", route: [
+      { route_type: "wire", x: -20, y: -0.8, width: 0.25, layer: "bottom" },
+      { route_type: "wire", x: -20, y: -15, width: 0.25, layer: "bottom" },
+    ] }]
+    p.obstacles[0]!.connectedTo.push("col")
+    expect(codeOf(() => solve(p, taps({ vias: "auto" })))).toBe("SEGMENT_TOO_SHORT")
+  })
+
+  test("a line can join after a bend; it never runs on the segments before its join", () => {
+    const path = [{ x: -24, y: 0 }, { x: 10, y: 0 }, { x: 10, y: -12 }, { x: 25, y: -12 }]
+    const p = tapProblem({ starts: [{ name: "a", at: [-20, -6] }, { name: "b", at: [4, -8] }], endY: -12, endOrder: ["a", "b"] })
+    const { traces } = solve(p, [{ bus: "BUS", path, entry: "taps", maxUncoupled: "20mm" }])
+    const a = route(traces, "a")
+    const b = route(traces, "b")
+    expect(a.some((q) => q.y > 0)).toBe(true) // a runs along the first segment, on its left (north)
+    expect(Math.max(...b.map((q) => q.y))).toBeLessThan(-5) // b joins the southbound segment
+    expect(b.some((q, i) => i > 0 && Math.abs(q.x - b[i - 1].x) < 1e-9 && Math.abs(q.x - 9.7) < 1e-9)).toBe(true) // its lane, 0.3 mm west of the path
+  })
+
+  test("lines joining from both sides: on each side, the first to join runs nearest the path", () => {
+    const starts = [
+      { name: "R0", at: [-20, -6] as P },
+      { name: "R1", at: [-12, -6] as P },
+      { name: "L0", at: [-16, 6] as P },
+      { name: "L1", at: [-8, 6] as P },
+    ]
+    const { traces } = solve(tapProblem({ starts, endOrder: ["L1", "L0", "R0", "R1"] }), taps())
+    const ys = Object.fromEntries(starts.map((s) => [s.name, yAt(route(traces, s.name), 0)]))
+    expect(ys.R1!).toBeLessThan(ys.R0!)
+    expect(ys.R0!).toBeLessThan(ys.L0!)
+    expect(ys.L0!).toBeLessThan(ys.L1!)
+    for (const [lo, hi] of [["R1", "R0"], ["R0", "L0"], ["L0", "L1"]] as const) expect(ys[hi]! - ys[lo]!).toBeCloseTo(0.6, 9)
+  })
+
+  test("approach: a turn sharper than 90° → UNSUPPORTED_ANGLE; vias and approach on one pad → MULTI_DROP_NET", () => {
+    const p = tapProblem({ starts: [{ name: "a", at: [-20, -9], layers: ["top", "bottom"] }] })
+    expect(codeOf(() => solve(p, taps({ approach: [[{ x: -14, y: -9 }, { x: -17, y: -6 }]] })))).toBe("UNSUPPORTED_ANGLE")
+    expect(codeOf(() => solve(p, taps({ approach: [[{ x: -20, y: -4 }]], vias: [{ x: -20, y: -4 }] })))).toBe("MULTI_DROP_NET")
+  })
+
+  test("clearance is per layer: bottom copper doesn't block a top lane, but does block a bottom run", () => {
+    const blocker = (x: number, y: number) => ({ type: "rect", layers: ["bottom"], center: { x, y }, width: 1, height: 1, connectedTo: [] })
+    const starts = [{ name: "a", at: [-20, -6] as P, layers: ["top", "bottom"] }]
+    expect(solve(tapProblem({ starts, extra: [blocker(0, 0)] }), taps()).traces.length).toBe(1)
+    expect(codeOf(() => solve(tapProblem({ starts, extra: [blocker(-20, -4.5)] }), taps({ vias: [{ x: -20, y: -3 }] })))).toBe("OBSTACLE_COLLISION")
   })
 })
