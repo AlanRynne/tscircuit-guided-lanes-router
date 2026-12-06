@@ -12,26 +12,33 @@ export class GuidedLanesSolver extends BaseSolver {
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
+  /** With `unguided: "pass"`: the phase's connections that belong to no bundle, left for tscircuit's default autorouter. */
+  unguided: string[] = []
+  readonly unguidedMode: "error" | "pass"
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[] }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass" }) {
     super()
     this.srj = params.srj
     this.bundles = params.bundles
+    this.unguidedMode = params.unguided ?? "error"
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.srj, bundles: this.bundles }] as any
+    return [{ srj: this.srj, bundles: this.bundles, unguided: this.unguidedMode }] as any
   }
 
   override _setup() {
-    if (!this.bundles.length) return this.abort(new GuidedLanesError("UNKNOWN_BUNDLE", "(config)", "the config lists no bundles"))
-    // Fail fast: every bundle must exist, and every connection in the phase must belong to one.
+    if (!this.bundles.length && this.unguidedMode !== "pass")
+      return this.abort(new GuidedLanesError("UNKNOWN_BUNDLE", "(config)", "the config lists no bundles"))
+    // Fail fast: every bundle must exist, and every connection in the phase must belong to one (or, with
+    // unguided: "pass", is left for the default autorouter).
     try {
       const guided = new Set(this.bundles.flatMap((b, i) => resolveBundle(this.srj, b, i).connections.map((c) => c.name)))
       const left = this.srj.connections.filter((c) => !guided.has(c.name))
-      if (left.length)
+      if (this.unguidedMode === "pass") this.unguided = left.map((c) => c.name)
+      else if (left.length)
         throw new GuidedLanesError(
           "UNGUIDED_CONNECTION",
           bundleLabel(this.bundles[0]!, 0),
@@ -114,7 +121,9 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   getReport(): GuidedLanesReport {
-    return { bundles: this.routed.map((r) => r.report) }
+    const report: GuidedLanesReport = { bundles: this.routed.map((r) => r.report) }
+    if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
+    return report
   }
 
   override visualize(): GraphicsObject {

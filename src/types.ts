@@ -269,6 +269,14 @@ export interface TreeOptions {
 
 export interface GuidedLanesConfig {
   bundles: BundleConfig[]
+  /**
+   * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
+   * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
+   * the rest to tscircuit's default autorouter in the same phase, with the lanes as fixed copper.
+   * tscircuit gives a phase's connections to no later phase, so this follow-up runs inside ours, as
+   * core runs its default router straight after its own fanout phase.
+   */
+  unguided?: "error" | "pass"
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
@@ -334,4 +342,15 @@ export interface BundleRules {
 
 export interface GuidedLanesReport {
   bundles: BundleReport[]
+  /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
+  unguided?: UnguidedReport
+}
+
+export interface UnguidedReport {
+  /** Connections handed on, by name. */
+  connections: string[]
+  /** Those the default autorouter routed. */
+  routed: string[]
+  /** Its error, when it failed; the bundles' lanes are kept, and tscircuit flags each unrouted trace as missing. */
+  error?: string
 }
