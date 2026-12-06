@@ -1,4 +1,8 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+
+// Every test here renders a board in tscircuit. The first one also pays for loading tscircuit, which
+// under `bun test --parallel` (other files rendering at once) can exceed bun's 5 s default.
+setDefaultTimeout(30_000)
 import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
 import { busBoard, groundPour } from "../examples/lib"
 import { PIN1, Switch, sx, sy } from "../examples/matrix"
