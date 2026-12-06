@@ -657,7 +657,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   if (cfg.tree) {
     const plan = planFor(ctx, cfg, rb, entry, index)
     const routed = routeBundle(ctx, { ...cfg, tree: undefined, path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints }, index)
-    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, cost: plan.cost, rounds: plan.rounds } } }
+    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds } } }
   }
   const N = rb.connections.length
   const w = rb.width

@@ -216,8 +216,8 @@ export interface BundleReport {
   localSkew: number
   bumps: number
   warnings: string[]
-  /** With `tree: "auto"`: the trunk and branches found, the tree's cost and the rip-up rounds run. */
-  tree?: { path: Pt[]; branches: Pt[][]; cost: number; rounds: number }
+  /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. */
+  tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number }
 }
 
 export interface GuidedLanesReport {
