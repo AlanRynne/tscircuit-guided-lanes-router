@@ -27,6 +27,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
+import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
@@ -1358,12 +1359,23 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
   extraTraces.forEach((t, k) => traces.push(toTrace(`${t.name}_guided_extra_${k}`, t.name, t.pts, w, rb.layer)))
 
-  const lanesReport: LaneReport[] = built.map((x, i) => ({
-    connection: x.name,
-    length: lengths[i]!,
-    uncoupledStart: uncoupled[i]!.s,
-    uncoupledEnd: uncoupled[i]!.e,
-  }))
+  const metricSegs = copper.filter((c) => c.role === "lane" || c.role === "stub")
+  const metricObstacles = srj.obstacles
+    .filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
+    .map((o) => ({ shape: obstacleShape(o), connectedTo: o.connectedTo, extra: o.isNonPlatedHole ? Math.max(0, (srj.minTraceToHoleEdgeClearance ?? rb.clearance) - rb.clearance) : 0 }))
+  const cell = detourCell(p, srj.bounds)
+  const lanesReport: LaneReport[] = built.map((x, i) => {
+    const pts = lanesPts[i]!
+    const direct = freePathLength(pts[0]!, pts[pts.length - 1]!, x.name, metricObstacles, w / 2 + rb.clearance, srj.bounds, cell)
+    return {
+      connection: x.name,
+      length: lengths[i]!,
+      uncoupledStart: uncoupled[i]!.s,
+      uncoupledEnd: uncoupled[i]!.e,
+      detour: direct && direct > 1e-9 ? lengths[i]! / direct : 1,
+      grouped: groupedShare(x.name, metricSegs, p * 1.5),
+    }
+  })
   return {
     traces,
     copper,
@@ -1380,6 +1392,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       pathSkew,
       localSkew,
       bumps,
+      totalLength: lengths.reduce((a, b) => a + b, 0),
+      bends: lanesPts.reduce((a, pts) => a + countBends(pts), 0),
+      longestLine: Math.max(...lengths),
       warnings: rb.warnings,
     },
   }

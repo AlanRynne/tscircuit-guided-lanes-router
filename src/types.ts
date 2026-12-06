@@ -212,6 +212,10 @@ export interface LaneReport {
   length: number
   uncoupledStart: number
   uncoupledEnd: number
+  /** Routed length / shortest obstacle-free path length, first point to last (see src/metrics.ts). 1 is a straight run. */
+  detour: number
+  /** Share (0..1) of this line's length run within 1.5 pitch of another line of the bundle. */
+  grouped: number
 }
 
 export interface BundleReport {
@@ -229,6 +233,12 @@ export interface BundleReport {
   /** Worst length difference between lanes at any vertex of the guide path (stubs excluded). */
   localSkew: number
   bumps: number
+  /** Total copper of all lines (pad to pad, extra-pad links excluded). */
+  totalLength: number
+  /** Corners (turns over 1°) summed over all lines. */
+  bends: number
+  /** Length of the longest single line. */
+  longestLine: number
   warnings: string[]
   /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. */
   tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number }
