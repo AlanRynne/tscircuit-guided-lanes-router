@@ -1,4 +1,5 @@
 import type { Pt } from "./geometry"
+import type { Stackup, StackupInput } from "./stackup"
 
 /* ---- The subset of tscircuit's SimpleRouteJson this package reads (checked against @tscircuit/core in tests). ---- */
 
@@ -276,6 +277,12 @@ export interface GuidedLanesConfig {
    * (`source_trace_7`); with the circuit, error messages name the traces as you wrote them (`L_SW4`).
    */
   circuit?: { getCircuitJson(): unknown[] }
+  /**
+   * The board's stackup, for a board tscircuit has none for. tscircuit writes one (`pcb_stackup`) when the
+   * `<board>` has a `fabricatorPreset`; the router reads it through `circuit`, and a different one here is
+   * refused with CONFIG_CONFLICT. Same shape as Circuit JSON's `pcb_stackup`: layers top to bottom.
+   */
+  stackup?: StackupInput
 }
 
 /* ---- Output ---- */
@@ -334,4 +341,6 @@ export interface BundleRules {
 
 export interface GuidedLanesReport {
   bundles: BundleReport[]
+  /** The stackup the phase was routed with: tscircuit's, else the config's. Absent when neither has one. */
+  stackup?: Stackup
 }

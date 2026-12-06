@@ -143,6 +143,7 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
 | Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Bundles aren't length-tuned yet, so a lane out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
+| Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
 A bundle config value that disagrees with tscircuit's is refused with `CONFIG_CONFLICT`, naming both values, rather than silently ignored. Each bundle's report carries the rules it was routed by (`report.bundles[i].rules`), and `boardRules(srj)` returns the phase's rules. A test on every fixture (`tests/fixtures.test.tsx`, "no drift") measures each rule against `@tscircuit/checks` on the same board.
 
@@ -162,7 +163,30 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
   targetDifferentialImpedance="90ohm" />
 ```
 
-`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (that needs a stackup). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (widths from the [stackup](#stackup) come later). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+
+### Stackup
+
+The stackup isn't used to route yet; it is read now so via lengths, delay and impedance can build on it. tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
+
+For a board tscircuit has no stackup for (no preset, or a thickness the fabricator doesn't offer), give one in the config, in Circuit JSON's `pcb_stackup` shape, top to bottom. Lengths take units; copper also takes a weight (`"1oz"` is 0.035 mm):
+
+```tsx
+guidedLanes({
+  bundles,
+  circuit,
+  stackup: {
+    layers: [
+      { layer_type: "soldermask", thickness: "15um", relative_permittivity: 3.8 },
+      { layer_type: "copper", layer: "top", thickness: "1oz" },
+      { layer_type: "dielectric", thickness: "1.5mm", relative_permittivity: 4.5 },
+      { layer_type: "copper", layer: "bottom", thickness: "1oz" },
+    ],
+  },
+})
+```
+
+Copper must be named `top`, `inner1`, …, `bottom` in order, with a dielectric between each two, and match the board's layer count; a malformed stackup is `INVALID_STACKUP`. When tscircuit has a stackup too, a config one that differs is `CONFIG_CONFLICT`. The stackup in use is in `report.stackup` (with `source: "tscircuit"` or `"config"`, and a warning when its layers add up to far more or less than the `<board>` thickness). `viaBarrelLength(stackup, "top", "inner1")` and `dielectricAround(stackup, "top")` (height and Dk to the neighbouring copper, for microstrip and stripline) query it. `examples/stackup.tsx` prints a 4-layer JLCPCB board's.
 
 ## Config
 
@@ -181,7 +205,8 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
 | `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, the board's `minViaPadDiameter` and `minViaHoleDiameter` | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below). Vias smaller than the board's minimums are refused |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
-| `circuit` | none | The `RootCircuit`: names traces in errors, and finds a named pair when the phase holds several |
+| `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
+| `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
@@ -317,7 +342,7 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 The router never returns a partial route. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`.
 
 ## Limits
 

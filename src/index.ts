@@ -4,6 +4,7 @@ import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
+import { resolveStackup } from "./stackup"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
@@ -27,6 +28,20 @@ export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
+export {
+  resolveStackup,
+  normalizeStackup,
+  viaBarrelLength,
+  dielectricAround,
+  stackupCopper,
+  type Stackup,
+  type StackupInput,
+  type StackupLayerInput,
+  type StackupCopper,
+  type StackupDielectric,
+  type StackupSoldermask,
+  type DielectricSide,
+} from "./stackup"
 
 type Listener = (ev: any) => void
 
@@ -47,6 +62,8 @@ export interface GuidedLanesAutorouter {
  */
 export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations) {
   const bundles = applyDeclarations(srj, config, declarations)
+  // Read before routing, so a bad or conflicting stackup fails before any work.
+  const stackup = resolveStackup(srj, config)
   const solver = new GuidedLanesSolver({ srj, bundles })
   solver.solve()
   if (solver.failed) {
@@ -55,6 +72,7 @@ export function solveGuidedLanes(srj: SimpleRouteJsonInput, config: GuidedLanesC
     throw err
   }
   const report = solver.getReport()
+  if (stackup) report.stackup = stackup
   config.onReport?.(report)
   return { traces: solver.getOutput(), report, solver }
 }
