@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 import { pointSegDist, segSegDist } from "../src/geometry"
+import { checkTree } from "./helpers/plan"
 
 /**
  * The guides planner (`tree: { planner: "guides" }`): the drawn path and branches are the tree.
@@ -42,6 +43,8 @@ const errorOf = (fn: () => unknown) => {
 const planAndRoute = (starts: Start[], c = cfg(), extra: P[] = []) => {
   const free = plan(board(starts, undefined, extra), { ...c, tree: { ...(c.tree as object), pins: "free" } as any })
   const wired = board(starts, [...free.order].reverse(), extra)
+  checkTree(free)
+  expect(free.slots!.length).toBe(starts.length)
   return { free, wired, routed: solve(wired, c) }
 }
 /** The closest two different lines' copper comes, edge to edge. */
