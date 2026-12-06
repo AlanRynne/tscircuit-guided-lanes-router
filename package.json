@@ -20,7 +20,8 @@
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target browser --external @tscircuit/solver-utils && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p .",
-    "test": "bun test",
+    "test": "bun test --parallel",
+    "test:all": "SLOW=1 bun test",
     "render": "bun scripts/render-all.tsx",
     "m0": "bun probes/m0-baseline.tsx",
     "pin-order": "bun tools/pin-order.tsx",

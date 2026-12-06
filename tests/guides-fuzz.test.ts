@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig } from "../src"
 import { pointSegDist } from "../src/geometry"
+import { slowDescribe } from "./helpers/slow"
 import { framePath, gapToRect, minGap, mirrorY, renderBoard, rotate90, same, type Frame, type P, type Spec } from "./helpers/plan"
 
 /**
@@ -9,7 +10,7 @@ import { framePath, gapToRect, minGap, mirrorY, renderBoard, rotate90, same, typ
  * LANE_ORDER_MISMATCH (naming a real pad); anything else is a bug.
  */
 const SCALE = Number(process.env.FUZZ_SCALE ?? 1)
-// FUZZ_SCALE, FUZZ_SEED and FUZZ_HARSH=1 (pads 1.2 mm from the guides, up to 11 of them) are for stress runs by hand;
+// These run with SLOW=1 only. FUZZ_SCALE, FUZZ_SEED and FUZZ_HARSH=1 (pads 1.2 mm from the guides, up to 11 of them) are for stress runs by hand;
 // the mirror test passes for harsh seeds 1-6 at FUZZ_SCALE=2 (stage 1 reports every refused lane, so the planner's
 // blame doesn't depend on lane order), but harsh boards are slow, so they are not part of the suite.
 const HARSH = process.env.FUZZ_HARSH === "1"
@@ -54,7 +55,7 @@ const outcomeOf = (spec: Spec, run: () => unknown): string => {
 }
 const report = (label: string, counts: Record<string, number>) => console.log(`guides fuzz ${label}:`, JSON.stringify(counts))
 
-describe("guides planner: fuzz", () => {
+slowDescribe("guides planner: fuzz", () => {
   test("random rectangular obstacles near the guides", () => {
     const rand = rng(11 + SEED)
     const counts: Record<string, number> = {}

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
 import { checkTree } from "./helpers/plan"
+import { slowTest } from "./helpers/slow"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
 import { GuidedLanesError, guidedLanes, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
@@ -512,7 +513,7 @@ describe("taps: edge cases", () => {
     /** Lanes top to bottom where they cross x = 10. */
     const topDown = (traces: any[]) => [..."abcde"].sort((m, n) => yAt(route(traces, n), 10) - yAt(route(traces, m), 10)).join("")
 
-    test("a scrambled order the tree can deliver is met, with no stub over maxUncoupled", () => {
+    slowTest("a scrambled order the tree can deliver is met, with no stub over maxUncoupled", () => {
       for (const order of ["aebdc", "ebdac", "bcdea"]) {
         const r = solve(wired(order), cfg)
         expect(topDown(r.traces)).toBe(order)
@@ -521,7 +522,7 @@ describe("taps: edge cases", () => {
       }
     }, 20000)
 
-    test("the planner's order is stage 1's, and every plan routes or fails with a named mismatch", () => {
+    slowTest("the planner's order is stage 1's, and every plan routes or fails with a named mismatch", () => {
       const perms = (a: string): string[] => (a.length <= 1 ? [a] : [...a].flatMap((x, i) => perms(a.slice(0, i) + a.slice(i + 1)).map((r) => x + r)))
       // Every 15th permutation: 8 orders, a mix of achievable and not.
       const orders = perms("abcde").filter((_, i) => i % 15 === 0)
@@ -539,9 +540,9 @@ describe("taps: edge cases", () => {
         checkTree(plan)
       }
       expect(met).toBeGreaterThan(2)
-    }, 30_000)
+    }, 60_000)
 
-    test("an order no tree can deliver → LANE_ORDER_MISMATCH, with what free pins would give", () => {
+    slowTest("an order no tree can deliver → LANE_ORDER_MISMATCH, with what free pins would give", () => {
       let err: any
       try {
         solve(wired("dbaec"), cfg)

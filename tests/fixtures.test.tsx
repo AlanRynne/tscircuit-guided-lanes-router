@@ -8,6 +8,11 @@ import { minSegmentLength } from "../src"
 import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
 import { writePcbSnapshot } from "./fixtures/snapshot"
+import { slowDescribe, slowTest } from "./helpers/slow"
+
+/** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
+const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED"]
+const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
 const cache = new Map<string, Promise<RenderResult>>()
@@ -187,7 +192,7 @@ describe("router fixtures: pairs", () => {
 
 describe("router fixtures: integration", () => {
   for (const f of integrationFixtures)
-    test(`${f.id} ${f.title}`, async () => {
+    testFor(f.id)(`${f.id} ${f.title}`, async () => {
       const r = await render(f.id)
       expectClean(r)
       expect(r.report!.bundles.length).toBe(f.bundles.length)
@@ -310,7 +315,7 @@ describe("direct-wired keys", () => {
       expect(xs[2]! - xs[1]!).toBeCloseTo(0.6, 9)
     }
   })
-  test("DIRECT-AUTO: from one guide line, the router finds a tree that collects all 16 at exact pitch", async () => {
+  slowTest("DIRECT-AUTO: from one guide line, the router finds a tree that collects all 16 at exact pitch", async () => {
     const r = await render("DIRECT-AUTO")
     expectClean(r)
     const lines = r.traces.filter((t) => String(t.pcb_trace_id).includes("guided"))
@@ -326,7 +331,7 @@ describe("direct-wired keys", () => {
     expect(tree.path[tree.path.length - 1]).toEqual({ x: 30, y: 20 })
   })
 
-  test("DIRECT-AUTO: quality metrics - no line detours far, the merged tree is grouped, totals add up", async () => {
+  slowTest("DIRECT-AUTO: quality metrics - no line detours far, the merged tree is grouped, totals add up", async () => {
     const b = (await render("DIRECT-AUTO")).report!.bundles[0]!
     const detours = b.lanes.map((l) => l.detour)
     console.log("DIRECT-AUTO metrics", JSON.stringify({ maxDetour: Math.max(...detours), minDetour: Math.min(...detours), meanGrouped: b.lanes.reduce((a, l) => a + l.grouped, 0) / b.lanes.length, totalLength: b.totalLength, bends: b.bends, longestLine: b.longestLine }))
@@ -354,11 +359,11 @@ describe("direct-wired keys", () => {
       .map((t) => `K${/SW(\d+)/.exec(names.get(t.source_trace_id) ?? "")![1]}`)
   }
 
-  test("DIRECT-AUTO: U1 is wired in a plain order and the planner fits the tree to it", async () => {
+  slowTest("DIRECT-AUTO: U1 is wired in a plain order and the planner fits the tree to it", async () => {
     expect(bottomUp(await render("DIRECT-AUTO"))).toEqual(PLAIN_ORDER)
   })
 
-  test("DIRECT-AUTO-SUGGESTED: wired in the order suggestPinOrder gives, it routes cleanly in that order", async () => {
+  slowTest("DIRECT-AUTO-SUGGESTED: wired in the order suggestPinOrder gives, it routes cleanly in that order", async () => {
     const r = await render("DIRECT-AUTO-SUGGESTED")
     expectClean(r)
     expect(bottomUp(r)).toEqual(SUGGESTED_ORDER)
@@ -371,7 +376,7 @@ describe("direct-wired keys", () => {
     expect(bottomUp(r)).toEqual(SKETCH_ORDER)
   })
 
-  test("suggestPinOrder: the order is the planner's with free pins, whatever the board is wired in now", async () => {
+  slowTest("suggestPinOrder: the order is the planner's with free pins, whatever the board is wired in now", async () => {
     const s = await suggestPinOrder(directAutoFixture.board, directAutoFixture.bundles[0]!)
     expect(s.map((x) => x.pin)).toEqual(SUGGESTED_ORDER.map((_, i) => `U1.pin${i + 1}`))
     expect(s.map((x) => x.trace)).toEqual(SUGGESTED_ORDER.map((k) => `L_${k}`))
@@ -404,7 +409,7 @@ describe("MATRIX-SKETCH: the sketched tree on the key matrix", () => {
   })
 })
 
-describe("MATRIX-AUTO: the planner places the column vias", () => {
+slowDescribe("MATRIX-AUTO: the planner places the column vias", () => {
   test("each column's via lands on that column's own copper; rows never change layer; DRC 0", async () => {
     const r = await render("MATRIX-AUTO")
     expectClean(r)
@@ -438,7 +443,7 @@ describe("MATRIX-AUTO: the planner places the column vias", () => {
 describe("ground pour", () => {
   const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO"]
   for (const id of KEYBOARDS)
-    test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
+    testFor(id)(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)
       expectClean(r)
       const pours = r.circuitJson.filter((e) => e.type === "pcb_copper_pour")

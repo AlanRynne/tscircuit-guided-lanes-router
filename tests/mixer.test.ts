@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { expect } from "bun:test"
+import { slowTest } from "./helpers/slow"
 
 /**
  * The mixer board (4 channel strips + the key column, 32 lines to one breakout row) through the whole
@@ -19,7 +20,7 @@ const routeP7 = (env: Record<string, string>) => {
   return { order: order!.split(","), routed, errors, drc, planMs }
 }
 
-test("p7, guides up both sides and the centre: 32/32, no errors, no DRC, planned in seconds", () => {
+slowTest("p7, guides up both sides and the centre: 32/32, no errors, no DRC, planned in seconds", () => {
   const r = routeP7({})
   expect(r).toMatchObject({ routed: "32/32", errors: "0", drc: "0" })
   expect(new Set(r.order).size).toBe(32)
@@ -27,17 +28,17 @@ test("p7, guides up both sides and the centre: 32/32, no errors, no DRC, planned
   expect(r.planMs).toBeLessThan(30_000)
 }, 120_000)
 
-test("p7, strips feeding only the two pair gaps: 32/32, no errors, no DRC", () => {
+slowTest("p7, strips feeding only the two pair gaps: 32/32, no errors, no DRC", () => {
   expect(routeP7({ TWOGAPS: "1", MAXU: "20mm", RUNY: "32", BOY: "37" })).toMatchObject({ routed: "32/32", errors: "0", drc: "0" })
 }, 120_000)
 
-test("p7 with GND as a lane (37 pads, one lane, 36 joins): 33/33, no errors, no DRC", () => {
+slowTest("p7 with GND as a lane (37 pads, one lane, 36 joins): 33/33, no errors, no DRC", () => {
   const r = routeP7({ GNDTRACE: "1" })
   expect(r).toMatchObject({ routed: "33/33", errors: "0", drc: "0" })
   expect(r.order).toContain("GND_LANE")
 }, 180_000)
 
-test("p7 with GND and 3V3 as lanes (the faders' bottom pads reached by a longer trunk): 34/34, no errors, no DRC", () => {
+slowTest("p7 with GND and 3V3 as lanes (the faders' bottom pads reached by a longer trunk): 34/34, no errors, no DRC", () => {
   const r = routeP7({ GNDTRACE: "1", V3TRACE: "1" })
   expect(r).toMatchObject({ routed: "34/34", errors: "0", drc: "0" })
   expect(r.order).toContain("V3V3_LANE")

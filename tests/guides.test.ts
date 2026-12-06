@@ -3,6 +3,7 @@ import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig, type
 import { pointSegDist, segSegDist } from "../src/geometry"
 import { MAX_UNCOUPLED_LADDER } from "../src/router"
 import { checkTree } from "./helpers/plan"
+import { slowDescribe } from "./helpers/slow"
 
 /**
  * The guides planner (`tree: { planner: "guides" }`): the drawn path and branches are the tree.
@@ -245,7 +246,7 @@ describe("stage 1 cases the guides planner relies on", () => {
   })
 })
 
-describe("guides planner: random boards", () => {
+slowDescribe("guides planner: random boards", () => {
   /** Small seeded PRNG so failures reproduce. */
   const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 
