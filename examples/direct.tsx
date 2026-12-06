@@ -1,6 +1,6 @@
 import type { ReactElement } from "react"
-import { PadRow, type Fixture } from "./lib"
-import { COLS, PIN1, ROWS, Switch, k, straightLinks, sx, sy } from "./matrix"
+import { PadRow, groundPour, type Fixture } from "./lib"
+import { COLS, PIN1, ROWS, Switch, k, sx, sy } from "./matrix"
 
 /**
  * The same 4 × 4 keys, wired directly: no diodes, rows or columns. Each switch's pin 1 has its own
@@ -13,8 +13,7 @@ import { COLS, PIN1, ROWS, Switch, k, straightLinks, sx, sy } from "./matrix"
  *   column and the one before, and into the bundle from below (`approach` waypoints). In each
  *   channel the row-4 line runs outside the row-3 line, so the two never cross.
  *
- * Pin 2 of every switch is ground, chained on the bottom layer (across each row, and down the right
- * side); it isn't routed to U1.
+ * Pin 2 of every switch is ground, connected by a copper pour on the bottom layer rather than traces.
  */
 const GAP_Y = 20
 const JOIN_Y = 14 // where rows 3 and 4 turn in towards the bundle, below it
@@ -34,13 +33,8 @@ function laneOrder() {
 const keys: ReactElement[] = []
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) keys.push(<Switch key={`sw${k(r, c)}`} name={`SW${k(r, c)}`} x={sx(c)} y={sy(r)} />)
 
-// Ground: pin 2 chained across each row, and down the right-hand column (both pins through-hole, so
-// the straight-link phase puts them on the bottom layer).
-const ground: ReactElement[] = []
-for (let r = 0; r < ROWS; r++)
-  for (let c = 0; c < COLS - 1; c++) ground.push(<trace key={`g${r}-${c}`} from={`.SW${k(r, c)} > .pin2`} to={`.SW${k(r, c + 1)} > .pin2`} routingPhaseIndex={0} />)
-for (let r = 0; r < ROWS - 1; r++)
-  ground.push(<trace key={`gv${r}`} from={`.SW${k(r, COLS - 1)} > .pin2`} to={`.SW${k(r + 1, COLS - 1)} > .pin2`} routingPhaseIndex={0} />)
+// Ground: pin 2 of every switch, connected by a copper pour on the bottom layer (no traces).
+const ground = groundPour(Array.from({ length: ROWS * COLS }, (_, i) => `.SW${i + 1} > .pin2`))
 
 const order = laneOrder()
 const signals = order.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
@@ -66,7 +60,6 @@ export const directFixture: Fixture = {
   ],
   board: (phase) => (
     <board width="170mm" height="110mm">
-      <autoroutingphase name="ground" phaseIndex={0} algorithmFn={straightLinks} />
       {phase}
       {keys}
       {ground}
@@ -104,7 +97,6 @@ export const directTreeFixture: Fixture = {
   bundles: [{ bus: "KEYS", entry: "taps", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], branches, maxUncoupled: "10mm" }],
   board: (phase) => (
     <board width="170mm" height="110mm">
-      <autoroutingphase name="ground" phaseIndex={0} algorithmFn={straightLinks} />
       {phase}
       {keys}
       {ground}
@@ -129,7 +121,6 @@ export const directAutoFixture: Fixture = {
   bundles: [{ bus: "KEYS", entry: "taps", tree: "auto", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], maxUncoupled: "12mm" }],
   board: (phase) => (
     <board width="170mm" height="110mm">
-      <autoroutingphase name="ground" phaseIndex={0} algorithmFn={straightLinks} />
       {phase}
       {keys}
       {ground}

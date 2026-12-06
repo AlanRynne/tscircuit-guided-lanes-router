@@ -104,3 +104,46 @@ export const pairBoard =
       <differentialpair name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm" maxLengthSkew={o.skew ?? "0.635mm"} maxUncoupledLength="4mm" />
     </board>
   )
+
+/** An algorithmFn that routes nothing: for nets a copper pour connects. */
+export const noRouting: AlgorithmFn = async (srj: any) => {
+  const listeners: Record<string, ((e: any) => void)[]> = {}
+  return {
+    input: srj,
+    isRouting: false,
+    start: () => setTimeout(() => (listeners.complete ?? []).forEach((cb) => cb({ type: "complete", traces: [] })), 0),
+    stop: () => {},
+    on: (ev: string, cb: (e: any) => void) => void (listeners[ev] ??= []).push(cb),
+    solveSync: () => [],
+  }
+}
+
+/** The routing phase that carries the ground net: after the lanes, and it routes nothing. */
+export const GROUND_PHASE = 2
+
+/**
+ * Ground by copper pour: the GND net is assigned to a phase that routes nothing, and a pour on the
+ * bottom layer connects every through-hole pin on it. (A pour alone isn't enough: tscircuit would
+ * still route the net with traces.) tscircuit's DRC counts pour contact as connection, so it checks
+ * that every pin really touches the pour.
+ */
+export const groundPour = (pins: string[], outline?: { x: number; y: number }[]) => [
+  <autoroutingphase key="gnd-phase" name="ground-pour" phaseIndex={GROUND_PHASE} algorithmFn={noRouting} />,
+  <net key="gnd-net" name="GND" routingPhaseIndex={GROUND_PHASE} />,
+  ...pins.map((p) => <trace key={`gnd-${p}`} from={p} to="net.GND" routingPhaseIndex={GROUND_PHASE} />),
+  <copperpour key="gnd-pour" layer="bottom" connectsTo="net.GND" outline={outline} />,
+]
+
+/** A single through-hole ground pad: the board's ground entry (a stand-in for its connector). */
+export const GroundPad = (p: { name: string; x: number; y: number }) => (
+  <chip
+    name={p.name}
+    pcbX={p.x}
+    pcbY={p.y}
+    footprint={
+      <footprint>
+        <platedhole portHints={["pin1"]} pcbX={0} pcbY={0} shape="circle" holeDiameter="1.5mm" outerDiameter="2.5mm" />
+      </footprint>
+    }
+  />
+)

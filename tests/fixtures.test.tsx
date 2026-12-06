@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { allFixtures, errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../examples/fixtures"
-import { busBoard } from "../examples/lib"
+import { busBoard, groundPour } from "../examples/lib"
+import { Switch } from "../examples/matrix"
 import { minSegmentLength } from "../src"
 import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
@@ -276,10 +277,8 @@ describe("direct-wired keys", () => {
       expect(y + 0.1).toBeLessThan(26)
       expect(y - 0.1).toBeGreaterThan(15.13)
     }
-    // Ground stays on the bottom layer.
-    const ground = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))
-    expect(ground.length).toBe(15)
-    for (const t of ground) expect(t.route.every((q: any) => q.layer === "bottom")).toBe(true)
+    // Ground is the pour: no other traces.
+    expect(r.traces.length).toBe(16)
   })
   test("DIRECT-TREE: each channel branch carries 3 lines at 0.6 mm pitch and merges into the trunk at exact pitch", async () => {
     const r = await render("DIRECT-TREE")
@@ -323,6 +322,41 @@ describe("direct-wired keys", () => {
     const tree = r.report!.bundles[0]!.tree!
     expect(tree.branches.length).toBeGreaterThanOrEqual(4)
     expect(tree.path[tree.path.length - 1]).toEqual({ x: 30, y: 20 })
+  })
+})
+
+describe("ground pour", () => {
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO"]
+  for (const id of KEYBOARDS)
+    test(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
+      const r = await render(id)
+      expectClean(r)
+      const pours = r.circuitJson.filter((e) => e.type === "pcb_copper_pour")
+      expect(pours.length).toBe(1)
+      expect(pours[0].layer).toBe("bottom")
+      const gnd = r.circuitJson.find((e) => e.type === "source_net" && e.name === "GND")
+      expect(pours[0].source_net_id).toBe(gnd.source_net_id)
+      // No copper on the ground net besides the pour.
+      const gndTraces = r.circuitJson.filter((e) => e.type === "source_trace" && (e.connected_source_net_ids ?? []).includes(gnd.source_net_id)).map((e) => e.source_trace_id)
+      expect(r.traces.filter((t) => gndTraces.includes(t.source_trace_id)).length).toBe(0)
+      // An isolated pour would be a warning; it must touch its pins.
+      expect(r.circuitJson.filter((e) => e.type === "pcb_copper_pour_isolated_warning").length).toBe(0)
+    })
+
+  test("the DRC really checks the pour: a ground pin outside it is reported unconnected", async () => {
+    const r = await renderWithLanes(
+      (phase) => (
+        <board width="60mm" height="40mm">
+          {phase}
+          <Switch name="SW1" x={-12} y={0} />
+          <Switch name="SW2" x={12} y={0} />
+          {groundPour([".SW1 > .pin2", ".SW2 > .pin2"], [{ x: -30, y: -20 }, { x: 0, y: -20 }, { x: 0, y: 20 }, { x: -30, y: 20 }])}
+        </board>
+      ),
+      [],
+    )
+    const messages = [...r.errors, ...r.drc].map((e: any) => String(e.message))
+    expect(messages.some((m) => /SW2\.pin2/.test(m) && /not connected/.test(m))).toBe(true)
   })
 })
 

@@ -537,7 +537,7 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   const c0 = defaultCornerLength(((N - 1) * p) / 2, w)
   const jog = Math.max(lmin, p)
   const clusterRadius = Math.max(3 * p, 2.5)
-  const obstacles = srj.obstacles.filter((o) => o.layers.includes(rb.layer) || o.isNonPlatedHole)
+  const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && (o.layers.includes(rb.layer) || o.isNonPlatedHole))
   const starts: TreeStart[] = rb.connections.map((conn) => {
     const pads = padsOf(srj, conn, rb, "taps")
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
@@ -1219,6 +1219,8 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
   }
   // Pads, holes and other fixed copper on this layer.
   for (const o of srj.obstacles) {
+    // Copper pours are filled after routing and keep their own clearance from everything.
+    if (o.isCopperPour) continue
     const shape = obstacleShape(o)
     const need = o.isNonPlatedHole ? holeClear : rb.clearance
     for (const c of copper) {

@@ -1,5 +1,5 @@
 import type { ReactElement } from "react"
-import type { Fixture } from "./lib"
+import { GroundPad, groundPour, type Fixture } from "./lib"
 
 /**
  * A 4 × 4 key matrix on two layers, collected into the MCU by one guided bundle.
@@ -184,6 +184,9 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
         {phase}
         {matrix}
         <chip name="U1" footprint="soic16" pcbX={L.u1.x} pcbY={L.u1.y} />
+        {/* Ground: J1 (the board's ground entry) and a pour on the bottom layer. */}
+        <GroundPad name="J1" x={L.u1.x + 12} y={L.u1.y} />
+        {groundPour([".J1 > .pin1"])}
         {links}
         {L.bundles.map((b) => (
           <bus key={b.bus} name={b.bus} routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={b.members.map((n) => `L_${n}`)} />
