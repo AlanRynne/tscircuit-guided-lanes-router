@@ -26,6 +26,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
+import { locateTap, nodeOrders, treeParents } from "./order"
 import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
@@ -692,32 +693,12 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
   const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
   const nodeLines: Pt[][] = [centerline, ...branchPaths]
-  const parentOf: number[] = [-1]
-  branchPaths.forEach((bp, bi) => {
-    const M = bp[bp.length - 1]!
-    const onLine = (line: Pt[]) => line.slice(0, -1).some((a, i) => pointSegDist(M, a, line[i + 1]!) < 1e-6)
-    const parent = nodeLines.findIndex((line, ni) => ni !== bi + 1 && onLine(line))
-    if (parent < 0) fail("TAP_OFF_PATH", rb, `branch ${bi} ends at ${fmt(M)}, which isn't on the trunk or another branch`, `branch ${bi}`)
-    parentOf.push(parent)
-  })
-  for (let ni = 1; ni < nodeLines.length; ni++) {
-    const seen = new Set<number>()
-    for (let x = ni; x > 0; x = parentOf[x]!) {
-      if (seen.has(x)) fail("TAP_OFF_PATH", rb, `branches ${[...seen].map((q) => q - 1).join(", ")} end on each other in a loop`, `branch ${ni - 1}`)
-      seen.add(x)
-    }
+  const tree = treeParents(nodeLines)
+  if ("error" in tree) {
+    if (tree.error === "off-tree") fail("TAP_OFF_PATH", rb, `branch ${tree.line - 1} ends at ${fmt(tree.at!)}, which isn't on the trunk or another branch`, `branch ${tree.line - 1}`)
+    fail("TAP_OFF_PATH", rb, `branches ${tree.loop!.map((q) => q - 1).join(", ")} end on each other in a loop`, `branch ${tree.line - 1}`)
   }
-  /** Where a point on a node's line sits: segment index and distance along the line. */
-  const along = (ni: number, M: Pt) => {
-    const line = nodeLines[ni]!
-    let acc = 0
-    for (let k = 0; k < line.length - 1; k++) {
-      const L = dist(line[k]!, line[k + 1]!)
-      if (pointSegDist(M, line[k]!, line[k + 1]!) < 1e-6) return { k, s: acc + dot(sub(M, line[k]!), dir(line[k]!, line[k + 1]!)) }
-      acc += L
-    }
-    return { k: 0, s: 0 }
-  }
+  const parentOf = (tree as { parents: number[] }).parents
 
   // Taps: each start pad (or its via) joins the path beside it.
   const tapOf = new Map<string, Tap>()
@@ -770,25 +751,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (approach.length && chain.vias.length) fail("MULTI_DROP_NET", rb, `pad ${l.start.label} has both vias and approach waypoints; give it one or the other`, `lane ${l.conn.name}`)
       const via = chain.vias[chain.vias.length - 1]
       const T = via ?? approach[approach.length - 1] ?? l.start.pos
-      let best: Tap | undefined
-      nodeLines.forEach((line, node) => {
-        let acc = 0
-        for (let k = 0; k < line.length - 1; k++) {
-          const C = line[k]!
-          const L = dist(C, line[k + 1]!)
-          const u = dir(C, line[k + 1]!)
-          const t = dot(sub(T, C), u)
-          const lat = dot(sub(T, C), perpLeft(u))
-          const hint = cfg.tapPoints?.[l.conn.name]
-          if (hint && pointSegDist(hint, C, line[k + 1]!) > 1e-6) {
-            acc += L
-            continue
-          }
-          if (t >= -1e-9 && t <= L + 1e-9 && Math.abs(lat) > 1e-6 && (!best || Math.abs(lat) < Math.abs(best.lat)))
-            best = { node, segA: C, segB: line[k + 1]!, k, s: acc + t, lat, T, ...chain, approach, viaD, viaHole }
-          acc += L
-        }
-      })
+      const place = locateTap(nodeLines, T, cfg.tapPoints?.[l.conn.name])
+      let best: Tap | undefined = place && { ...place, T, ...chain, approach, viaD, viaHole }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
       if (autoVias && !approach.length && wantsVia(l)) {
         // The via goes where the line, run straight from its pad, crosses its own lane; the lane starts there.
@@ -812,25 +776,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // nearest its pads, so no stub crosses a lane that is already running; left-hand joiners mirror that.
   // In a tree, each node is ordered on its own and a branch joins its parent as one block, where it
   // ends, from the side it comes in on (a turn keeps left and right, so the block stays in order).
-  const orderOf = (node: number): string[] => {
-    const joiners: { s: number; lat: number; keys: () => string[] }[] = []
-    for (const l of lanes) {
-      const t = tapOf.get(l.conn.name)!
-      if (t.node === node) joiners.push({ s: t.s, lat: t.lat, keys: () => [l.conn.name] })
-    }
-    branchPaths.forEach((bp, bi) => {
-      if (parentOf[bi + 1] !== node) return
-      const M = bp[bp.length - 1]!
-      const { k, s } = along(node, M)
-      const line = nodeLines[node]!
-      const lat = dot(sub(bp[bp.length - 2]!, line[k]!), perpLeft(dir(line[k]!, line[k + 1]!)))
-      joiners.push({ s, lat, keys: () => orderOf(bi + 1) })
-    })
-    return joiners
-      .sort((a, b) => (a.lat < 0) !== (b.lat < 0) ? (a.lat < 0 ? -1 : 1) : a.lat < 0 ? b.s - a.s : a.s - b.s)
-      .flatMap((j) => j.keys())
-  }
-  const nodeOrder = taps ? nodeLines.map((_, ni) => orderOf(ni)) : []
+  const nodeOrder = taps
+    ? nodeOrders(nodeLines, parentOf, lanes.map((l) => ({ key: l.conn.name, ...tapOf.get(l.conn.name)! })))
+    : []
   const startOrder = taps
     ? nodeOrder[0]!
     : orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.start.pos })), P0, u0)
