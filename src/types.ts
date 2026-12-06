@@ -34,6 +34,8 @@ export interface SrjObstacle {
   connectedTo: string[]
   isCopperPour?: boolean
   isNonPlatedHole?: boolean
+  /** The keepout tscircuit puts over a fanout region once it is routed; its exits lie on its edge. */
+  isFanoutSourceKeepout?: boolean
   circuitJsonMetadata?: {
     pcb_port_id?: string
     pcb_smtpad_id?: string
@@ -82,6 +84,8 @@ export interface SrjTrace {
   type: "pcb_trace"
   pcb_trace_id: string
   connection_name?: string
+  /** Point ids the trace ends on; a fanout trace names its exit (`pcb_breakout_point_*`). */
+  connectsTo?: string[]
   route: Array<SrjWire | { route_type: string; [k: string]: unknown }>
 }
 

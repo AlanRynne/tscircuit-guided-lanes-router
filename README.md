@@ -212,7 +212,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
-| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given (untested, see Limits). `"taps"`: see below |
+| `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given: the exits of a tscircuit `<fanout>` region (see [Starting from a fanout](#starting-from-a-fanout)). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
@@ -353,6 +353,24 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 **Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
 
+## Starting from a fanout
+
+A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's own fanout, not by this router. Put the part in a `<fanout>` group (`<breakout>` is the same element); tscircuit routes the region before every phase, and hands the lanes phase each connection starting at the region's exit instead of the pad. Set `entry: "fanout"` on the bundle so it starts from those points (`examples/fanout.tsx`, fixtures F1 and F2):
+
+```tsx
+<fanout name="FO" pcbX={-20} padding="1.5mm" busFanoutDirections={{ BUS: "rightside_center" }}>
+  <chip name="U1" footprint={...} />   {/* 8 pads at 0.5 mm */}
+</fanout>
+<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", path: [...] }] })} />
+{/* traces from .U1 > .pinN to .J2 > .pinN, routingPhaseIndex={1}, and the <bus> (or <GuidedBus>) */}
+```
+
+- **Use the group, not a phase preset.** `<autoroutingphase autorouter="fanout">` runs tscircuit's default router straight after the fanout, which routes the bus before the lanes phase sees it.
+- **Layer.** The exits are on the layer the fanout ends on; `fanoutRoutingLayers={["bottom"]}` puts them on the bottom (F2). The bundle's `layer` must match, else `LAYER_MISMATCH` names the fanout exit.
+- **Order.** The lanes keep the exits' order across the bus, which is the order the fanout delivers them in; a far end wired in another order is `LANE_ORDER_MISMATCH`, with the wiring that would fit.
+- **Width.** tscircuit's fanout escapes at the board's trace width (0.15 mm by default), not the bus's `pcbTraceWidth`, and may space its exits as tightly as that allows (0.25 mm in F1). A bus wider than the gap between two exits can't start there and fails with `OBSTACLE_COLLISION` against the fanout's trace. Keep the bus at the board's width, or give the fanout more room (`padding`).
+- **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is.
+
 ## Errors
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
@@ -362,7 +380,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 ## Limits
 
 - One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
-- `entry: "fanout"` is implemented as "start from the given points with no pad shape". How a fanout phase's exits appear to a later phase is still unverified.
+- `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 
@@ -381,7 +399,7 @@ bun run site         # the documentation site (site/dist); slow the first time
 
 CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
-`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1 and F2 (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
 ## Notes and license
 

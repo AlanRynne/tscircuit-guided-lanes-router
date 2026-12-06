@@ -1,6 +1,7 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
+import { withFanoutExits } from "./fanout"
 import { bundleLabel, resolveBundle, routeBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 
@@ -8,7 +9,9 @@ const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0"
 
 /** Routes one bundle per step, like tscircuit's own solvers. Never returns a partial route. */
 export class GuidedLanesSolver extends BaseSolver {
+  /** The routing data as routed: tscircuit's, with its fanout regions read (see withFanoutExits). */
   readonly srj: SimpleRouteJsonInput
+  private readonly input: SimpleRouteJsonInput
   readonly bundles: BundleConfig[]
   routed: RoutedBundle[] = []
   routingError: GuidedLanesError | Error | null = null
@@ -19,14 +22,15 @@ export class GuidedLanesSolver extends BaseSolver {
 
   constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass" }) {
     super()
-    this.srj = params.srj
+    this.input = params.srj
+    this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
     this.unguidedMode = params.unguided ?? "error"
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.srj, bundles: this.bundles, unguided: this.unguidedMode }] as any
+    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode }] as any
   }
 
   override _setup() {
