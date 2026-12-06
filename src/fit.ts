@@ -13,8 +13,9 @@ import {
   obstacleShape,
   resolveBundle,
 } from "./router"
+import { obstacleIndex, traceIndex } from "./spatial"
 import { parseLength } from "./units"
-import type { BundleConfig, SimpleRouteJsonInput, SrjWire } from "./types"
+import type { BundleConfig, SimpleRouteJsonInput } from "./types"
 
 /**
  * Pre-route fit check: before any bundle is routed, each stretch of each drawn guide is measured for the
@@ -154,10 +155,9 @@ function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
   const push = (ext: Extent | undefined, margin: number, label: string) => {
     if (ext) out.push({ ...ext, lo: ext.lo - margin, hi: ext.hi + margin, label })
   }
-  for (const o of srj.obstacles) {
-    // Copper pours are filled after routing and keep their own clearance from everything.
-    if (o.isCopperPour) continue
-    if (!o.layers.includes(rb.layer) && !o.isNonPlatedHole) continue
+  // Only what lies across the stretch can bound it; the indexes give those, in the routing data's order.
+  for (const i of obstacleIndex(srj).queryStrip(rb.layer, A, B)) {
+    const o = srj.obstacles[i]!
     if (o.connectedTo.some(own)) continue
     const shape = obstacleShape(o)
     const margin = (o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance) + w / 2
@@ -166,23 +166,21 @@ function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
       : lateralExtent(rectCorners(shape), A, u, L)
     push(ext, margin, obstacleLabel(o))
   }
-  // Earlier phases' copper on this layer.
-  for (const t of srj.traces ?? []) {
-    const name = t.connection_name ?? t.pcb_trace_id
-    if (own(name)) continue
-    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
-    for (let i = 0; i < wires.length - 1; i++) {
-      const a = wires[i]!
-      const z = wires[i + 1]!
-      if (a.layer !== z.layer || a.layer !== rb.layer) continue
-      const spacing = rb.spacingToOther ? rb.spacingToOther(a.width) : 0
-      push(lateralExtent(segPoly(a, z), A, u, L), Math.max(rb.clearance + (w + a.width) / 2, spacing), `a trace of ${name}`)
-    }
-    for (const r of t.route) {
-      if (r.route_type !== "via" || (String(r.from_layer) !== rb.layer && String(r.to_layer) !== rb.layer)) continue
-      const d = Number(r.via_diameter ?? rb.rules.existingViaDiameter)
-      push(circleExtent(r as unknown as Pt, d / 2, A, u, L), rb.clearance + w / 2, `a via of ${name}`)
-    }
+  // Earlier phases' copper on this layer: each trace's wires, then its vias.
+  const traces = traceIndex(srj, rb.rules.existingViaDiameter)
+  const segs = traces
+    .queryStrip(rb.layer, A, B)
+    .map((i) => traces.items[i]!)
+    .sort((x, y) => x.trace - y.trace || (x.kind === y.kind ? 0 : x.kind === "wire" ? -1 : 1) || x.at - y.at)
+  for (let k = 0; k < segs.length; k++) {
+    const t = segs[k]!
+    // A via whose two layers are both this one is indexed twice; it counts once.
+    if (k > 0 && t.kind === "via" && segs[k - 1]!.kind === "via" && segs[k - 1]!.trace === t.trace && segs[k - 1]!.at === t.at) continue
+    if (own(t.connection)) continue
+    if (t.kind === "wire") {
+      const spacing = rb.spacingToOther ? rb.spacingToOther(t.width) : 0
+      push(lateralExtent(segPoly(t.a, t.b), A, u, L), Math.max(rb.clearance + (w + t.width) / 2, spacing), `a trace of ${t.connection}`)
+    } else push(circleExtent(t.a, t.width / 2, A, u, L), rb.clearance + w / 2, `a via of ${t.connection}`)
   }
   // The board edge: the nearest edge on each side bounds the room, so it reaches outward without end.
   const outline = rb.rules.outline

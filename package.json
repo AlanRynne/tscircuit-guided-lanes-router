@@ -19,7 +19,7 @@
     "src"
   ],
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target browser --external @tscircuit/solver-utils --external react && tsc -p tsconfig.build.json",
+    "build": "bun build src/index.ts --outdir dist --target browser --external @tscircuit/solver-utils --external react --external flatbush && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p .",
     "test": "bun test --parallel",
     "test:all": "SLOW=1 bun test",
@@ -29,7 +29,8 @@
     "site": "bun scripts/build-site.tsx"
   },
   "dependencies": {
-    "@tscircuit/solver-utils": "^0.0.25"
+    "@tscircuit/solver-utils": "^0.0.25",
+    "flatbush": "^4.5.0"
   },
   "peerDependencies": {
     "@tscircuit/core": "~0.0.2506",
@@ -79,7 +80,6 @@
     "connectivity-map": "^1.0.1",
     "css-select": "5.1.0",
     "debug": "^4.3.6",
-    "flatbush": "^4.5.0",
     "format-si-unit": "^0.0.12",
     "gl-matrix": "^3.4.4",
     "graphics-debug": "^0.0.99",
