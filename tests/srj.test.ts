@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
+import { dir, turnDeg } from "../src/geometry"
 import { GuidedLanesError, guidedLanes, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 
 /** A small hand-built routing problem: each lane lists its pads; every pad is a 1.5 × 0.6 mm SMT pad. */
@@ -217,6 +218,16 @@ describe("taps: lanes that join along the path, with vias", () => {
     expect(r.filter((q) => q.route_type === "via").map((q) => `${q.from_layer}>${q.to_layer}`)).toEqual(["top>bottom", "bottom>top"])
     expect(r[0]).toMatchObject({ layer: "top", y: -9.5 })
     expect(r.find((q) => q.route_type === "wire" && q.layer === "bottom")).toBeDefined()
+  })
+
+  test("approach waypoints: the lane bends on the bundle layer before it joins, corners cut to 45°", () => {
+    const moved = lanes.map((l, k) => (k === 0 ? { ...l, pads: [[-26, -9.5], l.pads[1]!] as [number, number][] } : l))
+    const approach = [[{ x: -20, y: -9.5 }, { x: -20, y: -3 }]]
+    const { traces } = solve(srj({ lanes: moved, buses: bus(moved.map((l) => l.name)) }), [{ bus: "BUS", path: tapPath, entry: "taps", approach, maxUncoupled: "20mm" }])
+    const r = traces.find((t) => t.connection_name === "t0")!.route as any[]
+    expect(r.every((q) => q.route_type === "wire" && q.layer === "top")).toBe(true)
+    const pts = r.map((q) => ({ x: q.x, y: q.y }))
+    for (let i = 1; i < pts.length - 1; i++) expect(Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))).toBeLessThanOrEqual(45 + 1e-6)
   })
 
   test("a via on an SMD pad's lane → LAYER_MISMATCH; a pad beside no straight → TAP_OFF_PATH", () => {

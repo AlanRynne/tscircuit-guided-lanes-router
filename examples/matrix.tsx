@@ -108,6 +108,7 @@ interface MatrixBundle {
   path: { x: number; y: number }[]
   vias?: ({ x: number; y: number } | { x: number; y: number }[])[]
   maxUncoupled?: string
+  approach?: { x: number; y: number }[][]
 }
 const COL_NAMES = Array.from({ length: COLS }, (_, c) => `COL${c + 1}`)
 const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
@@ -117,8 +118,8 @@ const ROW_NAMES = Array.from({ length: ROWS }, (_, r) => `ROW${r + 1}`)
  *   the bundle, and rises into it (the lane starts at the row-2 switch, so its short bottom run lies
  *   along the column link it belongs to).
  * - Row 1 sits just above the gap and drops straight into the bundle from above.
- * - Rows 2–4 leave their last diode on top, drop through a via just right of the keyboard, run up the
- *   bottom layer to the gap and come back up through a second via.
+ * - Rows 2–4 stay on top: out of their last diode, up just right of the keyboard (where the top layer
+ *   is free), and into the bundle from below.
  */
 const GAP_Y = 19
 const GAP_VIA_Y = 15.6
@@ -137,8 +138,8 @@ const layouts: Record<Corner, { u1: { x: number; y: number }; bundles: MatrixBun
         path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }],
         vias: [
           ...Array.from({ length: COLS }, (_, c) => ({ x: sx(c) + PIN1.x, y: GAP_VIA_Y })),
-          ...[1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_VIA_Y }]),
         ],
+        approach: [1, 2, 3].map((r) => [{ x: gapRowX(r), y: rowY(r) }, { x: gapRowX(r), y: GAP_VIA_Y }]),
         // Row 4 runs ~55 mm up the right edge before it joins.
         maxUncoupled: "60mm",
       },
@@ -177,7 +178,7 @@ const makeMatrixFixture = (id: string, corner: Corner): Fixture => {
   return {
     id,
     title: `4 × 4 key matrix: rows on top, columns on the bottom, collected into the MCU (${corner})`,
-    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: b.maxUncoupled ?? "20mm", path: b.path })),
+    bundles: L.bundles.map((b) => ({ bus: b.bus, entry: "taps" as const, vias: b.vias, maxUncoupled: b.maxUncoupled ?? "20mm", path: b.path, approach: b.approach })),
     board: (phase) => (
       <board width="170mm" height="110mm">
         <autoroutingphase name="matrix-links" phaseIndex={0} algorithmFn={straightLinks} />

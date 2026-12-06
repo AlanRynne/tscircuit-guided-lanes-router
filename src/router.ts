@@ -120,6 +120,8 @@ interface Tap {
   /** The vias from the pad to T, in order, and the layer of each run into them (pad → vias[0] first). */
   vias: Pt[]
   runLayers: string[]
+  /** Waypoints on the bundle layer from the pad to T (T last); 90° corners are cut to 45°. */
+  approach: Pt[]
   viaD: number
   viaHole: number
 }
@@ -614,12 +616,22 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       })
       viaFor.set(lane.conn.name, { vias: chain, runLayers })
     })
+    // Approach waypoints: each list belongs to the start pad nearest its first point.
+    const approachFor = new Map<string, Pt[]>()
+    ;(cfg.approach ?? []).forEach((pts, ai) => {
+      if (!pts.length) return
+      const lane = lanes.reduce((m, l) => (dist(l.start.pos, pts[0]!) < dist(m.start.pos, pts[0]!) ? l : m))
+      if (approachFor.has(lane.conn.name)) fail("MULTI_DROP_NET", rb, `two approach lists are nearest to ${lane.start.label}`, `approach ${ai}`)
+      approachFor.set(lane.conn.name, pts)
+    })
     const cum = [0]
     for (let k = 1; k < centerline.length; k++) cum.push(cum[k - 1]! + dist(centerline[k - 1]!, centerline[k]!))
     for (const l of lanes) {
       const chain = viaFor.get(l.conn.name) ?? { vias: [], runLayers: [] }
+      const approach = approachFor.get(l.conn.name) ?? []
+      if (approach.length && chain.vias.length) fail("MULTI_DROP_NET", rb, `pad ${l.start.label} has both vias and approach waypoints; give it one or the other`, `lane ${l.conn.name}`)
       const via = chain.vias[chain.vias.length - 1]
-      const T = via ?? l.start.pos
+      const T = via ?? approach[approach.length - 1] ?? l.start.pos
       let best: Tap | undefined
       for (let k = 0; k < centerline.length - 1; k++) {
         const C = centerline[k]!
@@ -627,7 +639,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         const t = dot(sub(T, C), u)
         const lat = dot(sub(T, C), perpLeft(u))
         if (t < -1e-9 || t > dist(C, centerline[k + 1]!) + 1e-9 || Math.abs(lat) < 1e-6) continue
-        if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, ...chain, viaD, viaHole }
+        if (!best || Math.abs(lat) < Math.abs(best.lat)) best = { k, s: cum[k]! + t, lat, T, ...chain, approach, viaD, viaHole }
       }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
       tapOf.set(l.conn.name, best!)
@@ -700,13 +712,25 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const n = perpLeft(u)
       const qLat = dot(sub(tap.T, S), n)
       const e = mul(n, -Math.sign(qLat))
-      const half = tap.vias.length ? tap.viaD / 2 : padHalfExtent(lane.start, e)
+      const half = tap.vias.length ? tap.viaD / 2 : tap.approach.length ? w / 2 : padHalfExtent(lane.start, e)
       const jog = Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       if (qLat * Math.sign(tap.lat) <= 0 || Math.abs(qLat) < half + lmin + jog - 1e-9)
         fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at)
       const st = buildStub(tap.T, e, S, u, Math.abs(qLat) - jog, rb, at)
-      st.pts.unshift(lane.start.pos, ...tap.vias.slice(0, -1))
+      st.pts.unshift(lane.start.pos, ...tap.vias.slice(0, -1), ...tap.approach.slice(0, -1))
+      if (tap.approach.length) {
+        // Pad → waypoints → T → square exit: cut each 90° corner to two 45° turns; refuse sharper ones.
+        const m = tap.approach.length
+        const head = st.pts.slice(0, m + 2)
+        for (let i = 1; i < head.length - 1; i++) {
+          const a = dir(head[i - 1]!, head[i]!)
+          const b = dir(head[i]!, head[i + 1]!)
+          if (!isMultipleOf45(a, 1e-3) || Math.abs(turnDeg(a, b)) > 90 + 1e-6)
+            fail("UNSUPPORTED_ANGLE", rb, `the approach turns more than 90° or runs off 45° at ${fmt(head[i]!)}`, at)
+        }
+        st.pts = [...chamferPath(head, Math.max(2 * lmin, p), { label: `${rb.label}" approach of "${name}` }), ...st.pts.slice(m + 2)]
+      }
       const segLen = dist(S, core[k + 1]!)
       const last = k + 1 === core.length - 1
       const eStub = mk(lane.end, endGroup, core[core.length - 1]!, uN, "end")

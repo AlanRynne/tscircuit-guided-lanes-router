@@ -119,6 +119,12 @@ export interface BundleConfig {
    * Each via or chain belongs to the start pad nearest its first via.
    */
   vias?: (Pt | Pt[])[]
+  /**
+   * Taps only: waypoints a start pad's lane follows on the bundle layer before it joins, e.g. out of
+   * a row and up the side of a keyboard. The last waypoint is where the lane leaves square to the
+   * path. 90° corners are cut to 45°. Each list belongs to the start pad nearest its first point.
+   */
+  approach?: Pt[][]
   /** Layer of the run into the last via. Default: the other outer layer. */
   viaLayer?: string
   /** Via pad diameter. Default 0.6 mm. */
