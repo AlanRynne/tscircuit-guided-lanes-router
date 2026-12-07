@@ -41,6 +41,7 @@ import { diagnoseNoRoute } from "./diagnose"
 import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
 import { TREE_SEEDS, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
 import { viaBarrelLength, type Stackup } from "./stackup"
+import { analyzeImpedance, meetsTarget, parseImpedance, solveImpedance, type ImpedanceResult } from "./impedance"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
 import { bendSkews, estimateLine } from "./skew"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
@@ -134,6 +135,12 @@ export interface ResolvedBundle {
   viaDiameter: number
   viaHoleDiameter: number
   targetImpedance?: number | string
+  /**
+   * With an impedance target and a stackup: the geometry on each layer the bundle plans to use. `width` (above)
+   * is the widest of them, so pitch and clearance are planned at the wider width; each wire is narrowed to its
+   * layer's width once routed (applyLaneWidths).
+   */
+  impedance?: BundleImpedance
   /** Pad-to-pad planar length bounds per lane (tscircuit's DRC checks them). */
   minLength?: number
   maxLength?: number
@@ -146,6 +153,20 @@ export interface ResolvedBundle {
   /** For pairs: [positive, negative]. */
   polarity?: [string, string]
   warnings: string[]
+}
+
+/** A bundle's impedance target and the geometry the stackup gives for it on each layer. */
+export interface BundleImpedance {
+  /** Ω: single-ended for a bus, differential for a pair. */
+  target: number
+  /** Ω either side (from "50±5ohm"; default 10 % of the target). */
+  tolerance: number
+  kind: "single" | "differential"
+  /** "solved": widths from the stackup; "tscircuit": the width tscircuit sets meets the target on every layer, so it is kept. */
+  source: "solved" | "tscircuit"
+  /** Per layer the bundle plans to use. */
+  byLayer: Record<string, ImpedanceResult>
+  stackup: Stackup
 }
 
 interface LanePlan {
@@ -382,6 +403,15 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     const dup = names.find((n, i) => names.indexOf(n) !== i)
     if (dup !== undefined) fail("UNKNOWN_BUNDLE", b, `connection ${dup} is listed twice`)
   }
+  /**
+   * The width the traces were given (`<trace thickness>`), when it isn't just the board's default: tscircuit
+   * gives every connection the board's nominal width, which an impedance target overrides as a more specific value.
+   */
+  const setWidth = (conns: SrjConnection[]) => {
+    const w = connWidth(conns)
+    const board = srj.nominalTraceWidth ?? srj.minTraceWidth
+    return w !== undefined && Math.abs(w - board) > 1e-9 ? w : undefined
+  }
   /** The connections' own width, as tscircuit routes them (the widest, when they differ). */
   const connWidth = (conns: SrjConnection[]) => {
     const ws = conns.map((c) => c.nominalTraceWidth ?? c.width).filter((w): w is number => w !== undefined)
@@ -405,13 +435,29 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       )
     const connections = pickConns(bus.connectionNames)
     checkMembers(bus.connectionNames, 1)
-    const width =
-      fromTscircuit(
-        "pcbTraceWidth",
-        bus.traceWidth ?? connWidth(connections),
-        bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : "the traces' width",
-        cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
-      ) ?? srj.minTraceWidth
+    const allowed = bus.allowedLayers
+    if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
+      fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
+    checkVertexLayers(allowed)
+    const split = cfg.layers ? splitLayersOf(srj, cfg, b, allowed) : undefined
+    const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
+    const layer = split?.[0] ?? cfg.layer ?? firstLayer ?? preferred ?? allowed?.[0] ?? "top"
+    if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
+    const givenWidth = fromTscircuit(
+      "pcbTraceWidth",
+      bus.traceWidth ?? connWidth(connections),
+      bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : "the traces' width",
+      cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+    )
+    const impedance = bundleImpedance(srj, cfg, b, {
+      kind: "single",
+      target: declared?.targetImpedance,
+      layers: plannedLayers(srj, cfg, layer, split),
+      givenWidth: bus.traceWidth ?? setWidth(connections) ?? cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+      givenSource: bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : cfg.pcbTraceWidth !== undefined ? "the bundle config's pcbTraceWidth" : "the traces' width",
+      rules,
+    })
+    const width = impedance ? Math.max(...Object.values(impedance.byLayer).map((r) => r.width)) : givenWidth ?? srj.minTraceWidth
     widthForSpacing = width
     const declaredPitch = declared?.pcbTraceSpacing !== undefined ? parseSpacing(declared.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined
     const pitch =
@@ -421,14 +467,6 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         "the <GuidedBus> pcbTraceSpacing",
         cfg.pcbTraceSpacing !== undefined ? parseSpacing(cfg.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined,
       ) ?? parseSpacing("3w", width)
-    const allowed = bus.allowedLayers
-    if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
-      fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
-    checkVertexLayers(allowed)
-    const split = cfg.layers ? splitLayersOf(srj, cfg, b, allowed) : undefined
-    const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
-    const layer = split?.[0] ?? cfg.layer ?? firstLayer ?? preferred ?? allowed?.[0] ?? "top"
-    if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
     const skewLimit = fromTscircuit("maxLengthSkew", bus.maxLengthSkew, "the <bus> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew"))
     return {
       label: cfg.bus ?? bus.busId,
@@ -438,6 +476,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       pitch,
       ...common,
       targetImpedance: declared?.targetImpedance,
+      ...(impedance ? { impedance } : {}),
       minLength: bus.minLength,
       maxLength: bus.maxLength,
       layer,
@@ -470,11 +509,24 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     )
   const connections = pickConns(pair.connectionNames)
   checkMembers(pair.connectionNames, 2)
-  const width =
-    fromTscircuit("pcbTraceWidth", connWidth(connections) ?? srj.nominalTraceWidth, "the traces' width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth")) ??
-    srj.minTraceWidth
+  checkVertexLayers()
+  const pairLayer = cfg.layer ?? firstLayer ?? "top"
+  const theirWidth = setWidth(connections)
+  const givenWidth = fromTscircuit("pcbTraceWidth", connWidth(connections) ?? srj.nominalTraceWidth, "the traces' width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"))
+  const givenGap = fromTscircuit("pcbTraceGap", pair.traceGap, "the <differentialpair> pcbTraceGap", cfgLength(cfg.pcbTraceGap, "pcbTraceGap"))
+  const impedance = bundleImpedance(srj, cfg, b, {
+    kind: "differential",
+    target: declared?.targetDifferentialImpedance,
+    layers: plannedLayers(srj, cfg, pairLayer),
+    // A board-wide nominal width isn't a width set for this pair: the solve gives it.
+    givenWidth: theirWidth ?? cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+    givenSource: theirWidth !== undefined ? "the traces' width" : "the bundle config's pcbTraceWidth",
+    gap: givenGap,
+    rules,
+  })
+  const width = impedance ? Math.max(...Object.values(impedance.byLayer).map((r) => r.width)) : givenWidth ?? srj.minTraceWidth
   widthForSpacing = width
-  const gap = fromTscircuit("pcbTraceGap", pair.traceGap, "the <differentialpair> pcbTraceGap", cfgLength(cfg.pcbTraceGap, "pcbTraceGap"))
+  const gap = impedance ? impedance.byLayer[pairLayer]!.gap! : givenGap
   if (gap === undefined) return fail("MISSING_PAIR_GAP", b, "a pair needs a gap and none was given")
   const maxUncoupled =
     fromTscircuit(
@@ -491,14 +543,155 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     pitch: width + gap,
     ...common,
     targetImpedance: declared?.targetDifferentialImpedance,
+    ...(impedance ? { impedance } : {}),
     ...pairLengthBounds(declared, b),
-    layer: (checkVertexLayers(), cfg.layer ?? firstLayer ?? "top"),
+    layer: pairLayer,
     maxUncoupled,
     // tscircuit always sends a pair's lengthTolerance (its maxLengthSkew, 0.1 mm when unset).
     skewLimit: fromTscircuit("maxLengthSkew", pair.lengthTolerance, "the <differentialpair> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew")),
     gap,
     polarity: pair.connectionNames,
     warnings,
+  }
+}
+
+/** The copper layers a bundle plans to run on: its layer, a split's two, the guide's vertex layers and a tree's `layers`. */
+function plannedLayers(srj: SimpleRouteJsonInput, cfg: BundleConfig, layer: string, split?: [string, string]): string[] {
+  const board = copperLayers(srj.layerCount)
+  const tl = typeof cfg.tree === "object" ? cfg.tree.layers : undefined
+  const all = [layer, ...(split ?? []), ...[...(cfg.path ?? []), ...(cfg.branches ?? []).flat()].flatMap((q) => (q?.layer ? [q.layer] : [])), ...(tl === "all" ? board : tl ?? [])]
+  return [...new Set(all)].filter((l) => board.includes(l))
+}
+
+/**
+ * A bundle's geometry for its impedance target, per planned layer, from the stackup. Undefined without a target.
+ * A width tscircuit (or the config) sets is kept when it meets the target on every planned layer (zero drift);
+ * otherwise it is CONFIG_CONFLICT. A pair keeps one pitch across layers: its first layer takes tscircuit's gap
+ * (else gap = width), and the other layers solve the width at that pitch.
+ */
+function bundleImpedance(
+  srj: SimpleRouteJsonInput,
+  cfg: BundleConfig,
+  b: { label: string },
+  o: { kind: "single" | "differential"; target?: number | string; layers: string[]; givenWidth?: number; givenSource: string; gap?: number; rules: BoardRules },
+): BundleImpedance | undefined {
+  if (o.target === undefined) return undefined
+  let parsed: { target: number; tolerance?: number }
+  try {
+    parsed = parseImpedance(o.target, o.kind === "single" ? "targetImpedance" : "targetDifferentialImpedance")
+  } catch (e) {
+    return fail("CONFIG_CONFLICT", b, (e as Error).message.replace(/^guided-lanes: /, ""))
+  }
+  const { target } = parsed
+  const tolerance = parsed.tolerance ?? 0.1 * target
+  const stackup = cfg.resolvedStackup
+  const what = `${target} Ω ${o.kind === "single" ? "(targetImpedance)" : "differential (targetDifferentialImpedance)"}`
+  if (!stackup)
+    return fail(
+      "NO_STACKUP_FOR_IMPEDANCE",
+      b,
+      `the bundle has an impedance target of ${what} but the board has no stackup: give the <board> a fabricatorPreset and pass circuit in the config, or give the config a stackup`,
+    )
+  const rethrow = (e: unknown): never => {
+    if (e instanceof GuidedLanesError) fail(e.code, b, e.message.replace(/^[A-Z_]+ in bundle "[^"]*"(?: at [^:]*)?: /, "").replace(/\. Fix: .*$/, ""), e.at)
+    throw e
+  }
+  const byLayer: Record<string, ImpedanceResult> = {}
+  const layers = o.layers
+  const z = (r: ImpedanceResult) => (r.zdiff ?? r.z0).toFixed(1)
+  try {
+    if (o.givenWidth !== undefined) {
+      // Zero drift: tscircuit's width stands if it meets the target; the router doesn't override it.
+      const gap = o.kind === "differential" ? o.gap ?? o.givenWidth : undefined
+      for (const layer of layers) byLayer[layer] = analyzeImpedance({ kind: o.kind, layer, width: o.givenWidth, ...(gap !== undefined ? { gap } : {}) }, stackup)
+      const miss = layers.find((l) => !meetsTarget(byLayer[l]!, target, tolerance))
+      if (miss === undefined) return { target, tolerance, kind: o.kind, source: "tscircuit", byLayer, stackup }
+      const solved = solveImpedance({ target, kind: o.kind, layer: miss, stackup, ...(gap !== undefined ? { gap } : {}) }, o.rules)
+      return fail(
+        "CONFIG_CONFLICT",
+        b,
+        `${o.givenSource} is ${+o.givenWidth.toFixed(4)} mm, which gives ${z(byLayer[miss]!)} Ω on ${miss} (${byLayer[miss]!.model}), outside ${target} ± ${+tolerance.toFixed(2)} Ω; ` +
+          `the stackup gives ${solved.width} mm there. Remove the width and the router takes it from the stackup, or change the target`,
+      )
+    }
+    const [first, ...rest] = layers
+    let head = solveImpedance({ target, kind: o.kind, layer: first!, stackup, ...(o.gap !== undefined ? { gap: o.gap } : {}) }, o.rules)
+    // A pair free to choose its gap whose width (at gap = width) comes out under the board's minimum: the
+    // minimum width, and the gap that gives the target with it.
+    if (o.kind === "differential" && o.gap === undefined && head.width < srj.minTraceWidth - 1e-9)
+      head = solveImpedance({ target, kind: o.kind, layer: first!, stackup, width: srj.minTraceWidth }, o.rules)
+    byLayer[first!] = head
+    const pitch = head.gap !== undefined ? head.width + head.gap : undefined
+    for (const layer of rest) byLayer[layer] = solveImpedance({ target, kind: o.kind, layer, stackup, ...(pitch !== undefined ? { pitch } : {}) }, o.rules)
+  } catch (e) {
+    rethrow(e)
+  }
+  const thin = Object.values(byLayer).find((r) => r.width < srj.minTraceWidth - 1e-9)
+  if (thin)
+    fail(
+      "IMPEDANCE_UNREACHABLE",
+      b,
+      `${what} needs ${thin.width} mm traces on ${thin.layer}, under the board's minimum trace width of ${srj.minTraceWidth} mm`,
+      thin.layer,
+    )
+  return { target, tolerance, kind: o.kind, source: "solved", byLayer, stackup }
+}
+
+/**
+ * Narrow each wire of a routed bundle to its layer's impedance width. The bundle was planned at the widest
+ * layer's width (pitch exact centre to centre, clearance kept at the wider width), so a narrower wire only
+ * gains clearance. Adds each lane's per-layer geometry and the bundle's target to the report.
+ */
+export function applyLaneWidths(routed: RoutedBundle, rb: ResolvedBundle): RoutedBundle {
+  const imp = rb.impedance
+  if (!imp) return routed
+  const pairPitch = rb.kind === "pair" ? rb.pitch : undefined
+  const cache = new Map<string, ImpedanceResult | undefined>()
+  /** The geometry on a layer: the planned one, else solved there (a tap run, say), never wider than the bundle. */
+  const on = (layer: string): ImpedanceResult | undefined => {
+    if (cache.has(layer)) return cache.get(layer)
+    let r: ImpedanceResult | undefined = imp.byLayer[layer]
+    if (!r) {
+      try {
+        const s = solveImpedance({ target: imp.target, kind: imp.kind, layer, stackup: imp.stackup, ...(pairPitch !== undefined ? { pitch: pairPitch } : {}) }, rb.rules)
+        const width = Math.min(s.width, rb.width)
+        r = width === s.width ? s : analyzeImpedance({ kind: imp.kind, layer, width, ...(pairPitch !== undefined ? { gap: pairPitch - width } : {}) }, imp.stackup)
+      } catch {
+        r = undefined
+      }
+    }
+    cache.set(layer, r)
+    return r
+  }
+  const widthOn = (layer: string, w: number) => {
+    const r = on(layer)
+    return r && r.width < w ? r.width : w
+  }
+  const traces = routed.traces.map((t) => ({
+    ...t,
+    route: t.route.map((p) => (p.route_type === "wire" ? { ...p, width: widthOn((p as SrjWire).layer, (p as SrjWire).width) } : p)),
+  })) as SrjTrace[]
+  const copper = routed.copper.map((c) => (c.role === "via" ? c : { ...c, width: widthOn(c.layer, c.width) }))
+  const lanes = routed.report.lanes.map((l) => {
+    const seen: string[] = []
+    for (const c of copper) if (c.connection === l.connection && c.role !== "via" && c.role !== "extra" && !seen.includes(c.layer)) seen.push(c.layer)
+    const geo = seen.flatMap((layer) => {
+      const r = on(layer)
+      if (!r) return []
+      return [{ layer, width: r.width, ...(r.gap !== undefined ? { gap: r.gap } : {}), z0: r.z0, ...(r.zdiff !== undefined ? { zdiff: r.zdiff } : {}), model: r.model }]
+    })
+    return geo.length ? { ...l, impedance: geo } : l
+  })
+  const layers = Object.values(imp.byLayer)
+  return {
+    ...routed,
+    traces,
+    copper,
+    report: {
+      ...routed.report,
+      lanes,
+      impedance: { target: imp.target, tolerance: imp.tolerance, kind: imp.kind, source: imp.source, layers },
+    },
   }
 }
 

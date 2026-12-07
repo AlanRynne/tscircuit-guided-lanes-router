@@ -48,6 +48,10 @@ export interface ImpedanceInput {
   gap?: number
   /** A pair without a fixed gap: the gap as a multiple of the width (default 1, s = w). */
   gapRatio?: number
+  /** A pair whose centre-to-centre pitch is fixed (a layer change keeps the pitch): gap = pitch − width. */
+  pitch?: number
+  /** A pair whose width is fixed (the board's minimum, say): only the gap is solved. */
+  width?: number
 }
 
 export interface ImpedanceResult extends LineGeometry {
@@ -163,7 +167,8 @@ const kRatio = (k: number) => ellipK(Math.sqrt(1 - k * k)) / ellipK(k)
 function cohnAir(w: number, s: number, b: number) {
   const tw = Math.tanh((Math.PI * w) / (2 * b))
   const tws = Math.tanh((Math.PI * (w + s)) / (2 * b))
-  const single = 30 * Math.PI * kRatio(1 / Math.cosh((Math.PI * w) / (2 * b)))
+  // Single strip: K(k)/K(k') with k = sech(πw/2b), which is K(k')/K(k) at k = tanh(πw/2b).
+  const single = 30 * Math.PI * kRatio(tw)
   return { single, even: 30 * Math.PI * kRatio(tw * tws), odd: 30 * Math.PI * kRatio(tw / tws) }
 }
 
@@ -311,23 +316,37 @@ export function solveImpedance(input: ImpedanceInput, rules: BoardRules): Impeda
   if (!(target > 0)) throw new Error(`guided-lanes: impedance target ${target} must be above zero`)
   const env = environment(layer, stackup)
   const minGap = rules.traceToTrace
-  const gapAt = (w: number) => input.gap ?? Math.max(minGap, (input.gapRatio ?? 1) * w)
+  if (kind === "differential" && input.width !== undefined) {
+    // Zdiff rises with the gap.
+    const w = input.width
+    const g = bisect((s) => -pair(w, s, env).zdiff, -target, minGap, 20)
+    if (g === undefined)
+      throw new GuidedLanesError(
+        "IMPEDANCE_UNREACHABLE",
+        "(impedance)",
+        `${target} Ω differential isn't reachable on ${layer} (${env.model}) with ${w} mm traces: gaps from ${minGap} to 20 mm give ${pair(w, minGap, env).zdiff.toFixed(1)} to ${pair(w, 20, env).zdiff.toFixed(1)} Ω`,
+        layer,
+      )
+    return analyzeImpedance({ kind, layer, width: w, gap: Math.round(g * 1e4) / 1e4 }, stackup)
+  }
+  const gapAt = (w: number) => (input.pitch !== undefined ? input.pitch - w : input.gap ?? Math.max(minGap, (input.gapRatio ?? 1) * w))
   const f = kind === "single" ? (w: number) => single(w, env).z0 : (w: number) => pair(w, gapAt(w), env).zdiff
-  const w = bisect(f, target, 0.01, 20)
+  const hi = kind === "differential" && input.pitch !== undefined ? Math.min(20, input.pitch - minGap) : 20
+  const w = hi > 0.01 ? bisect(f, target, 0.01, hi) : undefined
   if (w === undefined) {
-    const lo = f(0.01)
-    const hi = f(20)
+    const zMax = f(0.01)
+    const zMin = f(Math.max(hi, 0.0101))
     throw new GuidedLanesError(
       "IMPEDANCE_UNREACHABLE",
       "(impedance)",
-      `${target} Ω ${kind === "single" ? "single-ended" : "differential"} isn't reachable on ${layer} (${env.model}): widths from 0.01 to 20 mm give ${hi.toFixed(1)} to ${lo.toFixed(1)} Ω` +
-        (input.gap !== undefined ? ` at a gap of ${input.gap} mm` : ""),
+      `${target} Ω ${kind === "single" ? "single-ended" : "differential"} isn't reachable on ${layer} (${env.model}): widths from 0.01 to ${+Math.max(hi, 0.01).toFixed(4)} mm give ${zMin.toFixed(1)} to ${zMax.toFixed(1)} Ω` +
+        (input.pitch !== undefined ? ` at a pitch of ${input.pitch} mm` : input.gap !== undefined ? ` at a gap of ${input.gap} mm` : ""),
       layer,
     )
   }
   // Round to 0.1 µm so routed geometry is stable.
   const width = Math.round(w * 1e4) / 1e4
-  return analyzeImpedance({ kind, layer, width, ...(kind === "differential" ? { gap: Math.round(gapAt(width) * 1e4) / 1e4 } : {}) }, stackup)
+  return analyzeImpedance({ kind, layer, width, ...(kind === "differential" ? { gap: input.pitch !== undefined ? input.pitch - width : Math.round(gapAt(width) * 1e4) / 1e4 } : {}) }, stackup)
 }
 
 /** Whether a geometry's impedance meets a target: within tolerance (default 10 %), widened by the formula's accuracy. */
