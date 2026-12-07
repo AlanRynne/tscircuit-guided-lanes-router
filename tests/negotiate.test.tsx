@@ -175,7 +175,10 @@ describe("order-insensitivity: every fixture with two bundles or more routes the
       const fwd = await renderWithLanes(f.board, f.bundles, f.options)
       const rev = await renderWithLanes(f.board, [...f.bundles].reverse(), f.options)
       expect(sig(rev)).toBe(sig(fwd))
-      expect(rev.errors.map((e) => e.message).sort()).toEqual(fwd.errors.map((e) => e.message).sort())
+      // A board that fails falls back to config order, so its error names the first listed bundle that fails: the
+      // same error, possibly for another bundle.
+      const codes = (r: RenderResult) => r.errors.map((e) => String(e.message).replace(/ in bundle "[^"]*"/, "").split(":")[0]).sort()
+      expect(codes(rev)).toEqual(codes(fwd))
     })
   }
 })

@@ -250,6 +250,20 @@ export interface BundleConfig {
    * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
    */
   tune?: boolean
+  /**
+   * What the bundle's lanes are matched by (Phase 4 R). `"length"` (default): planar length, as tscircuit's
+   * DRC measures it. `"delay"`: propagation delay, each segment's length times its layer's delay per mm
+   * (from the stackup's Dk) plus via barrels, so a lane that runs further on a slow inner layer counts as
+   * longer. Needs a stackup with Dk. Tuning then aims at `maxDelaySkew`; tscircuit's planar checks
+   * (maxLengthSkew, min/max length) still run.
+   */
+  match?: "length" | "delay"
+  /**
+   * With `match: "delay"`: the most the lanes' delays may differ, a time ("2ps", "0.002ns"; a bare number is
+   * ps). tscircuit has no delay rules, so this is ours. Unset: the bundle's maxLengthSkew at its own layer's
+   * delay per mm.
+   */
+  maxDelaySkew?: number | string
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -262,6 +276,8 @@ export interface BundleConfig {
   declared?: DeclaredRules
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
   pairIndex?: number
+  /** The phase's stackup (tscircuit's, else the config's), set by the router for impedance targets. Not for direct use. */
+  resolvedStackup?: Stackup
 }
 
 /** The props a `<GuidedBus>` or `<GuidedPair>` declares that tscircuit doesn't send to a routing phase. */
@@ -272,9 +288,9 @@ export interface DeclaredRules {
   pcbTraceSpacing?: Length
   /** Least centre-to-centre spacing to traces outside the bundle, a length or a width multiple ("4w", of the wider trace). */
   pcbSpacingToOtherSignals?: Length
-  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Reported; not yet routed for. */
+  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Width comes from the stackup (see BundleImpedanceReport). */
   targetImpedance?: number | string
-  /** Pair differential impedance target, as written. Reported; not yet routed for. */
+  /** Pair differential impedance target, as written. Width and gap come from the stackup (see BundleImpedanceReport). */
   targetDifferentialImpedance?: number | string
   /** Pairs: length bounds as written (tscircuit doesn't send a pair's to the phase). Plain lengths only. */
   minLength?: number | string
@@ -428,6 +444,36 @@ export interface LaneReport {
   viaLength?: number
   /** Split bundles (`layers`): the layer the lane runs on along the guide. */
   layer?: string
+  /** With a stackup that gives Dk: the lane's propagation delay pad to pad (ps), segments by layer plus via barrels (src/delay.ts). */
+  delay?: number
+  /** With an impedance target: the lane's geometry on each layer it runs on, in order of first use, and what the formula gives there. */
+  impedance?: LaneImpedance[]
+}
+
+/** A lane's geometry on one layer and its impedance there (src/impedance.ts). */
+export interface LaneImpedance {
+  layer: string
+  width: number
+  /** Pairs: edge-to-edge gap. */
+  gap?: number
+  /** Single-ended Z0 (Ω). */
+  z0: number
+  /** Pairs: differential impedance (Ω). */
+  zdiff?: number
+  model: "microstrip" | "stripline" | "embedded-microstrip"
+}
+
+/** A bundle's impedance target and the geometry the stackup gave for it. */
+export interface BundleImpedanceReport {
+  /** Ω: single-ended for a bus, differential for a pair. */
+  target: number
+  /** Ω either side. */
+  tolerance: number
+  kind: "single" | "differential"
+  /** "solved": from the stackup; "tscircuit": the width tscircuit sets met the target, so it was kept. */
+  source: "solved" | "tscircuit"
+  /** Per planned layer: width, gap, z0/zdiff, εeff, model and the formula's stated accuracy. */
+  layers: import("./impedance").ImpedanceResult[]
 }
 
 /** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
@@ -474,7 +520,20 @@ export interface BundleReport {
    * Absent for trees and straight paths.
    */
   bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
-  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
+  tuning?: {
+    /** "ps" when the bundle matches by delay (`window` and `need` are then times); else "mm". */
+    unit?: "mm" | "ps"
+    window?: [number, number]
+    /** `added` is planar length (mm) in either unit; `delayAdded` the delay it adds (ps), when matching by delay. */
+    lanes: { connection: string; added: number; delayAdded?: number }[]
+    shortfall?: { connection: string; need: number; reason: string }[]
+  }
+  /** `"delay"` when the bundle matches by delay (`match: "delay"`); absent for length. */
+  match?: "delay"
+  /** With lane delays: longest minus shortest (ps). */
+  delaySkew?: number
+  /** With `match: "delay"`: the delay skew limit the bundle was tuned to (ps). */
+  maxDelaySkew?: number
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */
@@ -504,6 +563,8 @@ export interface BundleReport {
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
+  /** With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest. */
+  impedance?: BundleImpedanceReport
 }
 
 export interface NegotiationReport {

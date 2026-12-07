@@ -7,7 +7,7 @@ import { errorCodes, interfaceDocs } from "./docsgen"
 import { fixtureGroups, mixerEntries } from "./entries"
 import { charts } from "./charts"
 import { featuresPage } from "./features"
-import { BENCH_BOARDS, TARGETS, benchmark, type Bench } from "./bench"
+import { BENCH_BOARDS, TARGETS, benchmark, type Bench, type BenchRow } from "./bench"
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8")
 
@@ -240,6 +240,33 @@ function summaryStats(site: Site) {
 
 /* ---------------- Benchmark ---------------- */
 
+/**
+ * Phase 4's measures per board: each match group's spread against its tolerance, and each impedance-controlled
+ * lane's copper per layer against the stackup's solve. Only boards whose report carries them.
+ */
+function siTables(boards: BenchRow[]): string {
+  const ok = (v: boolean) => (v ? `<span class="badge ok">pass</span>` : `<span class="badge warn">fail</span>`)
+  const groups = boards.flatMap((r) =>
+    (r.matchGroups ?? []).map(
+      (m) => `<tr><th scope="row">${esc(r.board)}</th><td>${esc(m.name ?? m.members.slice(0, 3).join(", "))}</td><td class="num">${m.members.length}</td><td class="num">${m.target === undefined ? "–" : fmt(m.target, 2)}</td><td class="num">${fmt(m.spread, 3)}</td><td class="num">${fmt(m.tolerance, 3)}</td><td>${ok(m.pass)}</td></tr>`,
+    ),
+  )
+  const lanes = boards.flatMap((r) =>
+    (r.impedance ?? []).flatMap((l) =>
+      l.layers.map((at) => {
+        const s = at.solved
+        const z = l.kind === "differential" ? s?.zdiff : s?.z0
+        return `<tr><th scope="row">${esc(r.board)}</th><td>${esc(l.bundle)} ${esc(l.name)}</td><td>${esc(at.layer)}</td><td>${esc(String(l.target))}</td><td class="num">${fmt(at.width, 3)}${at.gap === undefined ? "" : ` / ${fmt(at.gap, 3)}`}</td><td class="num">${s && !s.error ? `${fmt(s.width, 3)}${s.gap === undefined ? "" : ` / ${fmt(s.gap, 3)}`}` : "–"}</td><td class="num">${z === undefined ? "–" : `${fmt(z, 1)} Ω`}</td><td>${esc(s?.model ?? (s?.error ? "solve failed" : "not solved yet"))}</td></tr>`
+      }),
+    ),
+  )
+  if (!groups.length && !lanes.length) return ""
+  return `<h2 id="signal-integrity">Match groups and impedance</h2>
+<p>Phase 4's measures. A match group passes when its lines' spread (longest minus shortest, planar, as tscircuit's DRC measures it) is within its tolerance. An impedance-controlled lane passes when its copper on each layer has the width (and, for a pair, the gap) the board's stackup gives for its target.</p>
+${groups.length ? `<div class="table-wrap"><table><thead><tr><th>Board</th><th>Group</th><th>Lines</th><th>Target (mm)</th><th>Spread (mm)</th><th>Tolerance (mm)</th><th></th></tr></thead><tbody>${groups.join("")}</tbody></table></div>` : ""}
+${lanes.length ? `<div class="table-wrap"><table><thead><tr><th>Board</th><th>Lane</th><th>Layer</th><th>Target</th><th>Width / gap (mm)</th><th>Stackup gives (mm)</th><th>Impedance</th><th>Model</th></tr></thead><tbody>${lanes.join("")}</tbody></table></div>` : ""}`
+}
+
 function bench(site: Site) {
   const b = benchmark(site.results)
   const basePath = join(ROOT, "bench/baseline.json")
@@ -269,11 +296,12 @@ function bench(site: Site) {
 <h1>Benchmark</h1>
 <p class="lede">The plan's benchmark: ${BENCH_BOARDS.length} boards (the mixer boards, the keyboards, the fanout boards, the hand-off board and the crossing-buses board), measured against tscircuit's default router on the same lines. Each phase of the plan starts when the gate before it passes.</p>
 <ul>${gates}</ul>
-<p>Targets: every line routed (or a named error), DRC 0, total length within ${Math.round((TARGETS.lengthRatio - 1) * 100)}% of the default router where it routes every line, detour at most ${TARGETS.detour} on the worst line, no more bends than the default router, and 32 lines in under 10 s (90 lines under 60 s). Phase 1's gate is completion and DRC on every board on this site; Phase 2's is the length and detour targets; Phase 3's is completion and DRC 0 on every benchmark board, the crossing-buses board (CROSS-2L) included, with no more than one via row per layer change on a bundle's guide.</p>
+<p>Targets: every line routed (or a named error), DRC 0, total length within ${Math.round((TARGETS.lengthRatio - 1) * 100)}% of the default router where it routes every line, detour at most ${TARGETS.detour} on the worst line, no more bends than the default router, and 32 lines in under 10 s (90 lines under 60 s). Phase 1's gate is completion and DRC on every board on this site; Phase 2's is the length and detour targets; Phase 3's is completion and DRC 0 on every benchmark board, the crossing-buses board (CROSS-2L) included, with no more than one via row per layer change on a bundle's guide. Phase 4's is the memory-bus board (MEM32) and the USB/Ethernet board (USB-ETH-4L) complete with DRC 0, every match group on them within its tolerance, and every impedance-controlled lane at the width and gap the stackup gives for its target; <code>bun run bench</code> renders those two boards for it before they join this table.</p>
 <p>Measured at ${esc(b.commit)} with ${Object.entries(b.versions).map(([k, v]) => `<code>${esc(k)}</code> ${esc(v)}`).join(", ")}. The default router's numbers move when tscircuit's router changes, so the versions are stored with every result. ${base ? `The committed baseline (<a href="${blob("bench/baseline.json")}"><code>bench/baseline.json</code></a>) is from ${esc(base.commit)}; where a number moved since, the baseline is shown in brackets.` : ""} Rerun with <code>bun run bench</code>.</p>
 <div class="table-wrap"><table>
 <thead><tr><th>Board</th><th>Routed</th><th>DRC</th><th>Length (mm)</th><th>Default (mm)</th><th>Ratio ≤ ${TARGETS.lengthRatio}</th><th>Detour ≤ ${TARGETS.detour}</th><th>Bends / default</th><th>Vias / default</th><th>Via rows / layer changes</th><th>Time (ms)</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
+${siTables([...b.boards, ...(b.phase4 ?? [])])}
 ${b.gates.filter((g) => !g.pass).map((g) => `<h2 id="gate-${g.phase}">What the phase ${g.phase} gate still needs</h2><ul>${g.failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`).join("\n")}`
   site.write("benchmark.html", layout({ file: "benchmark.html", title: "Benchmark", body }))
 }
