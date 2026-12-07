@@ -453,7 +453,6 @@ function buildGrid(P: TreeProblem) {
     for (let iy = lowerBound(ys, Z.minY); iy < ny && ys[iy]! <= Z.maxY; iy++)
       for (let ix = lowerBound(xs, Z.minX); ix < nx && xs[ix]! <= Z.maxX; ix++) inEndZone[at(ix, iy)] = 1
   }
-  const fits = (id: number, lines: number) => room[id]! >= hw(lines) + clr - 1e-9
 
   // Guide discount, per node and direction (both ways along an edge).
   const guideFac = new Float32Array(n * 8).fill(1)
