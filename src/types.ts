@@ -134,8 +134,27 @@ export interface BundleConfig {
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
   order?: "auto" | string[]
-  /** Length of the centerline's 45° cut at each 90° bend. Default 0.83·d_max + L_min. */
+  /**
+   * Length of the centerline's cut at each corner over 45° (a 90° bend becomes two 45° turns; with
+   * `geometry: "any-angle"`, a turn of θ becomes two of θ/2). Default 0.83·d_max + L_min.
+   */
   cornerLength?: Length
+  /**
+   * Directions the path may run in. "45" (default): multiples of 45°. "any-angle": any direction; a
+   * turn may still be at most 90°. Lanes are exact offsets either way, so pitch stays exact.
+   */
+  geometry?: "45" | "any-angle"
+  /**
+   * How corners are drawn. "chamfer" (default): cut, as `cornerLength` says. "arc": every corner of the
+   * path becomes concentric arcs (one per lane), emitted as short straight chords, since Circuit JSON
+   * traces have no arcs. Arc chords are exempt from the minimum segment length. Branch corners and the
+   * corners where a branch merges stay cut.
+   */
+  corners?: "chamfer" | "arc"
+  /** `corners: "arc"`: the centerline's radius. Default d_max + max(3·width, L_min), so the innermost lane's radius is max(3·width, L_min). */
+  cornerRadius?: Length
+  /** `corners: "arc"`: the most any lane's chords may stray from its true arc. Default 0.01 mm. */
+  maxChordError?: Length
   /** Not implemented in v1: setting it to true is rejected. */
   guardLanes?: boolean
   /**
@@ -248,7 +267,7 @@ export type RelaxConfig = boolean | RelaxOptions
 export interface RelaxOptions {
   /** How hard the relaxed guide is pulled back to the drawn one: 0 is free (taut), higher stays nearer. Default 0. */
   guideStiffness?: number
-  /** "45" (default) snaps the relaxed guide back to 45° runs. "any-angle" keeps its angles; stage 1 refuses those until any-angle routing lands, so the bundle backs off to stage 1. */
+  /** "45" snaps the relaxed guide back to 45° runs; "any-angle" keeps its angles, and the recheck routes it with `geometry: "any-angle"`. Default: the bundle's own `geometry` ("45" unless set). */
   geometry?: "45" | "any-angle"
   /** Iteration cap for the relaxer. Default 200. */
   maxIterations?: number
@@ -354,6 +373,8 @@ export interface BundleReport {
   width: number
   pitch: number
   cornerLength: number
+  /** With `corners: "arc"`: the centerline radius used at every corner (mm). */
+  cornerRadius?: number
   lanes: LaneReport[]
   /** Longest minus shortest lane, pad to pad (stubs included). */
   skew: number
@@ -376,7 +397,7 @@ export interface BundleReport {
   tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
-  /** Corners (turns over 1°) summed over all lines. */
+  /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */
   bends: number
   /** Length of the longest single line. */
   longestLine: number

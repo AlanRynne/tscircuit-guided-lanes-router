@@ -55,7 +55,8 @@ export interface PipelineOptions {
 
 export interface ResolvedRelaxOptions {
   guideStiffness: number
-  geometry: "45" | "any-angle"
+  /** Unset: the bundle's own `geometry`. */
+  geometry?: "45" | "any-angle"
   maxIterations: number
 }
 
@@ -71,7 +72,7 @@ export function relaxOptions(own: RelaxConfig | undefined, phase: RelaxConfig | 
   if (o.guideStiffness !== undefined && !(Number.isFinite(o.guideStiffness) && o.guideStiffness >= 0)) bad(`guideStiffness must be a number ≥ 0`)
   if (o.geometry !== undefined && o.geometry !== "45" && o.geometry !== "any-angle") bad(`geometry must be "45" or "any-angle"`)
   if (o.maxIterations !== undefined && !(Number.isInteger(o.maxIterations) && o.maxIterations > 0)) bad(`maxIterations must be a whole number above 0`)
-  return { guideStiffness: o.guideStiffness ?? 0, geometry: o.geometry ?? "45", maxIterations: o.maxIterations ?? 200 }
+  return { guideStiffness: o.guideStiffness ?? 0, geometry: o.geometry, maxIterations: o.maxIterations ?? 200 }
 }
 
 /** Stiffnesses the back-off tries, pulling the guide back towards stage 1's (lowest that rechecks wins). */
@@ -86,6 +87,10 @@ const PIN_REACH = 1.5
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
   const stage1 = routeBundle(ctx, cfg, index)
   if (!relax) return stage1
+  // A relaxed guide that keeps its angles is routed with geometry: "any-angle" (a 45° one routes either way).
+  const geometry = relax.geometry ?? cfg.geometry ?? "45"
+  if (geometry === "any-angle") cfg = { ...cfg, geometry }
+  relax = { ...relax, geometry }
   const relaxFn = opts.relax ?? relaxTree
   const tuneFn = opts.tune ?? identityTune
   const before = { length: stage1.report.totalLength, bends: stage1.report.bends }
@@ -185,12 +190,12 @@ interface Stage1Guide {
 /** The guide stage 1 routed on: the plan's tree, or the drawn path and branches after cleanPath. */
 function stage1Guide(cfg: BundleConfig, stage1: RoutedBundle, rb: ResolvedBundle): Stage1Guide | { skip: string } {
   if (stage1.tree) {
-    const drawn = { path: cfg.path ? cleanPath(cfg.path, rb) : stage1.tree.path, branches: (cfg.branches ?? []).map((b) => cleanPath(b, rb)) }
+    const drawn = { path: cfg.path ? cleanPath(cfg.path, rb, cfg.geometry) : stage1.tree.path, branches: (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry)) }
     return { path: stage1.tree.path.map(xy), branches: stage1.tree.branches.map((b) => b.map(xy)), taps: [], drawn }
   }
   if (!cfg.path) return { skip: "no path drawn: stage 1 ran straight between the pad groups, which is already taut" }
-  const path = cleanPath(cfg.path, rb)
-  const branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
+  const path = cleanPath(cfg.path, rb, cfg.geometry)
+  const branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry))
   if (path.length < 3 && !branches.length) return { skip: "the path is one straight: nothing to relax" }
   return { path, branches, taps: [], drawn: { path, branches } }
 }
@@ -307,7 +312,7 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     outline: rb.rules.outline,
     boardEdge: rb.rules.boardEdge,
     guide: { path: guide.drawn.path, branches: guide.drawn.branches, stiffness: opts.guideStiffness },
-    geometry: opts.geometry,
+    geometry: opts.geometry ?? cfg.geometry ?? "45",
     // Every straight of the guide must stay long enough for the innermost lane after two 45° turns, as stage 1's
     // corner cut is: a shorter one leaves a lane segment under the minimum (SEGMENT_TOO_SHORT on the recheck).
     minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.connections.length - 1) * rb.pitch) / 2, rb.width),

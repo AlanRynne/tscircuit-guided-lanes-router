@@ -52,6 +52,16 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     extra: (s) => reportLine(s, "D3"),
   },
   {
+    id: "corners",
+    title: "Any angle and arc corners",
+    text: `<code>geometry: "any-angle"</code> lets the path run in any direction (a turn is still at most 90°; a turn over 45° is cut into two halves). <code>corners: "arc"</code> rounds every corner into concentric arcs, one per lane, so the pitch stays exact through the bend; Circuit JSON has no arcs, so each is drawn as short chords within <code>maxChordError</code> (0.01 mm) of the true arc. tscircuit warns about long runs off the 45° grid (a style warning, not a DRC error).`,
+    snippet: `{ bus: "BUS", geometry: "any-angle", corners: "arc",
+  path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 11.55 }, { x: 25, y: 11.55 }] }`,
+    shots: [["G14", ["guided", "default"]], ["G13", ["guided", "default"]]],
+    docs: [["corners-and-angles", "Corners and angles"]],
+    extra: (s) => reportLine(s, "G14"),
+  },
+  {
     id: "tuning",
     title: "Length tuning: bus skew and length bounds",
     text: `When the lanes as routed break a length rule as tscircuit's DRC checks it (<code>maxLengthSkew</code>, <code>lengthMatchTo</code>, <code>minLength</code>/<code>maxLength</code>/<code>targetLength</code>), the short lanes get 45° meanders in their stubs, within <code>maxUncoupled</code>, until every lane lands in the window. A route that already meets the rules is never touched. <a href="examples.html#T1">T1</a>: a tapped bus at 1.32 mm skew brought under its 0.5 mm limit. A skew no stub can absorb still fails with <code>SKEW_EXCEEDED</code> and says which lane fell short (<a href="examples.html#E9">E9</a>); opposite bends cancel, and the report's <code>bendSkew</code> shows what each bend adds.`,

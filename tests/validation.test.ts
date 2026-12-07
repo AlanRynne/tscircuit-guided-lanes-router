@@ -46,6 +46,8 @@ const cases: [string, () => SimpleRouteJsonInput, BundleConfig, string][] = [
   ["bus naming a missing connection", () => board(["a", "b"], ["a", "zz"]), cfg(), "UNKNOWN_BUNDLE"],
   ["unknown bus", board, cfg({ bus: "NOPE" }), "UNKNOWN_BUNDLE"],
   ["bus and pair together", board, cfg({ pair: 0 }), "UNKNOWN_BUNDLE"],
+  ["unknown geometry", board, cfg({ geometry: "curvy" as any }), "UNKNOWN_BUNDLE"],
+  ["unknown corners", board, cfg({ corners: "round" as any }), "UNKNOWN_BUNDLE"],
 ]
 
 describe("config validation", () => {
@@ -78,6 +80,8 @@ const lengthFields: [field: string, make: (v: any) => BundleConfig][] = [
   ["pcbTraceSpacing", (v) => cfg({ pcbTraceSpacing: v })],
   ["maxLengthSkew", (v) => cfg({ maxLengthSkew: v })],
   ["cornerLength", (v) => cfg({ cornerLength: v })],
+  ["cornerRadius", (v) => cfg({ cornerRadius: v })],
+  ["maxChordError", (v) => cfg({ maxChordError: v })],
   ["tree.gridStep", (v) => tree({ gridStep: v })],
   ["tree.bendCost", (v) => tree({ bendCost: v })],
   ["tree.viaCost", (v) => tree({ viaCost: v })],

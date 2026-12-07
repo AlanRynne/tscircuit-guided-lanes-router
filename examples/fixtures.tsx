@@ -12,6 +12,9 @@ import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, 
  */
 
 const straight = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
+const COS30 = Math.cos(Math.PI / 6)
+const SIN30 = 0.5
+const TAN30 = Math.tan(Math.PI / 6)
 
 export const geometryFixtures: Fixture[] = [
   { id: "G1", title: "Straight: 8 lanes, 2-point path", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8 }) },
@@ -77,6 +80,31 @@ export const geometryFixtures: Fixture[] = [
     board: busBoard({ n: 4, dx: 30, map: (k) => 5 - k, extra: [] }),
   },
   { id: "G10", title: "Default path: none given", bundles: [{ bus: "BUS" }], board: busBoard({ n: 8 }) },
+  // geometry: "any-angle" and corners: "arc" (README: Corners and angles).
+  {
+    id: "G11",
+    title: "Any angle: a 30° bend",
+    bundles: [{ bus: "BUS", geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 20 * COS30, y: 20 * SIN30 }] }],
+    board: busBoard({ n: 4, xB: 25 * COS30, y1: 25 * SIN30, rotB: 30, h: 50 }),
+  },
+  {
+    id: "G12",
+    title: "Any angle: a 60° turn, cut into two 30° turns",
+    bundles: [{ bus: "BUS", geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 15 * SIN30, y: 15 * COS30 }] }],
+    board: busBoard({ n: 4, xB: 20 * SIN30, y1: 20 * COS30, rotB: 60, h: 50 }),
+  },
+  {
+    id: "G13",
+    title: "Arc corners: a 90° bend",
+    bundles: [{ bus: "BUS", corners: "arc", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
+  {
+    id: "G14",
+    title: "Any angle with arc corners: a 30° S-bend",
+    bundles: [{ bus: "BUS", geometry: "any-angle", corners: "arc", path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 20 * TAN30 }, { x: 25, y: 20 * TAN30 }] }],
+    board: busBoard({ n: 8, y1: 20 * TAN30, h: 50 }),
+  },
 ]
 
 // G9's start header sits beside the path, turned 90°.
@@ -171,6 +199,13 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     bundles: [{ bus: "NOPE", path: straight }],
     board: busBoard({ n: 4 }),
   },
+  {
+    id: "E11",
+    title: "Arc corner radius tighter than the bundle is wide",
+    expect: "SEGMENT_TOO_SHORT",
+    bundles: [{ bus: "BUS", corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
 ]
 
 const pairStraight = [{ x: -15, y: 0 }, { x: 15, y: 0 }]
@@ -199,6 +234,12 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
     title: "Opposite bends (S-bend)",
     bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 8 } }),
+  },
+  {
+    id: "D7",
+    title: "Arc corner, tight limit: bumps on the straight after the arc",
+    bundles: [{ pair: "USB", corners: "arc", path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 12 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: -5, y: 16, rotation: 90 }, skew: "0.1mm" }),
   },
   {
     id: "D5",

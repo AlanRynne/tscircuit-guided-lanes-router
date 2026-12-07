@@ -25,6 +25,10 @@ import {
   snap45,
   sub,
   turnDeg,
+  arcCorners,
+  norm,
+  isArcChord,
+  type CornerArc,
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
@@ -66,6 +70,8 @@ const SKEW_AIM = 0.5
 
 export const minSegmentLength = (width: number) => Math.max(1.5 * width, 0.2)
 export const laneOffset = (i: number, n: number, pitch: number) => (i - (n - 1) / 2) * pitch
+/** `corners: "arc"`: the default most a lane's chords may stray from its true arc, in mm. */
+export const DEFAULT_MAX_CHORD_ERROR = 0.01
 export const defaultCornerLength = (dMax: number, width: number) =>
   2 * TAN_22_5 * dMax + minSegmentLength(width)
 
@@ -237,6 +243,10 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   length(cfg.clearance, "clearance", "nonneg")
   length(cfg.maxLengthSkew, "maxLengthSkew", "nonneg")
   length(cfg.cornerLength, "cornerLength", "positive")
+  length(cfg.cornerRadius, "cornerRadius", "positive")
+  length(cfg.maxChordError, "maxChordError", "positive")
+  if (cfg.geometry !== undefined && cfg.geometry !== "45" && cfg.geometry !== "any-angle") bad(`geometry must be "45" or "any-angle", got ${JSON.stringify(cfg.geometry)}`)
+  if (cfg.corners !== undefined && cfg.corners !== "chamfer" && cfg.corners !== "arc") bad(`corners must be "chamfer" or "arc", got ${JSON.stringify(cfg.corners)}`)
   // Spacing is a length or a multiple of the trace width ("3w"); check it against a unit width.
   if (cfg.pcbTraceSpacing !== undefined) {
     const sp = cfg.pcbTraceSpacing
@@ -485,10 +495,10 @@ function pinLabel(srj: SimpleRouteJsonInput, pad: Pad): string {
 /* Step 2: clean the path                                              */
 /* ------------------------------------------------------------------ */
 
-export function cleanPath(path: Pt[], b: { label: string }): Pt[] {
+export function cleanPath(path: Pt[], b: { label: string }, geometry: "45" | "any-angle" = "45"): Pt[] {
   const pts = removeCollinear(path)
   if (pts.length < 2) fail("UNSUPPORTED_ANGLE", b, "the path needs two distinct points")
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = 0; geometry === "45" && i < pts.length - 1; i++) {
     const d = dir(pts[i]!, pts[i + 1]!)
     if (!isMultipleOf45(d))
       fail("UNSUPPORTED_ANGLE", b, `segment runs at ${angleDeg(d).toFixed(2)}°, not a multiple of 45°`, `path segment ${i}`)
@@ -527,15 +537,20 @@ export function orderAtEnd(pads: { key: string; pos: Pt }[], S: Pt, u: Pt, tieTo
 /* Step 5: cut the corners                                             */
 /* ------------------------------------------------------------------ */
 
-/** Replace every 90° turn with two 45° turns joined by a cut of length `c0`. */
+/**
+ * Replace every turn over 45° with two turns of half the angle joined by a cut of length `c0`: a 90°
+ * turn becomes two 45° turns. On a 45° path that is every 90° turn; turns of 45° or less stay sharp.
+ */
 export function chamferPath(pts: Pt[], c0: number, b: { label: string }): Pt[] {
-  const a = c0 / Math.SQRT2
   const out: Pt[] = [pts[0]!]
   const used: number[] = new Array(pts.length - 1).fill(0)
   for (let i = 1; i < pts.length - 1; i++) {
     const din = dir(pts[i - 1]!, pts[i]!)
     const dout = dir(pts[i]!, pts[i + 1]!)
-    if (Math.abs(Math.abs(turnDeg(din, dout)) - 90) < 1e-6) {
+    const turn = Math.abs(turnDeg(din, dout))
+    if (turn > 45 + 1e-6) {
+      // The cut joins two points a back and a on: |din + dout| = 2·cos(θ/2), so a = c0 / (2·cos(θ/2)).
+      const a = Math.abs(turn - 90) < 1e-6 ? c0 / Math.SQRT2 : c0 / (2 * Math.cos((turn * Math.PI) / 360))
       used[i - 1]! += a
       used[i]! += a
       out.push(sub(pts[i]!, mul(din, a)), add(pts[i]!, mul(dout, a)))
@@ -577,7 +592,7 @@ export function offsetPolyline(pts: Pt[], d: number): Pt[] {
  * Direction a pad is left by: its long axis, else the normal of its pad row. The sign points along
  * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
  */
-export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }): Pt {
+export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false): Pt {
   const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
   let e: Pt | undefined
   const s = pad.shape
@@ -619,11 +634,17 @@ export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: 
   }
   if (!e) {
     const tw = sub(towards, pad.pos)
-    e = len(tw) < 1e-3 ? u : snap45(tw)
+    e = len(tw) < 1e-3 ? u : anyAngle ? norm(tw) : snap45(tw)
   }
+  // With geometry: "any-angle", a pad turned off the 45° grid is left along its own axis.
+  if (anyAngle && !isMultipleOf45(e, 1)) return e
   if (!isMultipleOf45(e, 1)) ambiguous(`the pad exits at ${angleDeg(e).toFixed(1)}°, not a multiple of 45°`)
   return snap45(e)
 }
+
+/** Corner cuts of the lanes: a cut of c on the centerline is c - 2·tan(θ/4)·d on a lane d inside a turn of θ. */
+export const innerCutFactor = (turnDeg: number) =>
+  Math.abs(Math.abs(turnDeg) - 90) < 1e-6 ? 2 * TAN_22_5 : 2 * Math.tan((Math.abs(turnDeg) * Math.PI) / 720)
 
 /**
  * Leave the pad along `e`, then one 45° jog onto the lane line through S along u.
@@ -636,7 +657,22 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
   const toward = -Math.sign(qLat)
   const eLat = Math.sign(Math.round(dot(e, n) * 1e6))
   let pts: Pt[]
-  if (c > 0.99) {
+  if (!isMultipleOf45(u) || !isMultipleOf45(e)) {
+    // Any-angle lane or pad: leave along e, stopping at the lane line
+    // if e reaches it first, then one jog at 45° to the lane onto it.
+    if (c < -0.01) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad faces away from the path", at)
+    const rate = dot(e, n)
+    let a = exitLen
+    if (Math.abs(qLat) > 1e-4 && rate * qLat < -1e-9) a = Math.min(a, Math.abs(qLat / rate))
+    const A = add(Q, mul(e, a))
+    const lat = qLat + a * rate
+    if (Math.abs(lat) < 1e-6) pts = [Q, A]
+    else {
+      const g = norm(add(u, mul(n, -Math.sign(lat))))
+      if (Math.abs(turnDeg(e, g)) > 90 + 1e-6) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits sideways, away from its lane", at)
+      pts = [Q, A, add(A, mul(g, Math.abs(lat) * Math.SQRT2))]
+    }
+  } else if (c > 0.99) {
     const A = add(Q, mul(u, exitLen))
     pts = Math.abs(qLat) < 1e-4 ? [Q, A] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
   } else if (c > 0.7) {
@@ -1302,7 +1338,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
     rawPath = [centroid(starts), centroid(ends)]
   }
-  const path = cleanPath(rawPath, rb)
+  const geometry = cfg.geometry ?? "45"
+  const path = cleanPath(rawPath, rb, geometry)
   const P0 = path[0]!
   const Pn = path[path.length - 1]!
 
@@ -1349,21 +1386,46 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])
-    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb))
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle"))
   }
 
   // Step 4–5 (centerline only): corner cuts. Lane offsets follow the order below.
   const dMax = ((N - 1) * p) / 2
   const c0 = cfg.cornerLength !== undefined ? parseLength(cfg.cornerLength, "cornerLength") : defaultCornerLength(dMax, w)
-  const hasRightAngle = path.some((_, i) => i > 0 && i < path.length - 1 && Math.abs(Math.abs(turnDeg(dir(path[i - 1]!, path[i]!), dir(path[i]!, path[i + 1]!))) - 90) < 1e-6)
-  if (hasRightAngle && c0 - 2 * TAN_22_5 * dMax < lmin - 1e-9)
-    fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - 2 * TAN_22_5 * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
-  const centerline = chamferPath(path, c0, rb)
+  // With corners: "arc", every corner is an arc instead (src/geometry.ts arcCorners); its chords are exempt
+  // from the minimum segment length, so the checks below skip any segment arcChord recognises.
+  let centerline: Pt[]
+  let arcs: CornerArc[] = []
+  let cornerRadius: number | undefined
+  if (cfg.corners === "arc") {
+    cornerRadius = cfg.cornerRadius !== undefined ? parseLength(cfg.cornerRadius, "cornerRadius") : dMax + Math.max(3 * w, lmin)
+    const chordError = cfg.maxChordError !== undefined ? parseLength(cfg.maxChordError, "maxChordError") : DEFAULT_MAX_CHORD_ERROR
+    if (path.length > 2 && cornerRadius - dMax < w - 1e-9)
+      fail("SEGMENT_TOO_SHORT", rb, `a ${cornerRadius.toFixed(3)} mm corner radius leaves the innermost lane a ${(cornerRadius - dMax).toFixed(3)} mm radius, under its ${w} mm width`, "corner arc")
+    const r = arcCorners(path, cornerRadius, cornerRadius + dMax, chordError)
+    r.used.forEach((u, i) => {
+      if (u > dist(path[i]!, path[i + 1]!) + 1e-9)
+        fail("SEGMENT_TOO_SHORT", rb, `path segment is ${dist(path[i]!, path[i + 1]!).toFixed(3)} mm, too short for its corner arcs (${u.toFixed(3)} mm)`, `path segment ${i}`)
+    })
+    centerline = r.pts
+    arcs = r.arcs
+  } else {
+    // Each corner over 45° is cut; the innermost lane's cut is shortest.
+    let sharpest = 0
+    for (let i = 1; i < path.length - 1; i++) {
+      const t = Math.abs(turnDeg(dir(path[i - 1]!, path[i]!), dir(path[i]!, path[i + 1]!)))
+      if (t > 45 + 1e-6) sharpest = Math.max(sharpest, t)
+    }
+    if (sharpest && c0 - innerCutFactor(sharpest) * dMax < lmin - 1e-9)
+      fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - innerCutFactor(sharpest) * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
+    centerline = chamferPath(path, c0, rb)
+  }
+  const arcChord = (a: Pt, b: Pt) => arcs.length > 0 && isArcChord(a, b, arcs, dMax + p)
 
   // A tree of paths (taps only): each branch ends on the trunk or on another branch, and its lanes
   // carry on into its parent. nodeLines[0] is the trunk's centerline, nodeLines[i + 1] branch i as drawn.
   if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
-  const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
+  const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb, geometry))
   const nodeLines: Pt[][] = [centerline, ...branchPaths]
   const tree = treeParents(nodeLines)
   if ("error" in tree) {
@@ -1538,7 +1600,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   cores.forEach((core, li) => {
     for (let s = 1; s < core.length - 2; s++) {
       const L = dist(core[s]!, core[s + 1]!)
-      if (L < lmin - 1e-9)
+      if (L < lmin - 1e-9 && !arcChord(core[s]!, core[s + 1]!))
         shorts.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`))
     }
   })
@@ -1757,8 +1819,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const core = built[si]!.core
       // The first straight after that bend: skip the short corner cut if we landed on one.
       let seg = Math.min(kStar, core.length - 2)
-      const isCut = (s: number) => s > 0 && s < core.length - 2 && Math.abs(Math.abs(turnDeg(dir(core[s - 1]!, core[s]!), dir(core[s]!, core[s + 1]!))) - 45) < 1e-6 && Math.abs(Math.abs(turnDeg(dir(core[s]!, core[s + 1]!), dir(core[s + 1]!, core[s + 2]!))) - 45) < 1e-6 && dist(core[s]!, core[s + 1]!) < c0 + 1e-6
+      // A cut turns half the corner at each end (45° on a 45° path).
+      const isCut = (s: number) => {
+        if (!(s > 0 && s < core.length - 2)) return false
+        const t1 = turnDeg(dir(core[s - 1]!, core[s]!), dir(core[s]!, core[s + 1]!))
+        const t2 = turnDeg(dir(core[s]!, core[s + 1]!), dir(core[s + 1]!, core[s + 2]!))
+        return Math.abs(t1 - t2) < 1e-6 && Math.abs(t1) > 1e-6 && Math.abs(t1) <= 45 + 1e-6 && dist(core[s]!, core[s + 1]!) < c0 + 1e-6
+      }
       if (isCut(seg)) seg++
+      // Nor on an arc: bumps go on the straight after it.
+      while (seg < core.length - 2 && arcChord(core[seg]!, core[seg + 1]!)) seg++
       const A = core[seg]!
       const B = core[seg + 1]!
       const usable = Math.min(dist(A, B) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
@@ -1793,7 +1863,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       for (let s = 0; s < pts.length - 1; s++) {
         const L = dist(pts[s]!, pts[s + 1]!)
         const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
-        if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!))
+        if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!) && !arcChord(pts[s]!, pts[s + 1]!))
           tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${bs[li]!.name}, near ${fmt(pts[s]!)}`))
       }
     })
@@ -1995,6 +2065,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       width: w,
       pitch: p,
       cornerLength: c0,
+      ...(cornerRadius !== undefined ? { cornerRadius } : {}),
       lanes: lanesReport,
       skew,
       pathSkew,
@@ -2003,7 +2074,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       ...(tuning ? { tuning } : {}),
       ...(bendSkew.length ? { bendSkew } : {}),
       totalLength: lengths.reduce((a, b) => a + b, 0),
-      bends: lanesPts.reduce((a, pts) => a + countBends(pts), 0),
+      bends: lanesPts.reduce((a, pts) => a + countBends(pts, 1, arcs.length ? arcChord : undefined), 0),
       longestLine: Math.max(...lengths),
       rules: {
         clearance: rb.clearance,

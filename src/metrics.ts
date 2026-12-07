@@ -31,10 +31,12 @@ export interface MetricObstacle {
   extra: number
 }
 
-export const countBends = (pts: Pt[], tolDeg = 1) => {
+export const countBends = (pts: Pt[], tolDeg = 1, arcChord?: (a: Pt, b: Pt) => boolean) => {
   let n = 0
   for (let i = 1; i < pts.length - 1; i++) {
     if (dist(pts[i - 1]!, pts[i]!) < 1e-6 || dist(pts[i]!, pts[i + 1]!) < 1e-6) continue
+    // An arc corner counts once: at its last vertex, the one that leaves it.
+    if (arcChord?.(pts[i]!, pts[i + 1]!)) continue
     if (Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!))) > tolDeg) n++
   }
   return n
