@@ -43,6 +43,7 @@ export function planSwapSections(target: number[]): SwapSection[] {
   if ([...target].sort((a, b) => a - b).some((v, i) => v !== i)) throw new Error("planSwapSections: target must be a permutation of 0..n-1")
   const sections: SwapSection[] = []
   let slotOf = target.map((_, i) => i)
+  let prevUnder = target.map(() => false)
   for (let guard = 0; guard < 32; guard++) {
     const laneAt = new Array<number>(n)
     slotOf.forEach((s, id) => (laneAt[s] = id))
@@ -101,9 +102,12 @@ export function planSwapSections(target: number[]): SwapSection[] {
       if (members.length < 2) continue
       const xs = members.filter((id) => packet[id]! % 2 === 0)
       const ys = members.filter((id) => packet[id]! % 2 === 1)
-      for (const id of xs.length <= ys.length ? xs : ys) under[id] = true
+      // Each new run under costs a via pair; a lane already under from the last section can stay there.
+      const cost = (side: number[]) => side.filter((id) => !prevUnder[id]).length * 2 + side.length * 0.01
+      for (const id of cost(xs) <= cost(ys) ? xs : ys) under[id] = true
     }
     sections.push({ from: [...slotOf], to, under })
+    prevUnder = under
     slotOf = to
   }
   return sections
@@ -179,31 +183,53 @@ export function placeSwapBlock(input: SwapBlockInput): SwapBlock {
       }
     })
   }
-  // Merge collinear points on the same layer (but keep vias).
-  for (const l of lanes) {
-    const pts = [l.pts[0]!]
-    const layers: string[] = []
-    const viaSet = new Set(l.vias.map((k) => l.pts[k]!))
-    const keep: Pt[] = []
-    for (let k = 1; k < l.pts.length; k++) {
-      const a = pts[pts.length - 1]!
-      const b = l.pts[k]!
-      if (dist(a, b) < 1e-9) continue
-      const prev = pts.length >= 2 ? pts[pts.length - 2]! : undefined
-      const lay = l.layers[k - 1]!
-      if (prev && layers[layers.length - 1] === lay && !viaSet.has(a) && Math.abs((a.x - prev.x) * (b.y - a.y) - (a.y - prev.y) * (b.x - a.x)) < 1e-9) {
-        pts[pts.length - 1] = b
-      } else {
-        pts.push(b)
-        layers.push(lay)
-      }
-      if (viaSet.has(b)) keep.push(b)
+  lanes.forEach(mergeCollinear)
+  // A lane that rises at the end of one section and drops again at the start of the next only ran a straight
+  // on the bundle's layer in between: keep it under instead and drop both vias, when the straight under clears
+  // every other lane's copper there.
+  const gap = input.width + input.traceGap
+  const underSegs = (skip: number) =>
+    lanes.flatMap((l, li) => (li === skip ? [] : l.pts.slice(0, -1).flatMap((a, k) => (l.layers[k] === input.under ? [{ a, b: l.pts[k + 1]! }] : []))))
+  lanes.forEach((l, li) => {
+    for (let v = 0; v + 1 < l.vias.length; v++) {
+      const i = l.vias[v]!
+      const j = l.vias[v + 1]!
+      if (l.layers[i - 1] !== input.under || l.layers[j] !== input.under) continue
+      if (!l.layers.slice(i, j).every((x) => x === input.layer)) continue
+      const run = l.pts.slice(i, j + 1)
+      const others = underSegs(li)
+      const clear = run.slice(0, -1).every((a, k) => others.every((o) => segSegDist(a, run[k + 1]!, o.a, o.b) >= gap - 1e-7))
+      if (!clear) continue
+      for (let k = i; k < j; k++) l.layers[k] = input.under
+      l.vias.splice(v, 2)
+      v--
     }
-    l.pts = pts
-    l.layers = layers
-    l.vias = keep.map((v) => pts.indexOf(v))
-  }
+    mergeCollinear(l)
+  })
+  vias = lanes.reduce((s, l) => s + l.vias.length, 0)
   return { sections, lanes, length: T, viaCount: vias }
+}
+
+/** Merge collinear points on one layer, keeping vias as vertices. */
+function mergeCollinear(l: SwapLane) {
+  const viaSet = new Set(l.vias.map((k) => l.pts[k]!))
+  const pts = [l.pts[0]!]
+  const layers: string[] = []
+  for (let k = 1; k < l.pts.length; k++) {
+    const a = pts[pts.length - 1]!
+    const b = l.pts[k]!
+    if (dist(a, b) < 1e-9) continue
+    const prev = pts.length >= 2 ? pts[pts.length - 2]! : undefined
+    const lay = l.layers[k - 1]!
+    if (prev && layers[layers.length - 1] === lay && !viaSet.has(a) && Math.abs((a.x - prev.x) * (b.y - a.y) - (a.y - prev.y) * (b.x - a.x)) < 1e-9) pts[pts.length - 1] = b
+    else {
+      pts.push(b)
+      layers.push(lay)
+    }
+  }
+  l.vias = [...viaSet].map((v) => pts.indexOf(v)).filter((k) => k >= 0).sort((a, b) => a - b)
+  l.pts = pts
+  l.layers = layers
 }
 
 interface SectionLane {
