@@ -343,6 +343,7 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 | `runs` | `"square"` | Search planner: `"45"` adds diagonal runs (turns of 45° and 90°, merges at 45° or square); `"square"` keeps runs horizontal and vertical |
 | `branchRounds` | 0 | Search planner: rounds of branch rip-up (reroute every line of a branch together, keep it if the tree is cheaper) |
 | `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
+| `layers` | the bundle's layer | `"all"` or a list of layer names the tree may use (Phase 3, below). Search planner: runs may change layer through a via row. Guides planner: a line may tap a straight on another layer through a via |
 
 ### `tree: "auto"`: the router finds the tree
 
@@ -394,6 +395,20 @@ Clearance defaults to the board's `minTraceToPadEdgeClearance`, then `defaultObs
 ### `vias: "auto"` with `tree: "auto"`: columns on the other layer
 
 A line whose net already runs on the other layer (a key-matrix column) may start from any point on that copper: it gets a via there and a zero-length exit. The planner picks the site (axis-aligned with the pad, along its own copper, clear of other nets) and charges `viaCost` (default 3 mm) for the via. Rows never change layer. `MATRIX-AUTO` (`examples/matrix.tsx`) is the 4 × 4 matrix with one guide line and no approach points or vias. Limits: one via per line, a column's copper must run straight from its pad, and a line that needs a via but has no site fails with `TREE_NO_ROUTE`.
+
+### `tree.layers`: planning on two layers (Phase 3)
+
+```ts
+tree: { layers: "all" }          // or ["top", "bottom"]
+```
+
+By default both planners plan on the bundle's layer alone, exactly as before. With `layers`:
+
+- **Search planner.** The grid gets a layer dimension: every node exists once per layer, and obstacles, pads and earlier copper only block the layers they are on (holes and other nets' vias block every layer). A run may change layer on a straight through a via row: every line it carries gets a via, so the planner charges `viaCost` per line, plus the via barrel's length when the stackup is known. The row is sized by `placeViaRow` (`src/viarow.ts`, the same code stage 1 uses: one row, or staggered rows when the pitch is tighter than a via), and its whole footprint must be clear on every layer, off pads (by `viaToPad`) and holes, with a straight before and after it. Nothing joins or taps a run at a via row. A pad's line leaves on the pad's own layer (a through-hole pad on either). The bundle still ends on its own `layer`. 45° runs work per layer. The plan's path and branch vertices carry `layer` (the shared contract: a vertex's layer holds until the next vertex that names another), and a layer change is a vertex at the row's centre.
+- **Guides planner.** Guides may name layers per vertex (`path: [{ x, y }, { x, y, layer: "bottom" }, …]`, also without `tree.layers`). A line taps the nearest straight on its pad's layer; a straight on another layer costs a via more (`viaCost`), and its stub drops through it beside the lanes, as `vias: "auto"` does for columns (stage 1 side: wired with brief H).
+- A bundle that uses one layer only is planned exactly as without the option (the tests check this), and single-layer boards don't change.
+
+Limits: two layers is what's tested; a row is sized for the whole bundle wherever it sits (conservative on a branch). Routing a plan that changes layer needs stage 1's via rows (Phase 3 brief H).
 
 ### `planner: "guides"`: the drawn tree is the tree
 
@@ -454,7 +469,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ## Limits
 
-- One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
+- A bundle changes layer only through via rows (Phase 3): drawn as a `layer` on a path vertex, or found by the search planner with `tree.layers`.
 - `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.

@@ -1,5 +1,6 @@
 import { type Pt, type RectShape, dist, pointSegDist, removeCollinear, segSegDist, segShapeDist } from "./geometry"
 import { locateTap, nodeOrders, treeParents } from "./order"
+import type { GuidedPt } from "./types"
 
 /**
  * Stage 2: find the tree of paths a tap bundle follows.
@@ -33,6 +34,37 @@ export interface TreeStart {
    * along the same copper, at least `minDist` from the pad, and where `ok` says the via fits.
    */
   via?: { d: number; cost: number; segs: { a: Pt; b: Pt }[]; minDist: number; ok: (p: Pt) => boolean }
+  /** With layers: the layers (indices into `TreeLayers.names`) the pad is on; its line leaves it on one of them. Default: the base layer. */
+  layers?: number[]
+  /** The pad's layers by name (the guides planner: a line taps a straight on one of them, else through a via). */
+  layerNames?: string[]
+}
+
+/**
+ * The search planner's layer dimension. Without it the grid is one layer (the bundle's) and nothing
+ * here changes. With it, every grid node exists once per layer; a run may change layer through a via
+ * row (each of its lines gets a via), which the planner sizes with `row` and charges `viaCost` per line.
+ */
+export interface TreeLayers {
+  /** Layer names, e.g. ["top", "bottom"]. */
+  names: string[]
+  /** The layer the bundle ends on (its end pads' layer): the tail and the end are on it. */
+  base: number
+  /** Per obstacle (aligned with `TreeProblem.obstacles`): a bit per layer it is on (bit l for layer l). */
+  obstacleMask: number[]
+  /** Per copper segment (aligned with `TreeProblem.copper`): its layer. */
+  copperLayer: number[]
+  /** Per guide (aligned with `TreeProblem.guides`), per segment: its layer. A guide only makes runs cheaper on its own layer. */
+  guideLayers: number[][]
+  /** What one line's via costs, in mm of run: `viaCost` plus the via barrel's length when the stackup is known. */
+  viaCost: number
+  /**
+   * The via row a block of `lanes` lanes takes where it changes layer: the path length it takes (widening,
+   * rows, rejoin) and the bundle's half width across it. From `placeViaRow` (src/viarow.ts) once wired.
+   */
+  row: (lanes: number) => { length: number; halfWidth: number }
+  /** Extra check at a via row's centre, e.g. clear of pads and other nets' vias on every layer. */
+  ok?: (at: Pt, lanes: number) => boolean
 }
 
 export interface TreeProblem {
@@ -103,13 +135,16 @@ export interface TreeProblem {
   bendCost: number
   step: number
   rounds: number
+  /** Plan on several layers (see TreeLayers). Omit for the bundle's layer alone. */
+  layers?: TreeLayers
 }
 
 export interface TreePlan {
   /** The order the tree delivers the lanes in at the end (index 0 rightmost, looking along the trunk). */
   order: string[]
-  path: Pt[]
-  branches: Pt[][]
+  /** With layers, every vertex carries the layer of the segment it starts (`GuidedPt`); a layer change is a vertex. */
+  path: GuidedPt[]
+  branches: GuidedPt[][]
   /** Where each line taps the tree, by connection name. */
   tapPoints: Record<string, Pt>
   /** Bends on the way to a tap, by connection name (the guides planner's L-shaped joins). */
@@ -337,7 +372,7 @@ function planTreeOnce(P: TreeProblem): TreePlan {
  */
 const gridCache = new WeakMap<TreeStart[], { P: TreeProblem; grid: ReturnType<typeof buildGrid> }>()
 const sameBoard = (a: TreeProblem, b: TreeProblem) =>
-  (["starts", "end", "endDir", "tail", "obstacles", "copper", "guides", "width", "pitch", "clearance", "maxLeg", "exitBase", "bounds", "endZone", "step", "diagonal", "guideWeight"] as const).every((k) => a[k] === b[k])
+  (["starts", "end", "endDir", "tail", "obstacles", "copper", "guides", "width", "pitch", "clearance", "maxLeg", "exitBase", "bounds", "endZone", "step", "diagonal", "guideWeight", "layers"] as const).every((k) => a[k] === b[k])
 function gridFor(P: TreeProblem) {
   const hit = gridCache.get(P.starts)
   if (hit && sameBoard(hit.P, P)) return hit.grid
@@ -371,14 +406,23 @@ function buildGrid(P: TreeProblem) {
   const ys = axisCoords(allPts.map((q) => q.y), lo.y, hi.y, P.end.y, h)
   const nx = xs.length
   const ny = ys.length
-  const n = nx * ny
-  const at = (ix: number, iy: number) => iy * nx + ix
-  const pos = (id: number): Pt => ({ x: xs[id % nx]!, y: ys[Math.floor(id / nx)]! })
-  const nodeAt = (q: Pt) => {
+  // With layers the grid is stacked: node id = layer · cells + cell, so one layer alone is the plain grid.
+  const LY = P.layers
+  const NL = LY ? LY.names.length : 1
+  const base = LY ? LY.base : 0
+  const cells = nx * ny
+  const n = cells * NL
+  const at = (ix: number, iy: number, l = base) => l * cells + iy * nx + ix
+  const layerOf = (id: number) => (id / cells) | 0
+  const cellOf = (id: number) => id % cells
+  /** The same cell on layer l. */
+  const twin = (id: number, l: number) => l * cells + (id % cells)
+  const pos = (id: number): Pt => ({ x: xs[id % nx]!, y: ys[((id % cells) / nx) | 0]! })
+  const nodeAt = (q: Pt, l = base) => {
     const ix = lowerBound(xs, q.x - 1e-6)
     const iy = lowerBound(ys, q.y - 1e-6)
     if (ix >= nx || iy >= ny || Math.abs(xs[ix]! - q.x) > 1e-6 || Math.abs(ys[iy]! - q.y) > 1e-6) return -1
-    return at(ix, iy)
+    return at(ix, iy, l)
   }
   const diag = !!P.diagonal
   /**
@@ -387,7 +431,7 @@ function buildGrid(P: TreeProblem) {
    * None further than `maxSkip`: a longer step would hide too much between its nodes.
    */
   const maxSkip = 2.5 * h
-  const diagNb = diag ? new Int32Array(n * 4).fill(-1) : undefined
+  const diagNb = diag ? new Int32Array(cells * 4).fill(-1) : undefined
   if (diagNb)
     for (let iy = 0; iy < ny; iy++)
       for (let ix = 0; ix < nx; ix++)
@@ -400,63 +444,75 @@ function buildGrid(P: TreeProblem) {
             const yv = ys[iy]! + sy * t
             const j = lowerBound(ys, yv - 1e-6)
             if (j < ny && Math.abs(ys[j]! - yv) <= 1e-6) {
-              diagNb[at(ix, iy) * 4 + k] = at(i, j)
+              diagNb[(iy * nx + ix) * 4 + k] = j * nx + i
               break
             }
           }
         }
   const nb = (id: number, d: number) => {
-    if (d >= 4) return diagNb ? diagNb[id * 4 + d - 4]! : -1
-    const ix = (id % nx) + DX[d]!
-    const iy = Math.floor(id / nx) + DY[d]!
-    return ix < 0 || iy < 0 || ix >= nx || iy >= ny ? -1 : at(ix, iy)
+    const c = id % cells
+    if (d >= 4) {
+      const z = diagNb ? diagNb[c * 4 + d - 4]! : -1
+      return z < 0 ? -1 : id - c + z
+    }
+    const ix = (c % nx) + DX[d]!
+    const iy = ((c / nx) | 0) + DY[d]!
+    return ix < 0 || iy < 0 || ix >= nx || iy >= ny ? -1 : id - c + iy * nx + ix
   }
   /** Distance between two nodes on one heading (no objects: this is the hot path). */
   const edgeLen = (a: number, b: number) => {
     const dx = Math.abs(xs[a % nx]! - xs[b % nx]!)
-    const dy = Math.abs(ys[(a / nx) | 0]! - ys[(b / nx) | 0]!)
+    const dy = Math.abs(ys[((a % cells) / nx) | 0]! - ys[((b % cells) / nx) | 0]!)
     // Along the grid one of them is 0; on a diagonal they're equal.
     return dx === 0 || dy === 0 ? dx + dy : dx * Math.SQRT2
   }
   /** The heading from node a to node b (on one heading). */
   const headingOf = (a: number, b: number) => {
     const sx = Math.sign(xs[b % nx]! - xs[a % nx]!)
-    const sy = Math.sign(ys[(b / nx) | 0]! - ys[(a / nx) | 0]!)
+    const sy = Math.sign(ys[((b % cells) / nx) | 0]! - ys[((a % cells) / nx) | 0]!)
     return sy === 0 ? (sx > 0 ? 0 : 2) : sx === 0 ? (sy > 0 ? 1 : 3) : sx > 0 ? (sy > 0 ? 4 : 7) : sy > 0 ? 5 : 6
   }
 
   // Clearance field: distance from each node to the nearest obstacle or copper, capped.
   const CAP = hw(N) + clr + 1
   const room = new Float64Array(n).fill(CAP)
-  const stamp = (x0: number, x1: number, y0: number, y1: number, f: (q: Pt) => number) => {
+  /** Which layers (a bit each) an obstacle or a copper segment is on. */
+  const obMask = (i: number) => (LY ? LY.obstacleMask[i]! : 1)
+  const cuMask = (i: number) => (LY ? 1 << LY.copperLayer[i]! : 1)
+  const stamp = (x0: number, x1: number, y0: number, y1: number, mask: number, f: (q: Pt) => number) => {
     for (let iy = lowerBound(ys, y0); iy < ny && ys[iy]! <= y1; iy++)
       for (let ix = lowerBound(xs, x0); ix < nx && xs[ix]! <= x1; ix++) {
-        const id = at(ix, iy)
         const d = f({ x: xs[ix]!, y: ys[iy]! })
-        if (d < room[id]!) room[id] = d
+        for (let l = 0; l < NL; l++) {
+          if (!(mask & (1 << l))) continue
+          const id = at(ix, iy, l)
+          if (d < room[id]!) room[id] = d
+        }
       }
   }
-  for (const s of P.obstacles) {
+  P.obstacles.forEach((s, i) => {
     const r = Math.hypot(s.width, s.height) / 2 + CAP
-    stamp(s.center.x - r, s.center.x + r, s.center.y - r, s.center.y + r, (q) => segShapeDist(q, q, s))
-  }
-  for (const c of P.copper) {
+    stamp(s.center.x - r, s.center.x + r, s.center.y - r, s.center.y + r, obMask(i), (q) => segShapeDist(q, q, s))
+  })
+  P.copper.forEach((c, i) => {
     const x0 = Math.min(c.a.x, c.b.x) - CAP - c.half
     const x1 = Math.max(c.a.x, c.b.x) + CAP + c.half
     const y0 = Math.min(c.a.y, c.b.y) - CAP - c.half
     const y1 = Math.max(c.a.y, c.b.y) + CAP + c.half
-    stamp(x0, x1, y0, y1, (q) => Math.max(0, pointSegDist(q, c.a, c.b) - c.half))
-  }
+    stamp(x0, x1, y0, y1, cuMask(i), (q) => Math.max(0, pointSegDist(q, c.a, c.b) - c.half))
+  })
+  // The fan into the end is kept clear on every layer (its vias, if any, are stage 1's).
   const inEndZone = new Uint8Array(n)
   if (P.endZone) {
     const Z = P.endZone
     for (let iy = lowerBound(ys, Z.minY); iy < ny && ys[iy]! <= Z.maxY; iy++)
-      for (let ix = lowerBound(xs, Z.minX); ix < nx && xs[ix]! <= Z.maxX; ix++) inEndZone[at(ix, iy)] = 1
+      for (let ix = lowerBound(xs, Z.minX); ix < nx && xs[ix]! <= Z.maxX; ix++) for (let l = 0; l < NL; l++) inEndZone[at(ix, iy, l)] = 1
   }
 
   // Guide discount, per node and direction (both ways along an edge).
   const guideFac = new Float32Array(n * 8).fill(1)
-  const guideSegs = P.guides.flatMap((g) => g.slice(0, -1).map((a, i) => [a, g[i + 1]!] as const))
+  // A guide segment discounts runs on its own layer only (the base layer when it names none).
+  const guideSegs = P.guides.flatMap((g, gi) => g.slice(0, -1).map((a, i) => [a, g[i + 1]!, LY?.guideLayers[gi]?.[i] ?? base] as const))
   for (let id = 0; id < n; id++)
     for (const d of diag ? [0, 1, 4, 5] : [0, 1]) {
       const j = nb(id, d)
@@ -464,7 +520,9 @@ function buildGrid(P: TreeProblem) {
       const a = pos(id)
       const b = pos(j)
       const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-      const on = guideSegs.some(([g0, g1]) => {
+      const lid = layerOf(id)
+      const on = guideSegs.some(([g0, g1, gl]) => {
+        if (gl !== lid) return false
         // Along the guide: the same heading, either way.
         const gx = g1.x - g0.x
         const gy = g1.y - g0.y
@@ -478,8 +536,9 @@ function buildGrid(P: TreeProblem) {
     }
 
   // Starts: each pad on the grid, and how far it can run out square in each direction.
-  const legFreeFrom = (s: TreeStart, home: number, at: Pt, half: (e: Pt) => number) =>
-    [0, 1, 2, 3].map((d) => {
+  const legFreeFrom = (s: TreeStart, home: number, at: Pt, half: (e: Pt) => number) => {
+    const lb = 1 << layerOf(home)
+    return [0, 1, 2, 3].map((d) => {
       const e = { x: DX[d]!, y: DY[d]! }
       const a = { x: at.x + e.x * half(e), y: at.y + e.y * half(e) }
       let free = 0
@@ -488,18 +547,24 @@ function buildGrid(P: TreeProblem) {
         const t = dist(q, at)
         if (t > P.maxLeg + hw(N) + 1e-9) break
         const ok =
-          P.obstacles.every((o, oi) => s.own.has(oi) || segShapeDist(a, q, o) - w / 2 >= clr - 1e-9) &&
-          P.copper.every((c) => segSegDist(a, q, c.a, c.b) - c.half - w / 2 >= clr - 1e-9)
+          P.obstacles.every((o, oi) => s.own.has(oi) || !(obMask(oi) & lb) || segShapeDist(a, q, o) - w / 2 >= clr - 1e-9) &&
+          P.copper.every((c, ci) => !(cuMask(ci) & lb) || segSegDist(a, q, c.a, c.b) - c.half - w / 2 >= clr - 1e-9)
         if (!ok) break
         free = t
       }
       return free
     })
+  }
   const sites: Site[][] = P.starts.map((s) => {
     if (!s.via) {
-      const id = nodeAt(s.pos)
-      if (id < 0) throw new TreePlanError(s.key, `pad ${s.key} isn't on the planning grid`)
-      return [{ pos: s.pos, half: s.half, node: id, legFree: legFreeFrom(s, id, s.pos, s.half), extra: 0, via: false }]
+      // One site per layer the pad is on (a through-hole pad may leave on either).
+      const ls = (s.layers ?? [base]).filter((l) => l >= 0 && l < NL)
+      if (!ls.length) throw new TreePlanError(s.key, `pad ${s.key} is on none of the layers the tree may use`)
+      return ls.map((l) => {
+        const id = nodeAt(s.pos, l)
+        if (id < 0) throw new TreePlanError(s.key, `pad ${s.key} isn't on the planning grid`)
+        return { pos: s.pos, half: s.half, node: id, legFree: legFreeFrom(s, id, s.pos, s.half), extra: 0, via: false }
+      })
     }
     // A via on the line's own copper: a grid node on it, straight from the pad along that copper,
     // clear of everything on the bundle layer and wherever the caller says it fits.
@@ -523,7 +588,7 @@ function buildGrid(P: TreeProblem) {
 
   // 45° runs keep away from the pads: a line leaves its pad square and taps a run square, so a diagonal
   // run beside a pad (its band over the pad) would shut that pad out.
-  const nearPad = new Uint8Array(diag ? n : 0)
+  const nearPad = new Uint8Array(diag ? cells : 0)
   if (diag) {
     for (const ss of sites)
       for (const site of ss) {
@@ -531,11 +596,11 @@ function buildGrid(P: TreeProblem) {
         const R = Math.max(site.half({ x: 1, y: 0 }), site.half({ x: 0, y: 1 })) + hw(N) + p
         for (let iy = lowerBound(ys, site.pos.y - R); iy < ny && ys[iy]! <= site.pos.y + R; iy++)
           for (let ix = lowerBound(xs, site.pos.x - R); ix < nx && xs[ix]! <= site.pos.x + R; ix++)
-            if (Math.hypot(xs[ix]! - site.pos.x, ys[iy]! - site.pos.y) < R) nearPad[at(ix, iy)] = 1
+            if (Math.hypot(xs[ix]! - site.pos.x, ys[iy]! - site.pos.y) < R) nearPad[iy * nx + ix] = 1
       }
   }
 
-  return { endD, tailStart, xs, ys, nx, ny, n, at, pos, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag, maxSkip }
+  return { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag, maxSkip }
 }
 
 function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
@@ -546,8 +611,20 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const mc = (n: number) => fa(n + 1) - fa(n)
   const hw = (n: number) => (Math.max(1, n) - 1) * p / 2 + w / 2
 
-  const { endD, tailStart, xs, ys, nx, ny, n, at, pos, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag } = gridFor(P)
+  const { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos: pos0, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag } = gridFor(P)
+  const LY = P.layers
+  /** A node's point; with layers, carrying the node's layer (the layer of the segment it starts). */
+  const pos = LY ? (id: number): GuidedPt => ({ ...pos0(id), layer: LY.names[layerOf(id)]! }) : pos0
   const fits = (id: number, lines: number) => room[id]! >= hw(lines) + clr - 1e-9
+  /** The via row a block of n lanes takes (memoised: the sizer may be dear). */
+  const rowMemo = new Map<number, { length: number; halfWidth: number }>()
+  const rowOf = (lanes: number) => {
+    let r = rowMemo.get(lanes)
+    if (!r) rowMemo.set(lanes, (r = LY!.row(Math.max(1, lanes))))
+    return r
+  }
+  /** Whether a and b are the same cell on two layers: a via edge of the tree. */
+  const isVia = (a: number, b: number) => a !== b && a >= 0 && b >= 0 && cellOf(a) === cellOf(b)
   // The tree.
   const next = new Int32Array(n).fill(-1)
   /** Each tree node's heading towards next. */
@@ -611,13 +688,13 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
    */
   const cellDiag = new Uint8Array(diag ? n : 0)
   const cellsMarked: number[] = []
-  type Bucket = { segs: { a: Pt; b: Pt }[]; hash: Map<number, number[]> }
+  type Bucket = { segs: { a: Pt; b: Pt; l: number }[]; hash: Map<number, number[]> }
   const allSegs: Bucket = { segs: [], hash: new Map() }
   const skipSegs: Bucket = { segs: [], hash: new Map() }
   const CELL = 2
   const cellKey = (cx: number, cy: number) => cx * 100003 + cy
-  const addSeg = (B: Bucket, a: Pt, b: Pt) => {
-    const k = B.segs.push({ a, b }) - 1
+  const addSeg = (B: Bucket, a: Pt, b: Pt, l = 0) => {
+    const k = B.segs.push({ a, b, l }) - 1
     for (let cx = Math.floor(Math.min(a.x, b.x) / CELL); cx <= Math.floor(Math.max(a.x, b.x) / CELL); cx++)
       for (let cy = Math.floor(Math.min(a.y, b.y) / CELL); cy <= Math.floor(Math.max(a.y, b.y) / CELL); cy++) {
         const key = cellKey(cx, cy)
@@ -634,48 +711,51 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     for (const c of cellsMarked) cellDiag[c] = cellSkip[c] = 0
     cellsMarked.length = 0
   }
-  const crossesAny = (B: Bucket, A: Pt, Bp: Pt) => {
+  const crossesAny = (B: Bucket, A: Pt, Bp: Pt, l = 0) => {
     if (!B.segs.length) return false
     for (let cx = Math.floor(Math.min(A.x, Bp.x) / CELL); cx <= Math.floor(Math.max(A.x, Bp.x) / CELL); cx++)
       for (let cy = Math.floor(Math.min(A.y, Bp.y) / CELL); cy <= Math.floor(Math.max(A.y, Bp.y) / CELL); cy++) {
         const list = B.hash.get(cellKey(cx, cy))
-        if (list) for (const k of list) if (crosses(A, Bp, B.segs[k]!.a, B.segs[k]!.b)) return true
+        if (list) for (const k of list) if (B.segs[k]!.l === l && crosses(A, Bp, B.segs[k]!.a, B.segs[k]!.b)) return true
       }
     return false
   }
   /** One-cell diagonal steps: the cell's lower-left node, else -1. */
+  const cy = (id: number) => ((id % cells) / nx) | 0
   const oneCell = (a: number, b: number) => {
     const dx = (b % nx) - (a % nx)
-    const dy = ((b / nx) | 0) - ((a / nx) | 0)
-    return Math.abs(dx) === 1 && Math.abs(dy) === 1 ? at(Math.min(a % nx, b % nx), Math.min((a / nx) | 0, (b / nx) | 0)) : -1
+    const dy = cy(b) - cy(a)
+    return Math.abs(dx) === 1 && Math.abs(dy) === 1 ? at(Math.min(a % nx, b % nx), Math.min(cy(a), cy(b)), layerOf(a)) : -1
   }
   /** Cells a skipping diagonal of the tree passes through (its box): only steps beside them need the exact check. */
   const cellSkip = new Uint8Array(diag ? n : 0)
   const markSkip = (a: number, b: number) => {
-    for (let iy = Math.min((a / nx) | 0, (b / nx) | 0); iy < Math.max((a / nx) | 0, (b / nx) | 0); iy++)
+    const l = layerOf(a)
+    for (let iy = Math.min(cy(a), cy(b)); iy < Math.max(cy(a), cy(b)); iy++)
       for (let ix = Math.min(a % nx, b % nx); ix < Math.max(a % nx, b % nx); ix++) {
-        cellSkip[at(ix, iy)] = 1
-        cellsMarked.push(at(ix, iy))
+        cellSkip[at(ix, iy, l)] = 1
+        cellsMarked.push(at(ix, iy, l))
       }
   }
   /** Whether the step from node a to node b crosses the tree or an exit between nodes. */
   const crossesTree = (a: number, b: number, isDiag: boolean) => {
     const ax = a % nx
-    const ay = (a / nx) | 0
+    const ay = cy(a)
     const bx = b % nx
-    const by = (b / nx) | 0
+    const by = cy(b)
+    const l = layerOf(a)
     if (isDiag) {
       const c = oneCell(a, b)
-      if (c < 0) return crossesAny(allSegs, pos(a), pos(b))
+      if (c < 0) return crossesAny(allSegs, pos(a), pos(b), l)
       if (cellDiag[c]) return true
-      return cellSkip[c] ? crossesAny(skipSegs, pos(a), pos(b)) : false
+      return cellSkip[c] ? crossesAny(skipSegs, pos(a), pos(b), l) : false
     }
     if (!skipSegs.segs.length) return false
     // Along the grid: the cells on either side of the step.
     const x0 = Math.min(ax, bx)
     const y0 = Math.min(ay, by)
-    const near = ay === by ? cellSkip[at(x0, y0)] || (y0 > 0 && cellSkip[at(x0, y0 - 1)]) : cellSkip[at(x0, y0)] || (x0 > 0 && cellSkip[at(x0 - 1, y0)])
-    return near ? crossesAny(skipSegs, pos(a), pos(b)) : false
+    const near = ay === by ? cellSkip[at(x0, y0, l)] || (y0 > 0 && cellSkip[at(x0, y0 - 1, l)]) : cellSkip[at(x0, y0, l)] || (x0 > 0 && cellSkip[at(x0 - 1, y0, l)])
+    return near ? crossesAny(skipSegs, pos(a), pos(b), l) : false
   }
   const blocked = new Uint8Array(n)
   const tapAt = new Uint8Array(n)
@@ -684,6 +764,9 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const chainOK = new Uint8Array(n)
   const trunk = new Uint8Array(n)
   const chainIsTrunk = (id: number) => trunk[id] === 1
+  /** Nodes at a via row's centre (both layers): nothing joins or taps there. */
+  const viaNode = new Uint8Array(LY ? n : 0)
+  const viaMarked: number[] = []
 
   const rebuild = () => {
     for (const id of treeNodes) {
@@ -695,7 +778,9 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     treeNodes = [...treeSet].sort((a, b) => a - b)
     kids.clear()
     for (const id of treeNodes) if (id !== root) (kids.get(next[id]!) ?? kids.set(next[id]!, []).get(next[id]!)!).push(id)
-    const collinearKid = (id: number) => (kids.get(id) ?? []).find((c) => outDir(c) === outDir(id))
+    // A via edge (the same cell on another layer) is no straight-on child: the row is a bend of its own
+    // for the straights around it (nothing joins or taps too near it).
+    const collinearKid = (id: number) => (kids.get(id) ?? []).find((c) => outDir(c) === outDir(id) && !isVia(c, id))
     for (const id of treeNodes) bend[id] = (kids.get(id)?.length ?? 0) > 0 && collinearKid(id) === undefined ? 1 : 0
     // Straight distance behind (collinear children) and ahead (to the next bend or the end), each
     // straight walked once.
@@ -793,8 +878,12 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       const j = next[id]!
       visit(j)
       const turn = j !== root && outDir(j) !== outDir(id)
-      follow[id] = follow[j]! + (edgeLen(id, j) * guideFac[id * 8 + outDir(id)]! + (turn ? P.bendCost : 0)) * mc(flow[id]!)
-      accepts[id] = accepts[j]! && (pinned[id] || (fits(id, flow[id]! + 1) && chainOK[id])) ? 1 : 0
+      // A via is one per line: no discount for sharing it.
+      const via = LY && isVia(id, j) ? LY.viaCost : 0
+      follow[id] = follow[j]! + (edgeLen(id, j) * guideFac[id * 8 + outDir(id)]! + (turn ? P.bendCost : 0)) * mc(flow[id]!) + via
+      // At a via row the block is as wide as the row.
+      const rowOK = !LY || !viaNode[id] || room[id]! >= rowOf(flow[id]! + 1).halfWidth + clr - 1e-9
+      accepts[id] = accepts[j]! && (pinned[id] || (fits(id, flow[id]! + 1) && chainOK[id] && rowOK)) ? 1 : 0
       done[id] = 1
     }
     for (const id of treeNodes) visit(id)
@@ -821,14 +910,15 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         if (id === root) continue
         const o = outDir(id)
         const j = next[id]!
-        addSeg(allSegs, pos(id), pos(j))
+        if (isVia(id, j)) continue
+        addSeg(allSegs, pos(id), pos(j), layerOf(id))
         if (o < 4) continue
         const c = oneCell(id, j)
         if (c >= 0) {
           cellDiag[c] = 1
           cellsMarked.push(c)
         } else {
-          addSeg(skipSegs, pos(id), pos(j))
+          addSeg(skipSegs, pos(id), pos(j), layerOf(id))
           markSkip(id, j)
         }
         const bw = (Math.max(1, flow[id]!) - 1) * p / 2 + p
@@ -849,7 +939,39 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
             band[z] = band[z]! & allow(rotate(o, lat > 0 ? -2 : 2))
           }
       }
-      for (const L of lines) if (L) addSeg(allSegs, sites[L.start]![L.site]!.pos, pos(L.nodes[0]!))
+      for (const L of lines) if (L) addSeg(allSegs, sites[L.start]![L.site]!.pos, pos(L.nodes[0]!), layerOf(L.nodes[0]!))
+    }
+    // Via rows: their centres take no join or tap, and their footprint (every layer: the barrels go
+    // through) takes no other run.
+    if (LY) {
+      for (const id of viaMarked) viaNode[id] = 0
+      viaMarked.length = 0
+      for (const id of treeNodes) {
+        if (id === root || !isVia(id, next[id]!)) continue
+        const j = next[id]!
+        viaNode[id] = viaNode[j] = 1
+        viaMarked.push(id, j)
+        const o = outDir(id)
+        const r = rowOf(Math.max(1, flow[id]!))
+        const u = { x: DX[o]!, y: DY[o]! }
+        const ul = Math.hypot(u.x, u.y)
+        const c = pos0(id)
+        const half = r.length / 2
+        const lat = r.halfWidth + clr + w / 2
+        const R = half + lat
+        for (let iy = lowerBound(ys, c.y - R); iy < ny && ys[iy]! <= c.y + R; iy++)
+          for (let ix = lowerBound(xs, c.x - R); ix < nx && xs[ix]! <= c.x + R; ix++) {
+            const rx = xs[ix]! - c.x
+            const ry = ys[iy]! - c.y
+            const t = (rx * u.x + ry * u.y) / ul
+            const q = (rx * -u.y + ry * u.x) / ul
+            if (Math.abs(t) > half + 1e-9 || Math.abs(q) >= lat - 1e-9) continue
+            for (let l = 0; l < NL; l++) {
+              const z = at(ix, iy, l)
+              if (!inTree(z)) blocked[z] = 1
+            }
+          }
+      }
     }
     // Other lines' square exits: no crossing, no crowding.
     for (const L of lines) {
@@ -870,7 +992,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       const id = L.nodes[i]!
       if (i < L.nodes.length - 1 && !inTree(id)) {
         next[id] = L.nodes[i + 1]!
-        head[id] = headingOf(id, next[id]!)
+        // A via keeps the run's heading (the row sits on a straight).
+        head[id] = isVia(id, next[id]!) ? head[L.nodes[i - 1]!]! : headingOf(id, next[id]!)
         treeSet.add(id)
       }
       flow[id] = flow[id]! + 1
@@ -925,7 +1048,9 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       return { pts, others }
     }
     // Nodes in path order (each one's next is the one after it): keep the ends and every bend.
-    const compress = (ids: number[]) => ids.filter((id, i) => i === 0 || i === ids.length - 1 || outDir(ids[i - 1]!) !== outDir(id)).map(pos)
+    // A layer change is a vertex too: the first node on the new layer, at the via row's centre.
+    const compress = (ids: number[]) =>
+      ids.filter((id, i) => i === 0 || i === ids.length - 1 || outDir(ids[i - 1]!) !== outDir(id) || (LY && layerOf(ids[i - 1]!) !== layerOf(id))).map(pos)
     const trunk = chainFrom(root)
     const path = compress(trunk.pts.reverse())
     const branches: Pt[][] = []
@@ -997,7 +1122,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   // Dijkstra over (node, heading, ready), from the pad's exits to the tree. After a turn (or an exit)
   // a line must run straight for minRun before it may turn or join, so that run is taken as one jump:
   // "fresh" states (slot 0) mark where a jump starts, "ready" states (slot 1) where it lands.
-  const S = 2
+  // Slot 2 (layers only): the two ends of a via edge, never queued (see viaJump).
+  const S = LY ? 3 : 2
   const best = new Float64Array(n * 8 * S).fill(Infinity)
   const prev = new Int32Array(n * 8 * S)
   const touched: number[] = []
@@ -1097,6 +1223,11 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       for (let i = 1; i < chain.length; i++) {
         const to = Math.floor(chain[i]! / S / 8)
         const d = Math.floor(chain[i]! / S) % 8
+        // A via: the same cell on the next layer.
+        if (LY && isVia(body[body.length - 1]!, to)) {
+          body.push(to)
+          continue
+        }
         for (let x = body[body.length - 1]!; x !== to; ) body.push((x = nb(x, d)))
       }
       return { first, body }
@@ -1121,7 +1252,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     }
     /** Meet the tree at z square, on a straight, away from its bends; or carry on straight into the start of a run. */
     const join = (cost: number, state: number, d: number, z: number) => {
-      if (z === root || !accepts[z]) return
+      if (z === root || !accepts[z] || (LY && viaNode[z])) return
       const o = outDir(z)
       if (o === d) {
         // Straight into the start of a run, or into a lone bend (whose line then merges here).
@@ -1150,7 +1281,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     const stepOK = (x: number, z: number, d: number) => {
       if (!diag) return true
       if (d >= 4) {
-        if (nearPad[x] || nearPad[z]) return false
+        if (nearPad[cellOf(x)] || nearPad[cellOf(z)]) return false
         const extra = edgeLen(x, z) / 2 - h * Math.SQRT1_2
         if (extra > 1e-9 && (room[x]! < hw(1) + clr + extra - 1e-9 || room[z]! < hw(1) + clr + extra - 1e-9)) return false
         return !crossesTree(x, z, true)
@@ -1168,7 +1299,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
      * Run straight from `from` (a fresh or ready state at node id) along d for minRun, then land ready.
      * Nothing may turn or join on the way; the first step is a turn when `turn` is set (it can't join).
      */
-    const jump = (from: number, id: number, d: number, g: number, turn: boolean) => {
+    const jump = (from: number, id: number, d: number, g: number, turn: boolean, need = runFor, rowNeed = 0, rowRun = 0) => {
       if (turn && !fits(id, cornerLanes)) return
       let cost = g + (turn ? P.bendCost : 0)
       let run = 0
@@ -1180,12 +1311,69 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         cost += L * guideFac[x * 8 + d]!
         run += L
         if (inTree(z)) {
-          if (!(turn && step === 0) && run >= runFor - 1e-9) join(cost, from, d, z)
+          if (!(turn && step === 0) && run >= need - 1e-9 && run > rowRun + 1e-9) join(cost, from, d, z)
           return
         }
         if (!free(z, d)) return
-        if (run >= runFor - 1e-9) return relax(sid(z, d, 1), cost, from)
+        // Out of a via row: as wide as the row until it has fanned back in.
+        if (rowNeed && run <= rowRun + 1e-9 && room[z]! < rowNeed - 1e-9) return
+        if (run >= need - 1e-9) return relax(sid(z, d, 1), cost, from)
         x = z
+      }
+    }
+    /**
+     * Layers: change layer on this straight. Run on for half the via row (as wide as the row) to its centre,
+     * change layer there (every line pays its via), then run straight on the new layer for the other half
+     * and a minimum run before turning or joining. The row's footprint must be clear on every layer.
+     */
+    const viaJump = (from: number, id: number, d: number, g: number) => {
+      if (!LY || NL < 2) return
+      const row = rowOf(cornerLanes)
+      const half = Math.max(h, row.length / 2)
+      const rowNeed = row.halfWidth + clr
+      const la = layerOf(id)
+      let cost = g
+      let run = 0
+      let x = id
+      while (run < half - 1e-9) {
+        const z = nb(x, d)
+        if (z < 0 || !stepOK(x, z, d) || inTree(z) || !free(z, d) || room[z]! < rowNeed - 1e-9) return
+        const L = edgeLen(x, z)
+        cost += L * guideFac[x * 8 + d]!
+        run += L
+        x = z
+      }
+      if (LY.ok && !LY.ok(pos0(x), cornerLanes)) return
+      const s1 = sid(x, d, 2)
+      if (cost >= best[s1]! - 1e-12) return
+      if (best[s1] === Infinity) touched.push(s1)
+      best[s1] = cost
+      prev[s1] = from
+      for (let l = 0; l < NL; l++) {
+        if (l === la) continue
+        // The barrels go through every layer: the row's half behind the centre must be clear on the others too.
+        let clear = true
+        for (let k = 0; k < NL && clear; k++) {
+          if (k === la) continue
+          let z = twin(x, k)
+          if (inTree(z) || blocked[z] || inEndZone[z] || band[z] !== OPEN || room[z]! < rowNeed - 1e-9) clear = false
+          for (let back = 0; clear && back < half - 1e-9; ) {
+            const y = nb(z, opposite(d))
+            if (y < 0) break
+            back += edgeLen(y, z)
+            z = y
+            if (inTree(z) || blocked[z] || room[z]! < rowNeed - 1e-9) clear = false
+          }
+        }
+        if (!clear) continue
+        const v = twin(x, l)
+        const s2 = sid(v, d, 2)
+        const c2 = cost + LY.viaCost
+        if (c2 >= best[s2]! - 1e-12) continue
+        if (best[s2] === Infinity) touched.push(s2)
+        best[s2] = c2
+        prev[s2] = s1
+        jump(s2, v, d, c2, false, half + runFor, rowNeed, half)
       }
     }
 
@@ -1204,7 +1392,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         const minExit = half + P.exitBase
         if (inTree(z)) {
           const o = outDir(z)
-          if (z !== root && perpendicular(o, e) && !bend[z] && !tapAt[z] && ahead[z]! >= P.tapRun(blockAfter[z]!) - 1e-9 && backToBend[z]! >= P.tapBack(blockAfter[z]!) - 1e-9 && accepts[z] && t >= minExit - 1e-9)
+          if (z !== root && perpendicular(o, e) && !bend[z] && !tapAt[z] && !(LY && viaNode[z]) && ahead[z]! >= P.tapRun(blockAfter[z]!) - 1e-9 && backToBend[z]! >= P.tapBack(blockAfter[z]!) - 1e-9 && accepts[z] && t >= minExit - 1e-9)
             candidate(t + site.extra + follow[z]!, { start: si, site: sk, e, legLen: t, leg: [...leg], nodes: tailFrom(z) }, `tap ${sk},${z},${e}`)
           break
         }
@@ -1245,6 +1433,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         if (inTree(z)) join(cost, st, d, z)
         else if (free(z, d)) relax(sid(z, d, 1), cost, st)
       }
+      if (LY) viaJump(st, id, hd, g)
     }
     settleUpTo(Infinity)
     return found?.line
@@ -1433,6 +1622,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       const j = next[id]!
       const turn = j !== root && outDir(j) !== outDir(id)
       cost += (edgeLen(id, j) * guideFac[id * 8 + outDir(id)]! + (turn ? P.bendCost : 0)) * fa(flow[id]!)
+      if (LY && isVia(id, j)) cost += LY.viaCost * flow[id]!
     }
     for (const L of lines) if (L) cost += L.legLen + sites[L.start]![L.site]!.extra
     return cost
