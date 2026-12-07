@@ -47,6 +47,8 @@ export interface ZoneInput {
   fixed?: number[]
   /** The lane (by name) that stays put while the others fan out from it. Default the longest. */
   pivot?: string
+  /** Shift the whole bus sideways by this much in the zone (mm, + left): every lane gains 2·|shift|·(√2 − 1) alike. */
+  common?: number
 }
 
 export interface ZoneLanePlan {
@@ -160,7 +162,7 @@ function targets(lengths: number[], r: Pick<ZoneInput, "skewLimit" | "minLength"
 }
 
 /** Lane offsets in the zone for these meander heights (lanes sorted by offset; `pivot` stays put). */
-function layout(offsets: number[], heights: number[], pivot: number, g: Geo, width: number, clearance: number) {
+function layout(offsets: number[], heights: number[], pivot: number, g: Geo, width: number, clearance: number, common = 0) {
   const n = offsets.length
   const jogMin = g.lmin / Math.SQRT2 + 1e-6
   const extra = offsets.slice(0, -1).map((d, i) => {
@@ -172,24 +174,31 @@ function layout(offsets: number[], heights: number[], pivot: number, g: Geo, wid
   const D = offsets.slice()
   for (let i = pivot + 1; i < n; i++) D[i] = D[i - 1]! + (offsets[i]! - offsets[i - 1]!) + extra[i - 1]!
   for (let i = pivot - 1; i >= 0; i--) D[i] = D[i + 1]! - (offsets[i + 1]! - offsets[i]!) - extra[i]!
+  // A common shift moves the whole bus sideways as a block: every lane gains the same length from it.
+  for (let i = 0; i < n; i++) D[i]! += common
   const shift = D.map((x, i) => x - offsets[i]!)
-  // Stagger: going out from the pivot, each moving lane starts its jog (√2 − 1) × its gap before the one inside it.
+  // A jog shorter than the minimum segment can't be drawn.
+  const feasible = shift.every((x) => Math.abs(x) < EPS || Math.abs(x) >= jogMin - 1e-9)
+  // Stagger: shifts only grow towards +, so of two neighbours moving the same way the one moving farther starts
+  // its jog (√2 − 1) × their gap earlier, which keeps the two jogs a gap apart. Lanes moving + are chained
+  // upwards, lanes moving − downwards.
   const lead = offsets.map(() => 0)
-  for (const side of [1, -1]) {
-    let acc = 0
-    const seq: number[] = []
-    for (let i = pivot + side; i >= 0 && i < n; i += side) seq.push(i)
-    for (const i of seq) {
-      const inner = i - side
-      if (Math.abs(shift[i]!) < EPS) continue
-      if (Math.abs(shift[inner]!) > EPS) acc += (Math.SQRT2 - 1) * Math.abs(offsets[i]! - offsets[inner]!) + 1e-4
-      lead[i] = acc
-    }
+  let acc = 0
+  for (let i = 0; i < n; i++) {
+    if (shift[i]! <= EPS) continue
+    acc = i > 0 && shift[i - 1]! > EPS ? acc + (Math.SQRT2 - 1) * (offsets[i]! - offsets[i - 1]!) + 1e-4 : 0
+    lead[i] = acc
   }
-  // Outermost lanes start first: a lane's jog starts at (most lead on its side) − its lead.
+  acc = 0
+  for (let i = n - 1; i >= 0; i--) {
+    if (shift[i]! >= -EPS) continue
+    acc = i < n - 1 && shift[i + 1]! < -EPS ? acc + (Math.SQRT2 - 1) * (offsets[i + 1]! - offsets[i]!) + 1e-4 : 0
+    lead[i] = acc
+  }
+  // The lanes that lead most start first: a lane's jog starts at (most lead) − its lead.
   const maxLead = Math.max(0, ...lead)
   const start = lead.map((x, i) => (Math.abs(shift[i]!) < EPS ? 0 : maxLead - x))
-  const fan = Math.max(0, ...shift.map((x, i) => (Math.abs(x) < EPS ? 0 : start[i]! + Math.abs(x))))
+  const fan = feasible ? Math.max(0, ...shift.map((x, i) => (Math.abs(x) < EPS ? 0 : start[i]! + Math.abs(x)))) : Infinity
   const fanGain = shift.map((x) => 2 * Math.abs(x) * (Math.SQRT2 - 1))
   return { D, shift, start, fan, fanGain }
 }
@@ -223,7 +232,7 @@ export function planZone(input: ZoneInput): ZonePlan {
 
   // Fix the meander heights first (they only grow, so this settles), then the gains at that layout.
   let heights = offsets.map(() => 0)
-  let lay = layout(offsets, heights, pivot, g, input.width, input.clearance)
+  let lay = layout(offsets, heights, pivot, g, input.width, input.clearance, input.common ?? 0)
   for (let iter = 0; iter < 12; iter++) {
     const t = targets(lengths.map((L, i) => L + lay.fanGain[i]!), input, gMin)
     if (!t) break
@@ -235,9 +244,10 @@ export function planZone(input: ZoneInput): ZonePlan {
     })
     const same = next.every((h, i) => Math.abs(h - heights[i]!) < 1e-7)
     heights = next
-    lay = layout(offsets, heights, pivot, g, input.width, input.clearance)
+    lay = layout(offsets, heights, pivot, g, input.width, input.clearance, input.common ?? 0)
     if (same) break
   }
+  if (!Number.isFinite(lay.fan)) return { length: Infinity, meanders: [0, 0], lanes: [], envelope: [], shortfall: [] }
   const t = targets(lengths.map((L, i) => L + lay.fanGain[i]!), input, gMin)
   const gains = t?.gains ?? lengths.map(() => 0)
   const M = Math.max(0, runFor(gains, heights, lay.fan))
@@ -310,10 +320,17 @@ export function planZones(input: ZoneInput): ZonePlan[] {
   const hs = [...new Set([1, 0.8, 0.65, 0.5, 0.4, 0.3, 0.22, 0.15].map((f) => Math.max(g.c, input.amplitude * f)).map((h) => +h.toFixed(4)))]
   const width = (p: ZonePlan) => Math.max(...p.envelope) - Math.min(...p.envelope)
   // Which lane stays put: the longest by default, but on a bus whose lanes need much the same, fanning out
-  // from the middle adds less length the lanes don't need. Every lane is tried.
-  const pivots = input.pivot !== undefined ? [input.pivot] : input.lanes.map((l) => l.name)
+  // from the middle adds less length the lanes don't need. On a wide bus a sample of lanes is tried.
+  const names = input.lanes.map((l) => l.name)
+  const sample = names.length <= 12 ? names : [...new Set([0, 1, 2, 3, 4, 6, 8].map((k) => names[Math.round((k / 8) * (names.length - 1))]!))]
+  const pivots = input.pivot !== undefined ? [input.pivot] : sample
+  // What every lane needs alike can go in as a block shift of the whole bus (no fan, no skew): try that too.
+  const g0 = targets(input.lanes.map((l) => l.length), input, minMeanderGain(g))?.gains ?? []
+  const least = g0.length && g0.every((x) => !Number.isNaN(x) && x > EPS) ? Math.min(...g0) : 0
+  const block = least / (2 * (Math.SQRT2 - 1))
+  const commons = input.common !== undefined ? [input.common] : block > g.lmin / Math.SQRT2 ? [0, block, -block] : [0]
   return hs
-    .flatMap((amplitude) => pivots.map((pivot) => planZone({ ...input, amplitude, pivot })))
+    .flatMap((amplitude) => commons.flatMap((common) => pivots.map((pivot) => planZone({ ...input, amplitude, pivot, common }))))
     .filter((p) => Number.isFinite(p.length))
     .filter((p, i, all) => all.findIndex((q) => q.length === p.length && width(q) === width(p)) === i)
     .sort((a, b) => a.shortfall.length - b.shortfall.length || a.length + width(a) - (b.length + width(b)))
