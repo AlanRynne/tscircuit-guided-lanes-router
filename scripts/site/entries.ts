@@ -3,6 +3,8 @@ import { layerFixtures } from "../../examples/layers"
 import { singleFixtures } from "../../examples/single"
 import { delayFixtures } from "../../examples/delay"
 import { phase4Fixtures } from "../../examples/phase4"
+import { negotiateFixtures } from "../../examples/negotiate"
+import { relaxFixtures } from "../../examples/relax"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -22,6 +24,12 @@ export interface Entry {
   /** Time allowed for the default router before the build records "timed out". */
   defaultTimeoutMs: number
   note?: string
+  /**
+   * Render it with tscircuit's default router too. Off for boards the gallery doesn't show and that neither the
+   * features page nor the benchmark compares: they are still routed by guided-lanes (gate 1 checks every fixture)
+   * and listed in the gallery's "All test fixtures" table. Set by `withDefault` below.
+   */
+  withDefault?: boolean
 }
 
 const FIXTURE_TIMEOUT = 150_000
@@ -101,7 +109,11 @@ const isSplit = (f: { id: string }) => f.id.startsWith("SPLIT")
 const isCross = (f: { id: string }) => f.id.startsWith("CROSS")
 const isImp = (f: { id: string }) => f.id.startsWith("IMP")
 
-export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = [
+/**
+ * Every fixture, in its family (G, D, MATRIX…). The gallery's "All test fixtures" table lists them all; tests read
+ * examples/fixtures.tsx, not this list, so a board that leaves the gallery keeps its tests.
+ */
+export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] = [
   {
     name: "Getting started",
     blurb: "The smallest working setup (a four-line bus between two headers), and a keypad whose header pin order comes from suggestPinOrder.",
@@ -120,10 +132,68 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Layers: split buses (SPLIT)", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", entries: fixtureEntries("Layers: split buses (SPLIT)", [...integrationFixtures, ...errorFixtures].filter(isSplit).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Single nets and power nets (S, PWR)", blurb: "A bundle of one line along a guide: a clock bent round a part and relaxed, a reset tapped onto a trunk by the search planner, and a ground net joined pad to pad at its own 0.4 mm trace width (tree.mergeNets).", entries: fixtureEntries("Single nets and power nets (S, PWR)", singleFixtures) },
   { name: "Impedance (IMP)", blurb: "Width from the stackup: a 50 Ω bus and a 90 Ω pair on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. The bus runs top → inner1 → top and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout. A <bus> width that misses the target is refused.", entries: fixtureEntries("Impedance (IMP)", [...integrationFixtures, ...errorFixtures].filter(isImp).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
+  { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
   { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f))) },
 ]
 
-export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]
+/** The realistic boards the gallery opens with. p7 is a mixer board (mixer.html has its notes). */
+export const SHOWCASE = ["CROSS-2L", "FANOUT-QFN", "p7", "STAGGER-AUTO", "DIRECT-AUTO-SUGGESTED"]
+
+/**
+ * The gallery (examples.html): the showcase, then one or two boards per feature, then the errors. Every other
+ * fixture is unlisted: rendered for gate 1 and shown as a row of the "All test fixtures" table.
+ */
+const gallery: { name: string; blurb: string; keys: string[] }[] = [
+  { name: "Showcase", blurb: "Realistic boards, each using several features at once: two 16-line buses crossing on two layers through via rows, a 0.4 mm QFN escaped through a <fanout> to a connector on the bottom layer, a mixer's 32 lines collected by a hand-drawn tree, a split keyboard half collected with 45° runs, and a 4 × 4 key grid whose tree the planner finds from one guide line.", keys: SHOWCASE },
+  { name: "Getting started", blurb: "The smallest working setup (a four-line bus between two headers), and a keypad whose header pin order comes from suggestPinOrder.", keys: ["MINIMAL", "KEYPAD"] },
+  { name: "Buses and corners", blurb: "N lanes at an exact pitch: an S-bend, a two-row header at one end, and any-angle runs with arc corners.", keys: ["G5", "G8", "G14"] },
+  { name: "Differential pairs", blurb: "Pairs with a skew limit: bumps on the shorter trace after a bend, and after an arc corner.", keys: ["D3", "D7"] },
+  { name: "Trees and planners", blurb: "Lines collected along the way (entry: \"taps\") into a hand-sketched tree used as drawn, and a tree the search planner finds, columns dropping to the other layer (vias: \"auto\"). The guides planner has its own page: Mixer boards.", keys: ["DIRECT-SKETCH", "MATRIX-AUTO"] },
+  { name: "Relaxing the guide", blurb: "Relaxing is on by default: after a clean first route the guide is pulled taut and rerouted, and the result is kept only if it routes cleanly with less copper and no more bends. The same quickly drawn guide, with relax: false and with relaxing on.", keys: ["RELAX-OFF", "RELAX-ON"] },
+  { name: "Length tuning", blurb: "Lanes brought within their length rules: meanders in the stubs of a tapped bus.", keys: ["T1"] },
+  { name: "Delay matching", blurb: "Matching by propagation delay instead of planar length: a lane on an inner layer (stripline) is slower than one on top (microstrip), so lanes that take their bends on different layers are tuned until their delays agree.", keys: ["DL1"] },
+  { name: "Layers and fanout", blurb: "Changing layer along a guide: staggered via rows that fan out and back in at exact pitch, a pair through a via row with gap and skew kept, and a bus leaving a <fanout> region's exits through a fanned via row.", keys: ["L2", "L3", "F5"] },
+  { name: "Split buses", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", keys: ["SPLIT1"] },
+  { name: "Impedance", blurb: "Width from the stackup: a 50 Ω bus on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. It runs top → inner1 → top, and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout.", keys: ["IMP1"] },
+  { name: "Single nets and power nets", blurb: "A bundle of one line along a guide: a clock bent round a part, and a ground net joined pad to pad at its own 0.4 mm trace width (tree.mergeNets).", keys: ["S1", "PWR1"] },
+  { name: "Bundles that meet, and the rest of the board", blurb: "Two buses that turn one corner route the same in either order (negotiation), and nets in no bundle handed to the default router (unguided: \"pass\").", keys: ["NEG2", "HANDOFF"] },
+  { name: "Board rules", blurb: "tscircuit's board rules read from the board, a chamfered outline, and the <GuidedBus> and <GuidedPair> components.", keys: ["R1"] },
+  { name: "Errors", blurb: "The router never returns a partial route. These four boards show why one is refused; the table under them lists every error code with the router's own message and a fixture that raises it.", keys: ["KEYPAD-PLAIN", "E6", "SPLIT2", "D5"] },
+]
+
+/**
+ * Unlisted boards that still render with the default router: the features page shows their default-router
+ * picture, or the benchmark compares them. tests/site-entries.test.ts checks this list covers BENCH_BOARDS and the
+ * features page's shots.
+ */
+export const DEFAULT_RENDER_ALSO = [
+  "p1", "p6", "p7-two-gaps",
+  "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO",
+  "MATRIX", "MATRIX-TR", "MATRIX-GAP", "MATRIX-SKETCH",
+  "F1", "F2", "G1", "G13",
+]
+
+const catalogEntries = catalogGroups.flatMap((g) => g.entries)
+const byKey = new Map([...catalogEntries, ...mixerEntries].map((e) => [e.key, e]))
+const galleryKeys = new Set([...gallery.flatMap((g) => g.keys), "p5", "p7"])
+for (const e of byKey.values()) e.withDefault = galleryKeys.has(e.key) || DEFAULT_RENDER_ALSO.includes(e.key)
+
+/** The gallery's groups, as shown on examples.html. */
+export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = gallery.map((g) => ({
+  name: g.name,
+  blurb: g.blurb,
+  entries: g.keys.map((k) => {
+    const e = byKey.get(k)
+    if (!e) throw new Error(`gallery names ${k}, which is no fixture or mixer board`)
+    return e
+  }),
+}))
+
+/** Mixer boards with a full section on mixer.html; the rest are rows of its table. */
+export const MIXER_SHOWN = ["p5", "p7"]
+
+export const allEntries: Entry[] = [...catalogEntries, ...mixerEntries]
 
 /** The group of boards `bun run bench` renders for a gate but the site doesn't show yet. */
 export const BENCH_ONLY_GROUP = "Bench only"
