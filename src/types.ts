@@ -382,6 +382,8 @@ export interface LaneReport {
   detour: number
   /** Share (0..1) of this line's length run within 1.5 pitch of another line of the bundle. */
   grouped: number
+  /** Vias the line takes, where a fanout exit is on another layer than the bundle (`entry: "fanout"`). */
+  vias?: number
 }
 
 export interface BundleReport {

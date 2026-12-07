@@ -43,6 +43,21 @@ Board rules (core 0.0.2506): the `<board>` record always carries tscircuit's def
 - **Relaxing tap trees.** Two things made every tap tree back off at first. Relaxed corners came back as short as stage 1's minimum segment for one trace, but a straight between two 45° turns loses 2·tan 22.5°·d on its inner lanes, so the pipeline passes stage 1's corner cut (0.83·d_max + L_min, or `cornerLength`) as `minSegment`. And moving a straight that lines tap into leaves a pad off its straight (TAP_OFF_PATH) or its stub too short: the pipeline inserts each tap's join point, dropped square onto the guide, as a pinned vertex, which relaxTree keeps along with the guide's direction for `minSegment` either side. Held taps can stop a relax altogether (DIRECT-SKETCH taps right at its corners), so the guide is relaxed once more without them before backing off. Back-off by stiffness rarely changes relaxTree's output, because its 45° re-snap takes the shortest valid shortcut regardless of the pull.
 
 
+## Fanout exits on any layer (Phase 3, brief J)
+
+Probe: `probes/p11-fanout-layers.tsx` (core 0.0.2506), a pad row and a 0.4 mm QFN in a `<fanout>` region, with `fanoutRoutingLayers` unset, `["top"]`, `["bottom"]` and `["top", "bottom"]`.
+
+| Question | Answer |
+| --- | --- |
+| Where does the phase learn an exit's layer? | `pointsToConnect[0].layer` of the connection (the `pcb_breakout_point_*`); the Circuit JSON's `pcb_breakout_point` carries the same `layer`. No `layers` list |
+| One layer per bus? | Yes in every probe: all exits of a bus are on one layer. Unset or `["top", "bottom"]`: top. `["bottom"]`: bottom |
+| Vias | The fanout's own vias are inside its traces (`srj.traces`, `route_type: "via"`, the board's minimum via, 0.3/0.2 mm); with `["bottom"]` each trace goes pad (top) → via → exit (bottom). Core writes no `pcb_via` element for them, and no terminal via on the exit |
+| Exit spacing | Uneven: 0.25–0.63 mm on the 0.5 mm row with `["top", "bottom"]`, 0.7 mm with one layer; 0.4–0.6 mm on the QFN-64 |
+| Exit order | Up the edge in pin order; the breakout point ids are not in that order |
+| Which edges | One edge per bus, even with corner `busFanoutDirections` (`top_right`, `center_right`); a QFN-32 at `["bottom"]` fails (no room for its vias between 0.4 mm pads) |
+
+The router reads each exit's layer from its point. An exit on another layer than the bundle (2+ layer boards) gets one via (`exitViaPlace` in src/fanout.ts): on the exit when the exits are a via plus `viaToVia` apart (and a via, half the fanout's trace and `viaToTrace` apart), else at the stub's join point on its lane, where the bundle pitch must leave `viaToTrace` beside a via. The exit-stub stagger (each lane jogs after the lanes it jogs towards) also keeps every via clear of the other vias and stubs, lengthening the straight exit until it does, so join-point vias stagger along the lanes. The lane's runs are split at the via (sliver removal never crosses it), copper is checked on each run's layer, and the via on both. Lane order is the exits' order along the fanout keepout's edge, counter-clockwise from the point behind the region (`crossingExits`); where that differs from their order across the bundle, a one-jog stub would cross and the bundle is refused (`FANOUT_EXITS_CROSS`). Once Phase 3's via rows (brief H, `placeViaRow`) land, tight exits on a tight pitch could widen into a staggered row instead of the `PITCH_TOO_SMALL` refusal.
+
 ## Any-angle and arc corners (Phase 2, brief D)
 
 - `geometry: "any-angle"` drops only the 45° check in `cleanPath`; the 90° turn limit stays. `chamferPath` cuts every turn over 45° (on a 45° path that is exactly the 90° turns, so 45° routes are unchanged bit for bit; the 90° case keeps the old `c0/√2` formula). `buildStub` and `padExitDirection` keep their old 45° code whenever both the lane and the pad exit are on the 45° grid, and use a general construction (exit along the pad axis, one jog at 45° to the lane) otherwise.
