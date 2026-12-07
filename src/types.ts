@@ -127,6 +127,21 @@ export type Length = number | string
 export type GuidedPt = Pt & { layer?: string }
 
 export interface BundleConfig {
+  /**
+   * A single guided net (Phase 4 S): one connection, routed as a bundle of one line along the guide with the
+   * same rules, planners and relaxing as a bus (a clock, a reset, a power net with `tree.mergeNets`). Matched
+   * against the connection's name in the routing data (`source_trace_7`), its trace id, or, with `circuit` in
+   * the config, the `<trace name>`. Its width is the trace's own (`<trace thickness>`), else the board's.
+   * Not with `bus` or `pair`.
+   */
+  trace?: string
+  /**
+   * Replay a stored route unchanged (Phase 4 S): the `locked` object a report gave for this bundle
+   * (`report.bundles[i].locked`), or its JSON text. The bundle skips planning, relaxing and tuning and keeps
+   * those traces byte for byte, as long as the pads it was routed between haven't moved (else
+   * LOCK_PAD_MOVED, naming the pad); its copper is rechecked against the board, as stage 1's is.
+   */
+  lock?: LockedBundle | string
   /** Bus to guide, matched against the bus ID (its JSX `name`). Defaults to the only bus in the phase. */
   bus?: string
   /**
@@ -260,6 +275,8 @@ export interface BundleConfig {
   relax?: RelaxConfig
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
+  /** Set from the circuit when `trace` names a `<trace name>`: the connection it is. Not for direct use. */
+  traceConnection?: string
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
   pairIndex?: number
 }
@@ -442,7 +459,8 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
-  kind: "bus" | "pair"
+  /** "trace": a single guided net (`trace`). */
+  kind: "bus" | "pair" | "trace"
   layer: string
   width: number
   pitch: number
@@ -493,6 +511,40 @@ export interface BundleReport {
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
+  /**
+   * The route as stored for replay: pass it back as the bundle's `lock` (as is, or as JSON text) and the next
+   * render keeps these traces unchanged while the pads stay put.
+   */
+  locked?: LockedBundle
+  /** True when this route is a replayed `lock` (no planning, relaxing or tuning ran). */
+  fromLock?: boolean
+}
+
+/** A pad a locked route ends on or touches, as it was when the route was stored. */
+export interface LockedPad {
+  /** pcb_port_id (else the pad's own id). */
+  id: string
+  center: Pt
+  width: number
+  height: number
+  rotation?: number
+  layers: string[]
+  part?: string
+  port?: string
+}
+
+/** A routed bundle, stored to replay unchanged (`BundleConfig.lock`). Plain JSON; treat it as opaque. */
+export interface LockedBundle {
+  version: 1
+  bundle: string
+  /** The points each connection joins, as routed. */
+  connections: { name: string; points: { x: number; y: number; layer: string }[] }[]
+  /** Every pad the route touches on its own nets. */
+  pads: LockedPad[]
+  traces: SrjTrace[]
+  copper: import("./router").CopperSeg[]
+  centerline: Pt[]
+  report: Omit<BundleReport, "locked" | "relax" | "fit">
 }
 
 export interface RelaxReport {

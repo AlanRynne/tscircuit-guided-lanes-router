@@ -16,7 +16,15 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
     pairIndexByName ??= pairIndices(srj, circuitJsonOf(config.circuit))
     return pairIndexByName.get(name)
   }
+  let traceNames: Map<string, string> | undefined
   return config.bundles.map((b) => {
+    if (b.trace !== undefined) {
+      // A <trace name> is only in the circuit; the routing data names the connection by its trace id.
+      if (b.traceConnection !== undefined || !config.circuit || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b
+      traceNames ??= traceConnections(srj, circuitJsonOf(config.circuit))
+      const conn = traceNames.get(b.trace)
+      return conn !== undefined ? { ...b, traceConnection: conn } : b
+    }
     const isPair = b.pair !== undefined || (b.bus === undefined && buses.length === 0)
     if (!isPair) {
       const name = b.bus ?? (buses.length === 1 ? buses[0]!.busId : undefined)
@@ -47,6 +55,19 @@ function pairIndices(srj: SimpleRouteJsonInput, circuitJson: readonly unknown[])
     const pos = e.differential_pair.positive_source_trace_id
     const i = (srj.differentialPairs ?? []).findIndex((p) => traceOfConn.get(p.connectionNames[0]) === pos)
     if (i >= 0) out.set(e.name, i)
+  }
+  return out
+}
+
+/** `<trace name>` → the phase's connection for that trace, from the circuit's source_trace records. */
+function traceConnections(srj: SimpleRouteJsonInput, circuitJson: readonly unknown[]): Map<string, string> {
+  const connOfTrace = new Map(srj.connections.map((c) => [c.source_trace_id ?? c.name, c.name]))
+  const out = new Map<string, string>()
+  for (const e of circuitJson as any[]) {
+    if (e?.type !== "source_trace") continue
+    const conn = connOfTrace.get(e.source_trace_id)
+    if (conn === undefined) continue
+    for (const n of [e.name, e.display_name]) if (typeof n === "string" && n && !out.has(n)) out.set(n, conn)
   }
   return out
 }

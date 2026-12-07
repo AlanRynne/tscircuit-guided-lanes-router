@@ -145,6 +145,8 @@ export interface ResolvedBundle {
   gap?: number
   /** For pairs: [positive, negative]. */
   polarity?: [string, string]
+  /** A single guided net (`trace`): one line, routed as a bus of one. */
+  single?: boolean
   warnings: string[]
 }
 
@@ -216,7 +218,7 @@ const centroid = (pts: Pt[]): Pt => ({
 /* ------------------------------------------------------------------ */
 
 export const bundleLabel = (cfg: BundleConfig, index: number) =>
-  cfg.bus ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
+  cfg.bus ?? cfg.trace ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
 
 /** Reject config that would otherwise surface as a TypeError, a NaN-driven hang or a bare Error. */
 function validateConfig(cfg: BundleConfig, b: { label: string }) {
@@ -278,6 +280,8 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   if (t === undefined || t === "auto") return
   if (typeof t !== "object" || t === null) return bad('tree must be "auto" or an options object')
   if (t.planner !== undefined && t.planner !== "search" && t.planner !== "guides") bad(`tree.planner must be "search" or "guides", got ${JSON.stringify(t.planner)}`)
+  if (t.mergeNets !== undefined && typeof t.mergeNets !== "boolean") bad(`tree.mergeNets must be true or false, got ${JSON.stringify(t.mergeNets)}`)
+  if (t.mergeNets && t.planner !== "guides") bad('tree.mergeNets joins a net\'s other pads with the guides planner only; set tree.planner: "guides"')
   if (t.pins !== undefined && t.pins !== "fixed" && t.pins !== "free") bad(`tree.pins must be "fixed" or "free", got ${JSON.stringify(t.pins)}`)
   length(t.gridStep, "tree.gridStep", "positive")
   length(t.bendCost, "tree.bendCost", "nonneg")
@@ -386,6 +390,39 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
   const connWidth = (conns: SrjConnection[]) => {
     const ws = conns.map((c) => c.nominalTraceWidth ?? c.width).filter((w): w is number => w !== undefined)
     return ws.length ? Math.max(...ws) : undefined
+  }
+
+  if (cfg.trace !== undefined) {
+    // A single guided net (Phase 4 S): one connection, routed as a bus of one line.
+    if (cfg.bus !== undefined || cfg.pair !== undefined) fail("UNKNOWN_BUNDLE", b, "a bundle names a trace and a bus or pair; a single net is its own bundle")
+    if (typeof cfg.trace !== "string" || !cfg.trace) fail("UNKNOWN_BUNDLE", b, "trace must be a connection or trace name")
+    if (cfg.layers) fail("UNKNOWN_BUNDLE", b, "layers (a bundle split across two layers) is for buses; a single net runs on one layer at a time")
+    const want = cfg.traceConnection ?? cfg.trace
+    const conn = srj.connections.find((c) => c.name === want) ?? srj.connections.find((c) => c.source_trace_id === want)
+    if (!conn)
+      return fail(
+        "UNKNOWN_BUNDLE",
+        b,
+        `trace "${cfg.trace}" isn't a connection in this phase${srj.connections.length <= 12 ? `; connections here: ${srj.connections.map((c) => c.name).join(", ") || "none"}` : ""} (pass the circuit in the config to name it by its <trace name>)`,
+      )
+    const width =
+      fromTscircuit("pcbTraceWidth", connWidth([conn]) ?? srj.nominalTraceWidth, "the trace's width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth")) ?? srj.minTraceWidth
+    widthForSpacing = width
+    const inBus = buses.find((x) => x.connectionNames.includes(conn.name))
+    if (inBus) warnings.push(`${conn.name} is also in <bus> ${inBus.busId}; routed alone, so the bus's rules (skew, length) don't apply to it here`)
+    return {
+      label,
+      kind: "bus",
+      single: true,
+      connections: [conn],
+      width,
+      pitch: parseSpacing("3w", width),
+      ...common,
+      layer: (checkVertexLayers(), cfg.layer ?? firstLayer ?? "top"),
+      maxUncoupled: parseLength(cfg.maxUncoupled ?? DEFAULT_MAX_UNCOUPLED, "maxUncoupled"),
+      skewLimit: undefined,
+      warnings,
+    }
   }
 
   const isPair = cfg.pair !== undefined || (cfg.bus === undefined && buses.length === 0)
@@ -2325,7 +2362,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Length rules, as tscircuit's DRC checks them (pad to pad, planar): maxLengthSkew over the lanes and
   // the lengthMatchTo connections routed in earlier phases, and min/max length (targetLength ± tolerance).
   let lengths = lanesPts.map((pts) => polylineLength(pts))
-  const busData = rb.kind === "bus" ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
+  const busData = rb.kind === "bus" && !rb.single ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
   const matchNames = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
   const earlier = earlierLengths(srj)
   const fixed = matchNames.flatMap((n) => (earlier.has(n) ? [earlier.get(n)!] : []))
@@ -2497,7 +2534,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     centerline,
     report: {
       bundle: rb.label,
-      kind: rb.kind,
+      kind: rb.single ? "trace" : rb.kind,
       layer: rb.layer,
       width: w,
       pitch: p,
