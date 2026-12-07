@@ -398,6 +398,12 @@ export interface GuidedLanesConfig {
    */
   checkFit?: boolean
   /**
+   * Negotiate between bundles (default true): route them in a fixed order whatever order they're listed in
+   * (costliest first), and when one runs into another, shove a guide sideways or rip one up and reroute it
+   * (src/negotiate.ts). `false` routes them one at a time in config order, each earlier one a fixed obstacle.
+   */
+  negotiate?: boolean
+  /**
    * The board's stackup, for a board tscircuit has none for. tscircuit writes one (`pcb_stackup`) when the
    * `<board>` has a `fabricatorPreset`; the router reads it through `circuit`, and a different one here is
    * refused with CONFIG_CONFLICT. Same shape as Circuit JSON's `pcb_stackup`: layers top to bottom.
@@ -487,12 +493,28 @@ export interface BundleReport {
   fit?: { slack?: number; at?: string; skipped?: string }
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
+  /**
+   * Bundle-to-bundle negotiation (src/negotiate.ts): how often this bundle's guide was shoved sideways off
+   * another bundle, ripped up and rerouted around one, or had a tap line moved to another straight.
+   */
+  negotiation?: NegotiationReport
   /** Where the bundle changes layer: one via row per change, in order along the path. */
   viaRows?: ViaRowReport[]
   /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
+}
+
+export interface NegotiationReport {
+  shoves: number
+  ripUps: number
+  /** Local shoves: a tap line that ran into a pad moved to another straight of the guide. */
+  tapShoves: number
+  /** What each shove or rip-up did, in order. */
+  notes: string[]
+  /** Set when negotiation couldn't route every bundle and the phase was routed in config order instead. */
+  fallback?: string
 }
 
 export interface RelaxReport {

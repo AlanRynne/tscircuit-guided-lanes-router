@@ -40,6 +40,7 @@ export { tuneStubs, lengthWindow, type TuneInput, type TuneLane, type TuneEnd, t
 export { bendDelta, bendSkew, bendSkews, pathBendSkew, type BendSkew } from "./skew"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
 export { relaxTree, type RelaxInput, type RelaxResult, type RelaxPt, type RelaxObstacle } from "./relax"
+export { negotiate, canonicalOrder, bundleCost, shoveAwayFromCopper, shiftStraights, type NegotiateInput, type NegotiateResult, type RouteOneFn } from "./negotiate"
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
@@ -91,7 +92,7 @@ export function solveGuidedLanes(
   const bundles = applyDeclarations(srj, config, declarations)
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup })
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
