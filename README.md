@@ -461,6 +461,8 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ## Development
 
+**Branches.** Work lands on `dev`: open pull requests against `dev`, not `main`. A release is a pull request from `dev` into `main`, opened when the maintainer decides to release; `main` (the default branch) only changes that way, and the documentation site deploys from it. CI runs on every pull request and on pushes to `main` and `dev`; the nightly run tests `dev`.
+
 ```bash
 bun install
 bun run test         # the quick suite, about 25 s (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
@@ -477,7 +479,7 @@ bun run bench        # the benchmark: every board against tscircuit's default ro
 
 `bun run bench` renders the same boards as the site (cached in `site/.cache`, so a second run is quick), measures the benchmark boards (mixer p1–p7, the DIRECT and MATRIX keyboards, F1, F2 and the hand-off board) against tscircuit's default router, and prints each phase's gate: completion, DRC, length ratio to the default router, worst-line detour, bends and runtime. It writes `bench/latest.json`; `--baseline` also writes [`bench/baseline.json`](bench/baseline.json), the committed baseline with the tscircuit versions it was measured on, and `--gate <phase>` exits 1 unless that phase's gate passes. The nightly run uses `--gate 1`; the site's Benchmark page shows the latest numbers next to the baseline.
 
-CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
+CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
 `examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1 and F2 (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), and FIT1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
