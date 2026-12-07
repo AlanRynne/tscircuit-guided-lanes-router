@@ -1,5 +1,4 @@
 import { type Pt, TAN_22_5, add, dir, dist, dot, mul, perpLeft, rotate, sub } from "./geometry"
-import { placeViaRow } from "./viarow"
 import { GuidedLanesError } from "./errors"
 import { locateTap, nodeOrders, treeParents, along } from "./order"
 import { pointInPolygon } from "./rules"
@@ -15,8 +14,10 @@ import {
   obstacleShape,
   resolveBundle,
 } from "./router"
+import { obstacleIndex, traceIndex } from "./spatial"
 import { parseLength } from "./units"
-import type { BundleConfig, SimpleRouteJsonInput, SrjWire } from "./types"
+import { layerChanges, placeViaRow } from "./viarow"
+import type { BundleConfig, SimpleRouteJsonInput } from "./types"
 
 /**
  * Pre-route fit check: before any bundle is routed, each stretch of each drawn guide is measured for the
@@ -144,15 +145,11 @@ interface Ctx {
   rb: ResolvedBundle
   /** Whether a net name belongs to one of the bundle's own lanes (their pads and copper aren't in the way). */
   own: (net: string) => boolean
-  /** The layer checked, when not the bundle's (a split bundle's second half). */
-  layer?: string
 }
 
 /** Everything lane centres on the stretch A→B must keep clear of. */
-function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
-  const { srj, own } = ctx
-  // A split bundle's halves are checked one layer at a time.
-  const rb = ctx.layer ? { ...ctx.rb, layer: ctx.layer } : ctx.rb
+function blockersOn(ctx: Ctx, A: Pt, B: Pt, layers: string[] = [ctx.rb.layer]): Blocker[] {
+  const { srj, rb, own } = ctx
   const u = dir(A, B)
   const L = dist(A, B)
   const w = rb.width
@@ -160,10 +157,10 @@ function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
   const push = (ext: Extent | undefined, margin: number, label: string) => {
     if (ext) out.push({ ...ext, lo: ext.lo - margin, hi: ext.hi + margin, label })
   }
-  for (const o of srj.obstacles) {
-    // Copper pours are filled after routing and keep their own clearance from everything.
-    if (o.isCopperPour) continue
-    if (!o.layers.includes(rb.layer) && !o.isNonPlatedHole) continue
+  // Only what lies across the stretch can bound it; the indexes give those, in the routing data's order.
+  const obstacles = obstacleIndex(srj)
+  for (const i of [...new Set(layers.flatMap((l) => obstacles.queryStrip(l, A, B)))].sort((x, y) => x - y)) {
+    const o = srj.obstacles[i]!
     if (o.connectedTo.some(own)) continue
     const shape = obstacleShape(o)
     const margin = (o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance) + w / 2
@@ -172,23 +169,20 @@ function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
       : lateralExtent(rectCorners(shape), A, u, L)
     push(ext, margin, obstacleLabel(o))
   }
-  // Earlier phases' copper on this layer.
-  for (const t of srj.traces ?? []) {
-    const name = t.connection_name ?? t.pcb_trace_id
-    if (own(name)) continue
-    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
-    for (let i = 0; i < wires.length - 1; i++) {
-      const a = wires[i]!
-      const z = wires[i + 1]!
-      if (a.layer !== z.layer || a.layer !== rb.layer) continue
-      const spacing = rb.spacingToOther ? rb.spacingToOther(a.width) : 0
-      push(lateralExtent(segPoly(a, z), A, u, L), Math.max(rb.clearance + (w + a.width) / 2, spacing), `a trace of ${name}`)
-    }
-    for (const r of t.route) {
-      if (r.route_type !== "via" || (String(r.from_layer) !== rb.layer && String(r.to_layer) !== rb.layer)) continue
-      const d = Number(r.via_diameter ?? rb.rules.existingViaDiameter)
-      push(circleExtent(r as unknown as Pt, d / 2, A, u, L), rb.clearance + w / 2, `a via of ${name}`)
-    }
+  // Earlier phases' copper on these layers: each trace's wires, then its vias.
+  const traces = traceIndex(srj, rb.rules.existingViaDiameter)
+  const segs = [...new Set(layers.flatMap((l) => traces.queryStrip(l, A, B)))]
+    .map((i) => traces.items[i]!)
+    .sort((x, y) => x.trace - y.trace || (x.kind === y.kind ? 0 : x.kind === "wire" ? -1 : 1) || x.at - y.at)
+  for (let k = 0; k < segs.length; k++) {
+    const t = segs[k]!
+    // A via whose two layers are both this one is indexed twice; it counts once.
+    if (k > 0 && t.kind === "via" && segs[k - 1]!.kind === "via" && segs[k - 1]!.trace === t.trace && segs[k - 1]!.at === t.at) continue
+    if (own(t.connection)) continue
+    if (t.kind === "wire") {
+      const spacing = rb.spacingToOther ? rb.spacingToOther(t.width) : 0
+      push(lateralExtent(segPoly(t.a, t.b), A, u, L), Math.max(rb.clearance + (w + t.width) / 2, spacing), `a trace of ${t.connection}`)
+    } else push(circleExtent(t.a, t.width / 2, A, u, L), rb.clearance + w / 2, `a via of ${t.connection}`)
   }
   // The board edge: the nearest edge on each side bounds the room, so it reaches outward without end.
   const outline = rb.rules.outline
@@ -238,9 +232,9 @@ function freeGaps(blockers: Blocker[]): [number, number][] {
 }
 
 /** Check one stretch: lane centres D (+ left of A→B). Returns the slack, and a misfit when it's negative. */
-function checkStretch(ctx: Ctx, line: string, A: Pt, B: Pt, D: number[]): { slack: number; misfit?: FitSpot } {
+function checkStretch(ctx: Ctx, line: string, A: Pt, B: Pt, D: number[], layers?: string[]): { slack: number; misfit?: FitSpot } {
   if (!D.length || dist(A, B) < EPSF) return { slack: Infinity }
-  const blockers = blockersOn(ctx, A, B)
+  const blockers = blockersOn(ctx, A, B, layers)
   const slack = slackOf(D, blockers)
   if (slack >= -EPSF) return { slack }
   const { rb } = ctx
@@ -344,6 +338,48 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
 
   if (rb.layers) return checkSplit(ctx, rb, centerline, names)
 
+  // Layer changes (Phase 3): each stretch is checked on its own layer; a via row's fan-out and fan-in are left
+  // to stage 1 (as corners are), and each line of vias is checked on every layer, at the row's spread pitch.
+  const { changes } = layerChanges(path, rb.layer)
+  if (changes.length && entry === "taps") return skip("layer changes on a tap bundle are checked by stage 1")
+  const sOf = (q: Pt) => {
+    let acc = 0
+    for (let k = 0; k < centerline.length - 1; k++) {
+      const A = centerline[k]!
+      const B = centerline[k + 1]!
+      if (dist(A, q) + dist(q, B) - dist(A, B) < 1e-6) return { s: acc + dist(A, q), u: dir(A, B) }
+      acc += dist(A, B)
+    }
+    return undefined
+  }
+  const spans: { s0: number; s1: number; from: string; to: string; lines: { at: Pt; u: Pt; D: number[] }[] }[] = []
+  for (const ch of changes) {
+    const where = sOf(ch.at)
+    if (!where) return skip("a layer change falls inside a corner cut; stage 1 says why")
+    const row = placeViaRow({
+      at: ch.at,
+      dir: where.u,
+      lanes: names.map((name, i) => ({ name, offset: laneOffset(i, N, p) })),
+      pitch: p,
+      via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
+      clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
+      from: ch.from,
+      to: ch.to,
+      width: w,
+      traceGap: rb.clearance,
+    })
+    // One line square to the path through each row of vias; its lanes there are the row's.
+    const lines = new Map<number, { at: Pt; u: Pt; D: number[] }>()
+    for (const v of row.vias) {
+      const t = Math.round(dot(sub(v.at, ch.at), where.u) * 1e6)
+      const l = lines.get(t) ?? { at: add(ch.at, mul(where.u, t / 1e6)), u: where.u, D: [] }
+      l.D.push(dot(sub(v.at, ch.at), perpLeft(where.u)))
+      lines.set(t, l)
+    }
+    spans.push({ s0: where.s - row.length / 2, s1: where.s + row.length / 2, from: ch.from, to: ch.to, lines: [...lines.values()] })
+  }
+  const layerAt = (sMid: number) => spans.filter((sp) => sp.s1 <= sMid).reduce((_, sp) => sp.to, rb.layer)
+
   /** Per node line: who joins it, where (distance along it), and its lane order (index 0 rightmost). */
   let lines: Pt[][] = [centerline]
   let orders: string[][] = [[]]
@@ -409,6 +445,20 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
   }
 
   const result: FitResult = { bundle: rb.label, misfits: [] }
+  const note = (lineName: string, a: Pt, b: Pt, r: { slack: number; misfit?: FitSpot }) => {
+    if (result.slack === undefined || r.slack < result.slack) {
+      result.slack = r.slack
+      result.at = `${lineName} ${fmt(a)}–${fmt(b)}`
+    }
+    if (r.misfit) result.misfits.push(r.misfit)
+  }
+  // Each line of a via row's vias: the via pads reach past a trace's width, so this is never stricter than stage 1.
+  for (const sp of spans)
+    for (const l of sp.lines) {
+      const a = add(l.at, mul(l.u, -5e-4))
+      const b = add(l.at, mul(l.u, 5e-4))
+      note("path", a, b, checkStretch(ctx, "path", a, b, l.D, [sp.from, sp.to]))
+    }
   lines.forEach((line, ni) => {
     const order = orders[ni]!
     const lineName = ni === 0 ? "path" : `branch ${ni - 1}`
@@ -420,21 +470,19 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
       const L = dist(A, B)
       const u = dir(A, B)
       // Split the straight where lanes join, so each piece holds the lanes surely on it.
-      const cuts = [0, ...js.map((j) => j.s - acc).filter((s) => s > EPSF && s < L - EPSF), L].sort((a, b) => a - b)
+      const rowCuts = ni === 0 ? spans.flatMap((sp) => [sp.s0 - acc, sp.s1 - acc]) : []
+      const cuts = [0, ...[...js.map((j) => j.s - acc), ...rowCuts].filter((s) => s > EPSF && s < L - EPSF), L].sort((a, b) => a - b)
       for (let c = 0; c < cuts.length - 1; c++) {
         const s0 = cuts[c]!
         const s1 = cuts[c + 1]!
         if (s1 - s0 < EPSF) continue
+        const sMid = acc + (s0 + s1) / 2
+        if (ni === 0 && spans.some((sp) => sMid > sp.s0 && sMid < sp.s1)) continue
         const present = new Set(js.filter((j) => j.s <= acc + s0 + EPSF).flatMap((j) => j.keys))
         const D = order.filter((n) => present.has(n)).map((n) => laneOffset(order.indexOf(n), order.length, p))
         const a = add(A, mul(u, s0))
         const b = add(A, mul(u, s1))
-        const { slack, misfit } = checkStretch(ctx, lineName, a, b, D)
-        if (result.slack === undefined || slack < result.slack) {
-          result.slack = slack
-          result.at = `${lineName} ${fmt(a)}–${fmt(b)}`
-        }
-        if (misfit) result.misfits.push(misfit)
+        note(lineName, a, b, checkStretch(ctx, lineName, a, b, D, ni === 0 ? [layerAt(sMid)] : undefined))
       }
       acc += L
     }
@@ -485,7 +533,7 @@ function checkSplit(ctx: Ctx, rb: ResolvedBundle, centerline: Pt[], names: strin
     const b = add(A, mul(u, s1))
     rb.layers!.forEach((layer, h) => {
       const D = Array.from({ length: halves[h]! }, (_, i) => laneOffset(i, halves[h]!, p))
-      const { slack, misfit } = checkStretch({ ...ctx, layer }, `path (${layer})`, a, b, D)
+      const { slack, misfit } = checkStretch(ctx, `path (${layer})`, a, b, D, [layer])
       if (result.slack === undefined || slack < result.slack) {
         result.slack = slack
         result.at = `path (${layer}) ${fmt(a)}–${fmt(b)}`

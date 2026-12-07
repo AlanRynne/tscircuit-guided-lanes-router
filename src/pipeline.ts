@@ -3,7 +3,8 @@ import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type Rela
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
 import { parseLength } from "./units"
 import { cleanPath, defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, routeBundle, routePlan, type ResolvedBundle, type RouteContext, type RoutedBundle } from "./router"
-import type { BundleConfig, RelaxConfig, RelaxReport, SrjWire } from "./types"
+import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
+import { layerChanges } from "./viarow"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -122,7 +123,9 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
     report.iterations += res.iterations
     if (res.branches.length !== guide.branches.length) return { fail: `the relaxer returned ${res.branches.length} branches for ${guide.branches.length}` }
     if (samePolyline(res.path, guide.path) && res.branches.every((b, i) => samePolyline(b, guide.branches[i]!))) return { fail: "the relaxer left the guide as it was", unchanged: true }
-    const path = res.path.map(xy)
+    // Layers stay on the vertices: the recheck places a via row wherever the layer changes.
+    const layered = res.path.some((p) => p.layer !== undefined && p.layer !== rb.layer)
+    const path = res.path.map((p): GuidedPt => (layered && p.layer !== undefined ? { x: p.x, y: p.y, layer: p.layer } : xy(p)))
     const branches = res.branches.map((b) => b.map(xy))
     report.rechecks++
     let routed: RoutedBundle
@@ -199,8 +202,49 @@ function stage1Guide(cfg: BundleConfig, stage1: RoutedBundle, rb: ResolvedBundle
   if (!cfg.path) return { skip: "no path drawn: stage 1 ran straight between the pad groups, which is already taut" }
   const path = cleanPath(cfg.path, rb, cfg.geometry)
   const branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry))
-  if (path.length < 3 && !branches.length) return { skip: "the path is one straight: nothing to relax" }
-  return { path, branches, taps: [], drawn: { path, branches } }
+  const { changes } = layerChanges(path, rb.layer)
+  if (path.length - changes.length < 3 && !branches.length) return { skip: "the path is one straight: nothing to relax" }
+  const rows = stage1.report.viaRows ?? []
+  if (!rows.length) return { path, branches, taps: [], drawn: { path, branches } }
+  const pinned = withRowPins(path, rows, rowMargin(cfg, rb))
+  return { path: pinned.path, branches, taps: pinned.pins, drawn: { path, branches } }
+}
+
+/** The straight a via row needs either side of its row, past the row itself: a corner cut there would eat into it. */
+const rowMargin = (cfg: BundleConfig, rb: ResolvedBundle) =>
+  cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.connections.length - 1) * rb.pitch) / 2, rb.width)
+
+/**
+ * A via row sits on a straight of the guide: the relaxer keeps a layer change where it is, and pinning a vertex
+ * either side of the row (half its length plus a corner cut out) keeps the straight through it straight, so the
+ * recheck can place the row again.
+ */
+function withRowPins(path: GuidedPt[], rows: ViaRowReport[], margin: number): { path: GuidedPt[]; pins: Pt[] } {
+  const out = [...path]
+  const pins: Pt[] = []
+  for (const r of rows) {
+    const i = out.findIndex((q) => dist(q, r.at) < 1e-6)
+    if (i <= 0 || i >= out.length - 1) continue
+    pins.push(xy(out[i]!))
+    const reach = r.length / 2 + margin
+    // After the change first (indices before it stay put), then before it.
+    const B = out[i + 1]!
+    if (dist(out[i]!, B) > reach + 1e-6) {
+      const q = { ...xy(out[i]!), layer: r.to }
+      const u = dir(out[i]!, B)
+      const p = { x: q.x + u.x * reach, y: q.y + u.y * reach, layer: r.to }
+      out.splice(i + 1, 0, p)
+      pins.push(xy(p))
+    }
+    const A = out[i - 1]!
+    if (dist(A, out[i]!) > reach + 1e-6) {
+      const u = dir(out[i]!, A)
+      const p = { x: out[i]!.x + u.x * reach, y: out[i]!.y + u.y * reach, layer: r.from }
+      out.splice(i, 0, p)
+      pins.push(xy(p))
+    }
+  }
+  return { path: out, pins }
 }
 
 /**
@@ -241,7 +285,7 @@ function withTapPins(guide: Stage1Guide, stage1: RoutedBundle, rb: ResolvedBundl
     line.splice(best.k + 1, 0, best.foot)
     taps.push(best.foot)
   }
-  return { ...guide, path: lines[0]!, branches: lines.slice(1), taps }
+  return { ...guide, path: lines[0]!, branches: lines.slice(1), taps: [...guide.taps, ...taps] }
 }
 
 /** Where stage 1 joined each tap line to its lane: the end of its start stub, where its lane begins. */
@@ -267,14 +311,16 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
   const own = rb.connections.map((c) => c.name)
   const mine = (n: string) => own.some((o) => sameNet(n, o))
   const holeClear = rb.rules.traceToHole
-  const bundleLayers = rb.layers ?? [rb.layer]
-  const onLayers = (ls: string[]) => bundleLayers.some((l) => ls.includes(l))
   const obstacles: RelaxObstacle[] = []
+  // The layers the guide runs on (a via row changes it); each obstacle blocks only the segments on its layers.
+  const pathLayers = layerChanges(guide.path, rb.layer).layers
+  const used = new Set([rb.layer, ...pathLayers, ...(rb.layers ?? [])])
+  // A split bundle (layers) runs the whole guide on both of its layers: what blocks either blocks every segment.
+  const blocksOn = (ls: string[]) => (rb.layers && ls.some((l) => rb.layers!.includes(l)) ? [...new Set([...ls, ...rb.layers])] : ls)
   for (const o of srj.obstacles) {
     if (o.isCopperPour || o.connectedTo.some(mine)) continue
-    // A split bundle (layers) runs on both of its layers: what blocks either blocks its guide.
-    if (!onLayers(o.layers) && !o.isNonPlatedHole) continue
-    obstacles.push({ shape: obstacleShape(o), clearance: o.isNonPlatedHole ? holeClear : rb.clearance, layers: o.layers, net: o.connectedTo })
+    if (!o.layers.some((l) => used.has(l)) && !o.isNonPlatedHole) continue
+    obstacles.push({ shape: obstacleShape(o), clearance: o.isNonPlatedHole ? holeClear : rb.clearance, layers: blocksOn(o.layers), net: o.connectedTo })
   }
   // Earlier phases' traces and earlier bundles' copper, as thin rotated rectangles.
   const segs: { a: Pt; b: Pt; width: number; layer: string; connection: string }[] = [...ctx.routed]
@@ -283,12 +329,14 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     for (let i = 0; i < w.length - 1; i++) if (w[i]!.layer === w[i + 1]!.layer) segs.push({ a: w[i]!, b: w[i + 1]!, width: w[i]!.width, layer: w[i]!.layer, connection: t.connection_name ?? t.pcb_trace_id })
   }
   for (const s of segs) {
-    if (!onLayers([s.layer]) || mine(s.connection)) continue
-    obstacles.push({ shape: segmentShape(s.a, s.b, s.width), clearance: rb.clearance, layers: [s.layer], net: [s.connection] })
+    if (!used.has(s.layer) || mine(s.connection)) continue
+    obstacles.push({ shape: segmentShape(s.a, s.b, s.width), clearance: rb.clearance, layers: blocksOn([s.layer]), net: [s.connection] })
   }
   // Lanes per straight, counted where stage 1's lanes cross the straight's midpoint square to it.
   const lines = [guide.path, ...guide.branches]
-  const laneSets = bundleLayers.map((l) => stage1.copper.filter((c) => c.role === "lane" && c.layer === l))
+  const lanes = stage1.copper.filter((c) => c.role === "lane")
+  // Counted per layer: a split bundle's halves overlap, one on each layer.
+  const laneSets = [...new Set(lanes.map((c) => c.layer))].map((l) => lanes.filter((c) => c.layer === l))
   const N = rb.connections.length
   const reach = ((N - 1) * rb.pitch) / 2 + rb.pitch / 2
   const counts = lines.map((line) =>
@@ -299,19 +347,26 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
       const p = { x: m.x + n.x * reach, y: m.y + n.y * reach }
       const q = { x: m.x - n.x * reach, y: m.y - n.y * reach }
       // Per layer: a split bundle's halves overlap, each on its own layer.
-      return Math.max(...laneSets.map((lanes) => new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size))
+      return Math.max(0, ...laneSets.map((lanes) => new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size))
     }),
   )
   // A straight no lane crosses at its midpoint (a corner cut took it) carries what its neighbours do.
   for (const c of counts) for (let k = 0; k < c.length; k++) if (!c[k]) c[k] = Math.max(c[k - 1] ?? 0, c[k + 1] ?? 0, 1)
+  // A via row's segments (either side of its layer change) carry the row's own half width (its vias, its fan-out).
+  const rowHalf = new Map<number, number>()
+  for (const r of stage1.report.viaRows ?? []) {
+    const i = guide.path.findIndex((q) => dist(q, r.at) < 1e-6)
+    if (i > 0) for (const k of [i - 1, i]) rowHalf.set(k, Math.max(rowHalf.get(k) ?? 0, r.halfWidth))
+  }
   const halfWidth = (part: "path" | number, segment: number) => {
     const n = counts[part === "path" ? 0 : part + 1]?.[segment] ?? N
     // The copper's half width; each obstacle carries its own clearance, which relaxTree adds (so it isn't counted twice).
-    return ((n - 1) * rb.pitch) / 2 + rb.width / 2
+    const copper = ((n - 1) * rb.pitch) / 2 + rb.width / 2
+    return part === "path" ? Math.max(copper, rowHalf.get(segment) ?? 0) : copper
   }
   const pinned: Pt[] = [guide.path[0]!, guide.path[guide.path.length - 1]!, ...guide.branches.map((b) => b[0]!), ...guide.taps]
   return {
-    path: guide.path.map((p) => ({ ...p, layer: rb.layer })),
+    path: guide.path.map((p, i) => ({ x: p.x, y: p.y, layer: pathLayers[i]! })),
     branches: guide.branches.map((b) => b.map((p) => ({ ...p, layer: rb.layer }))),
     pinned,
     halfWidth,
@@ -336,7 +391,7 @@ function segmentShape(a: Pt, b: Pt, width: number): RectShape {
 
 /* ---- Recheck ---- */
 
-function recheck(ctx: RouteContext, cfg: BundleConfig, index: number, stage1: RoutedBundle, guide: Stage1Guide, path: Pt[], branches: Pt[][], tune: TuneStep): RoutedBundle {
+function recheck(ctx: RouteContext, cfg: BundleConfig, index: number, stage1: RoutedBundle, guide: Stage1Guide, path: GuidedPt[], branches: Pt[][], tune: TuneStep): RoutedBundle {
   const oldLines = [guide.path, ...guide.branches]
   const newLines = [path, ...branches]
   if (stage1.tree) {
