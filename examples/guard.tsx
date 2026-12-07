@@ -1,6 +1,6 @@
 import type { ReactElement } from "react"
 import { GuidedBus, type GuidedLanesAlgorithm } from "../src"
-import { PadRow, laneNames, noRouting, type Fixture } from "./lib"
+import { PadRow, laneNames, noRouting, unusedPhase, type Fixture } from "./lib"
 
 /**
  * Guard lanes (Phase 4 P, src/guard.ts): GND lanes inside a bus, routed pad to pad on the connectors' GND pins
@@ -15,7 +15,7 @@ const GUARD_PHASE = 2
 
 const guardBoard =
   (o: { pins: number; gnd: number[]; y1?: number; pourOutline?: { x: number; y: number }[]; pour?: boolean; extra?: ReactElement[] }) =>
-  (phase: ReactElement, lanes?: GuidedLanesAlgorithm) => {
+  (phase: ReactElement, lanes: GuidedLanesAlgorithm = unusedPhase()) => {
     const sig = signalPins(o.pins, o.gnd)
     const names = laneNames("D", sig.length)
     return (

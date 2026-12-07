@@ -2876,7 +2876,12 @@ export function netMatcher(srj: SimpleRouteJsonInput) {
   }
   for (const o of srj.obstacles) for (const n of o.connectedTo.slice(1)) parent.set(find(n), find(o.connectedTo[0]!))
   // A guard lane (src/guard.ts) is its net.
-  const net = (x: string) => find(guardNetOf(x) ?? x)
+  const memo = new Map<string, string>()
+  const net = (x: string) => {
+    let r = memo.get(x)
+    if (r === undefined) memo.set(x, (r = find(guardNetOf(x) ?? x)))
+    return r
+  }
   return (x: string, y: string) => x === y || net(x) === net(y)
 }
 
