@@ -10,6 +10,7 @@ import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
 import { tuningFixtures, tzNoZoneFixture } from "./tuning"
 import { singleFixtures } from "./single"
+import { showcaseFixture } from "./showcase"
 import { negotiateFixtures } from "./negotiate"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
@@ -433,4 +434,7 @@ errorFixtures.push(...impedanceErrorFixtures)
 integrationFixtures.push(...tuningFixtures)
 errorFixtures.push(tzNoZoneFixture)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures]
+/** Realistic boards that combine features (the site's Showcase group). */
+export const showcaseFixtures: Fixture[] = [showcaseFixture]
+
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...showcaseFixtures]
