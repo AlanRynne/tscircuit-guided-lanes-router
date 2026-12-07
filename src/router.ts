@@ -207,6 +207,8 @@ interface Tap {
   approach: Pt[]
   /** vias: "auto": a via on the lane itself, where the run from the pad crosses it; the run's layer. */
   autoVia?: string
+  /** The layer the tap's line runs on where it joins (the bundle's, unless the tree changes layer before it). */
+  layer?: string
   viaD: number
   viaHole: number
 }
@@ -1236,9 +1238,9 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
   const cleanGuides = [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))]
   const guides: GuidedPt[][] = layeredGuides ? cleanGuides.map((g, gi) => withGuideLayers(rawGuides[gi]!, g, rb.layer)) : cleanGuides
   const straightLayers = layeredGuides || planLayers ? guides.map((g, gi) => guideSegmentLayers(rawGuides[gi]!, g, rb.layer)) : undefined
-  // Stage 1 changes layer only on the trunk past every tap and merge: no tap from the trunk's first layer change on.
-  const firstChange = straightLayers?.[0]?.findIndex((l) => l !== rb.layer) ?? -1
-  const tapClosed = firstChange >= 0 ? (node: number, i: number) => node === 0 && i >= firstChange : undefined
+  // Stage 1 takes taps on either side of a via row, on the layer their line runs on there; a tap that lands
+  // within a row is refused by stage 1, and the planner's validation moves it.
+  const tapClosed: ((node: number, i: number) => boolean) | undefined = undefined
   /** Nets with several pads away from the end (the guides planner): the candidates for the tap, nearest a guide first. */
   const merged = new Map<string, { cands: Pad[]; keep: SrjPoint[]; at: number }>()
   const startFor = (conn: SrjConnection, pad: Pad): TreeStart => {
@@ -1246,15 +1248,16 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     obstacles.forEach((o, oi) => {
       if (o.connectedTo.some((x) => sameNetOf(x, conn.name))) own.add(oi)
     })
-    // Lines leave on the bundle's (first) layer: stage 1 changes layer only on the trunk, past every tap and merge.
-    const layers = planLayers ? [layerIx(rb.layer)] : undefined
+    // Lines leave on any planned layer their pad is on (stage 1 changes layer on any line).
+    const padLayers = planLayers ? [...new Set([...pad.layers, String(pad.point.layer ?? "")])].map(layerIx).filter((i) => i >= 0) : []
+    const layers = planLayers ? (padLayers.length ? padLayers : [layerIx(rb.layer)]) : undefined
     const layerNames = [...new Set([...pad.layers, pad.point.layer])]
     return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined, layers, layerNames }
   }
   const starts: TreeStart[] = rb.connections.map((conn) => {
     // With layers the end pads are on the path's last layer (checked below), the start pads on the bundle's.
     const splitEnds = endLayer !== rb.layer
-    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !splitEnds)
+    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !splitEnds && !planLayers)
     // mergeNets: every other pad on this layer of the connection's net is one more pad of the lane.
     if (opts.planner === "guides" && opts.mergeNets && conn.netConnectionName)
       for (const o of srj.obstacles)
@@ -1265,7 +1268,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
     if (splitEnds) {
       if (!term.layers.includes(endLayer) && term.point.layer !== endLayer) fail("LAYER_MISMATCH", rb, `pad ${term.label} is on ${term.layers.join("/")}, the bundle ends on ${endLayer}`, term.label)
-      if (cfg.vias !== "auto")
+      if (cfg.vias !== "auto" && !planLayers)
         for (const x of pads) if (x !== term && !x.layers.includes(rb.layer) && x.point.layer !== rb.layer) fail("LAYER_MISMATCH", rb, `pad ${x.label} is on ${x.layers.join("/")}, the bundle is on ${rb.layer}`, x.label)
     }
     endPads.push({ key: conn.name, pos: term.pos })
@@ -1493,8 +1496,8 @@ function treeLayers(
     names,
     base: names.indexOf(endLayer),
     start: names.indexOf(rb.layer),
-    // Stage 1 changes layer only on the trunk past every tap and merge (src/viarow.ts).
-    trunkOnly: true,
+    // Stage 1 places a via row on any line, before or after taps; only the centre takes no join (src/viarow.ts).
+    trunkOnly: false,
     obstacleMask,
     copperLayer,
     guideLayers,
@@ -1880,11 +1883,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Pads for every lane.
   // With tap vias, a start pad may sit on the other layer only: its layer is checked once its via is known.
-  const deferLayers = entry === "taps" && cfg.vias !== undefined
+  // A tap tree that changes layer anywhere (a via row on the trunk before taps, or on a branch): each tap's pad
+  // is checked against the layer its line runs on where it joins, once the lines' layers are known.
+  const layeredTree =
+    entry === "taps" &&
+    ((cfg.branches ?? []).some((br) => br.some((q) => q.layer !== undefined)) || (cfg.path ? layerChanges(cfg.path, rb.layer).changes.length > 0 : false))
+  const deferLayers = entry === "taps" && (cfg.vias !== undefined || layeredTree)
   // Layer changes on the path (Phase 3): the far end's pads are on the path's last layer.
-  for (const br of cfg.branches ?? [])
-    if (br.some((q) => q.layer !== undefined && q.layer !== rb.layer))
-      fail("LAYER_MISMATCH", rb, `a branch changes layer; via rows only go on the trunk for now, past where every branch merges`, "branch")
   const endLayer = cfg.path ? layerChanges(cfg.path, rb.layer).layers[cfg.path.length - 1]! : rb.layer
   const splitEnds = endLayer !== rb.layer
   const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry, !deferLayers && !splitEnds && !rb.layers)]))
@@ -2066,6 +2071,32 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   }
   const parentOf = (tree as { parents: number[] }).parents
 
+  // Each line's layers: the trunk's from its guide; a branch's from its own vertices (its first names where it
+  // starts), else the layer its parent runs on where it merges. A branch must arrive on its parent's layer.
+  type LineChange = LayerChange & { s: number }
+  const lineLayer: { base: string; ch: LineChange[] }[] = []
+  const lineLayerAt = (ni: number, s: number) => lineLayer[ni]!.ch.reduce((l, c) => (s > c.s + 1e-9 ? c.to : l), lineLayer[ni]!.base)
+  const buildLineLayer = (ni: number) => {
+    if (lineLayer[ni]) return
+    if (ni === 0) {
+      lineLayer[0] = { base: rb.layer, ch: changes.map((c) => ({ ...c, s: along(centerline, c.at).s })) }
+      return
+    }
+    const par = parentOf[ni]!
+    buildLineLayer(par)
+    const bp = branchPaths[ni - 1]!
+    const raw = cfg.branches![ni - 1]!
+    const mergeLayer = lineLayerAt(par, along(nodeLines[par]!, bp[bp.length - 1]!).s)
+    const named = raw.some((q) => q.layer !== undefined)
+    const base = raw[0]!.layer ?? (named ? rb.layer : mergeLayer)
+    const lc = layerChanges(bp, base)
+    const endL = lc.layers[lc.layers.length - 1]!
+    if (endL !== mergeLayer)
+      fail("LAYER_MISMATCH", rb, `branch ${ni - 1} arrives on ${endL}, but its parent runs on ${mergeLayer} where it merges; change layer on the branch before it merges`, `branch ${ni - 1}`)
+    lineLayer[ni] = { base, ch: lc.changes.map((c) => ({ ...c, s: along(bp, c.at).s })) }
+  }
+  nodeLines.forEach((_, ni) => buildLineLayer(ni))
+
   // Taps: each start pad (or its via) joins the path beside it.
   const tapOf = new Map<string, Tap>()
   if (taps) {
@@ -2100,13 +2131,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     // vias: "auto": a line comes in on the other layer, through one via, when its pad isn't on the
     // bundle layer or when every bit of its net's existing copper runs on the other layer.
     const sameNet = netMatcher(srj)
-    const wantsVia = (l: LanePlan) => {
-      if (!l.start.layers.includes(rb.layer)) return true
+    const wantsVia = (l: LanePlan, here: string) => {
+      if (!l.start.layers.includes(here)) return true
       const layers = new Set<string>()
       for (const t of srj.traces ?? [])
         if (sameNet(t.connection_name ?? t.pcb_trace_id, l.conn.name))
           for (const r of t.route) if (r.route_type === "wire") layers.add(String(r.layer))
-      return layers.size > 0 && !layers.has(rb.layer)
+      return layers.size > 0 && !layers.has(here)
     }
     // Approach waypoints: each list belongs to the start pad nearest its first point.
     const approachFor = new Map<string, Pt[]>()
@@ -2124,21 +2155,25 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const via = chain.vias[chain.vias.length - 1]
       const T = via ?? approach[approach.length - 1] ?? l.start.pos
       const place = locateTap(nodeLines, T, cfg.tapPoints?.[l.conn.name])
-      let best: Tap | undefined = place && { ...place, T, ...chain, approach, viaD, viaHole }
+      // The layer the tap's line runs on where it joins; vias and pads are checked against it.
+      const here = place ? lineLayerAt(place.node, place.s) : rb.layer
+      const vl = here === rb.layer ? viaLayer : here === "top" ? (cfg.viaLayer && cfg.viaLayer !== here ? cfg.viaLayer : "bottom") : "top"
+      const runs = here === rb.layer ? chain.runLayers : chain.vias.map((_, i) => ((chain.vias.length - 1 - i) % 2 === 0 ? vl : here))
+      let best: Tap | undefined = place && { ...place, T, ...chain, runLayers: runs, approach, viaD, viaHole, layer: here }
       if (!best) fail("TAP_OFF_PATH", rb, `${via ? "its via" : `pad ${l.start.label}`} at ${fmt(T)} isn't beside any straight of the path`, `lane ${l.conn.name}`)
-      if (autoVias && !approach.length && wantsVia(l)) {
+      if (autoVias && !approach.length && wantsVia(l, here)) {
         // The via goes where the line, run straight from its pad, crosses its own lane; the lane starts there.
         // Its place along the lane is known now, its offset only once the lanes are ordered (Step 7).
         const at = `lane ${l.conn.name}`
-        if (!l.start.layers.includes(viaLayer)) fail("LAYER_MISMATCH", rb, `pad ${l.start.label} isn't on ${viaLayer}, the layer its net runs on`, at)
+        if (!l.start.layers.includes(vl)) fail("LAYER_MISMATCH", rb, `pad ${l.start.label} isn't on ${vl}, the layer its net runs on`, at)
         if (rb.pitch - viaD / 2 - w / 2 < rb.clearance - 1e-9)
           fail("PITCH_TOO_SMALL", rb, `a ${viaD} mm via on a lane leaves ${(rb.pitch - viaD / 2 - w / 2).toFixed(3)} mm to the next lane, under the ${rb.clearance} mm clearance`, at)
-        best = { ...best!, autoVia: viaLayer }
+        best = { ...best!, autoVia: vl }
       }
       // Deferred layer check: everything but a start pad that leaves through a via must be on the bundle layer.
       if (deferLayers) {
         for (const pad of l.endPads) if (!onLayer(pad, endLayer)) layerMismatch(pad, endLayer)
-        if (!best!.vias.length && !best!.autoVia && !onBundleLayer(l.start)) layerMismatch(l.start)
+        if (!best!.vias.length && !best!.autoVia && !onLayer(l.start, here)) layerMismatch(l.start, here)
       }
       tapOf.set(l.conn.name, best!)
     }
@@ -2436,18 +2471,35 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
   if (refusals.length) throw Object.assign(refusals[0]!, { also: refusals })
 
-  // Via rows: at each layer change every lane drops through its via (src/viarow.ts), spliced into its straight.
-  const rows: (ViaRow & LayerChange)[] = []
+  // Via rows: at each layer change of a line (the trunk or a branch), every lane running on that line there
+  // drops through its via (src/viarow.ts), spliced into its straight. A lane that joins the line later (a tap
+  // past the row) starts on the line's new layer, so it takes no via; it must not join within the row.
+  const rows: (ViaRow & LayerChange & { node: number })[] = []
   const rowVias = new Map<string, LayerChange[]>(built.map((x) => [x.name, []]))
   const rowExtra = built.map(() => 0)
-  for (const ch of changes) {
-    const at = `via row at ${fmt(ch.at)}`
-    const k = centerline.findIndex((a, i) => i < centerline.length - 1 && pointSegDist(ch.at, a, centerline[i + 1]!) < 1e-6)
+  const builtIx = new Map(built.map((x, li) => [x.name, li]))
+  const lineRows = taps ? lineLayer.flatMap((L, ni) => L.ch.map((ch) => ({ ni, ch }))) : changes.map((ch) => ({ ni: 0, ch }))
+  for (const { ni, ch } of lineRows) {
+    const at = ni === 0 ? `via row at ${fmt(ch.at)}` : `via row on branch ${ni - 1} at ${fmt(ch.at)}`
+    const V = ni === 0 ? centerline : virtualOf(ni)
+    const block = ni === 0 ? startOrder : nodeOrder[ni]!
+    const k = V.findIndex((a, i) => i < V.length - 1 && pointSegDist(ch.at, a, V[i + 1]!) < 1e-6)
     if (k < 0) fail("SEGMENT_TOO_SHORT", rb, `the layer change at ${fmt(ch.at)} falls inside a corner cut; move it onto a straight`, at)
+    const u = dir(V[k]!, V[k + 1]!)
+    const n = perpLeft(u)
+    // Lanes on this line at the change: their cores pass the change's cross-section at their offset.
+    const here = block
+      .map((name, bi) => ({ name, offset: ni === 0 ? offsets[builtIx.get(name)!]! : laneOffset(bi, block.length, p) }))
+      .filter((l) => {
+        const x = built[builtIx.get(l.name)!]!
+        const P = add(ch.at, mul(n, l.offset))
+        return x.core.some((a, i) => i < x.core.length - 1 && pointSegDist(P, a, x.core[i + 1]!) < 1e-6 && dist(P, x.core[0]!) > 1e-6)
+      })
+    if (!here.length) fail("SEGMENT_TOO_SHORT", rb, `no lane runs on the line at the layer change at ${fmt(ch.at)}; move it past the first tap`, at)
     const row = placeViaRow({
       at: ch.at,
-      dir: dir(centerline[k]!, centerline[k + 1]!),
-      lanes: built.map((x, li) => ({ name: x.name, offset: offsets[li]! })),
+      dir: u,
+      lanes: here,
       pitch: p,
       via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
       clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
@@ -2457,9 +2509,19 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       traceGap: rb.clearance,
       minSegment: lmin,
     })
-    rows.push({ ...row, ...ch })
-    built.forEach((x, li) => {
-      const rl = row.lanes[li]!
+    rows.push({ ...row, ...ch, node: ni })
+    // A lane that joins this line after the change must join clear of the row.
+    for (const name of block) {
+      if (here.some((l) => l.name === name)) continue
+      const x = built[builtIx.get(name)!]!
+      const t = dot(sub(x.core[0]!, ch.at), u)
+      if (Math.abs(dot(sub(x.core[0]!, ch.at), n)) < (block.length * p) / 2 + p && t > -row.length / 2 - lmin && t < row.length / 2 + lmin)
+        fail("SEGMENT_TOO_SHORT", rb, `lane ${name} joins within the via row (${row.length.toFixed(3)} mm, plus ${lmin.toFixed(3)} mm either side); move its tap or the layer change`, at)
+    }
+    here.forEach((l, ri) => {
+      const li = builtIx.get(l.name)!
+      const x = built[li]!
+      const rl = row.lanes[ri]!
       const A = rl.pts[0]!
       const B = rl.pts[rl.pts.length - 1]!
       const j = x.core.findIndex((a, i) => i < x.core.length - 1 && pointSegDist(A, a, x.core[i + 1]!) < 1e-6 && pointSegDist(B, a, x.core[i + 1]!) < 1e-6)
@@ -2475,6 +2537,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       rowVias.get(x.name)!.push({ ...ch, at: rl.pts[rl.via]! })
       rowExtra[li]! += polylineLength(rl.pts) - row.length
     })
+  }
+  // Each lane's row vias in order along it (a branch's rows come before the trunk's).
+  for (const x of built) {
+    const pos = (v: LayerChange) => x.core.findIndex((q) => dist(q, v.at) < 1e-9)
+    rowVias.get(x.name)!.sort((a, b) => pos(a) - pos(b))
   }
   // Split bundles (layers): the lanes leave their pads at full width as usual; the half on the far layer
   // changes layer in a via row, then each half shifts onto the guide as a block (exact pitch through the jog).
@@ -2503,10 +2570,14 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const depth = (ni: number): number => (ni === 0 ? 0 : 1 + depth(parentOf[ni]!))
     const nodes = lineNames.map((_, ni) => ni).sort((a, b) => depth(b) - depth(a) || a - b)
     const boardLayers = copperLayers(srj.layerCount)
-    const rowSpans = rows.map((r) => {
-      const c = along(centerline, r.at).s
-      return { lo: c - r.length / 2 - lmin, hi: c + r.length / 2 + lmin, at: c, to: r.to }
-    })
+    /** A line's via rows along its (virtual) line: no block inside one, and the layer changes at each. */
+    const rowSpansOf = (ni: number, V: Pt[]) =>
+      rows
+        .filter((r) => r.node === ni)
+        .map((r) => {
+          const c = along(V, r.at).s
+          return { lo: c - r.length / 2 - lmin, hi: c + r.length / 2 + lmin, at: c, to: r.to }
+        })
     type Hit = { P: Pt; cuts: { j: number; A: Pt; B: Pt }[]; blk: ReturnType<typeof placeSwapBlock>; order: number[]; target: number[]; under: string }
     /** Sort `names` (lanes of line ni, in its natural order) with one block between lo and hi along the line. */
     const sortLine = (ni: number, names: string[], lo: number, hi: number): "sorted" | "no-room" => {
@@ -2515,7 +2586,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (occupants.every((x, i) => rank[i] === x)) return "sorted"
       const rankOf = new Map(rank.map((x, i) => [x, i]))
       const V = ni === 0 ? centerline : virtualOf(ni)
-      const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), rb.layer)
+      const rowSpans = rowSpansOf(ni, V)
+      const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), lineLayer[ni]!.base)
       let found: Hit | undefined
       const segs = V.slice(0, -1).map((a, i) => ({ a, b: V[i + 1]!, s0: polylineLength(V.slice(0, i + 1)) }))
       if (late) segs.reverse()
@@ -2541,7 +2613,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           // names[i] is the lane at natural index i, and natural index i takes rank i: the block takes slot k
           // (lane names[order[k]]) to the slot of the natural index its occupant ranks at.
           const target = order.map((i) => order.indexOf(rankOf.get(occupants[i]!)!))
-          const layer = ni === 0 ? layerAt(sx) : rb.layer
+          const layer = layerAt(sx)
           const under = swapCfg!.layer ?? (layer === "top" ? boardLayers[boardLayers.length - 1]! : "top")
           if (!boardLayers.includes(under)) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" isn't one of the board's layers (${boardLayers.join(", ")})`)
           if (under === layer) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" is the layer the lanes already run on there`)
@@ -2637,14 +2709,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     })
     const eStubs = built.map((x) => x.eStub)
     const slotOfConn = new Map([...occ].map(([k, conn]) => [conn, startOrder.indexOf(k)]))
+    const allRowVias = [...rowVias.values()].flat()
     built.forEach((x, li) => {
       const core = cur.get(x.name)!
       rowExtra[li]! += polylineLength(core) - polylineLength(x.core)
       x.core = core
       x.eStub = eStubs[slotOfConn.get(x.name)!]!
       Object.assign(x.lane, swapEnds!.real.get(x.name)!)
-      // Layer changes in order along the lane: via rows and swap vias.
-      const all = [...rowVias.get(x.name)!, ...swapVias.get(x.name)!]
+      // Layer changes in order along the lane: via rows and swap vias. A block before a row hands a lane
+      // another slot's tail, and with it that slot's row via, so row vias go by where they now lie.
+      const mine = allRowVias.filter((v) => core.some((q) => dist(q, v.at) < 1e-9))
+      const all = [...mine, ...swapVias.get(x.name)!]
       const pos = (v: LayerChange) => core.findIndex((q) => dist(q, v.at) < 1e-9)
       rowVias.set(x.name, all.sort((a, b) => pos(a) - pos(b)))
     })
@@ -2790,7 +2865,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       for (const v of rv)
         for (const layer of copperLayers(srj.layerCount))
           copper.push({ a: v.at, b: v.at, width: rb.viaDiameter, layer, connection: x.name, bundle: rb.label, role: "via", ...(v.exit ? {} : { viaRow: true }) })
-      for (const [group, term, layer] of [[x.lane.startPads, x.lane.start, rb.layer], [x.lane.endPads, x.lane.end, endLayer]] as const)
+      for (const [group, term, layer] of [[x.lane.startPads, x.lane.start, x.tap?.layer ?? rb.layer], [x.lane.endPads, x.lane.end, endLayer]] as const)
         for (const extra of group)
           if (extra !== term) {
             extraTraces.push({ name: x.name, pts: [term.pos, extra.pos], layer })
@@ -2819,7 +2894,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   /** A lane's segments with their layers, from its start pad (`pts` without repeated points). */
   function laneRuns(x: Built, pts: Pt[]): { a: Pt; b: Pt; layer: string }[] {
     const rv = layerVias(x)
-    let cur = split?.lanes.get(x.name)?.layer0 ?? exitVia.get(x.lane.start)?.layer ?? rb.layer
+    let cur = split?.lanes.get(x.name)?.layer0 ?? exitVia.get(x.lane.start)?.layer ?? x.tap?.layer ?? rb.layer
     let vi = 0
     const out: { a: Pt; b: Pt; layer: string }[] = []
     for (let s = 0; s < pts.length - 1; s++) {
@@ -2832,7 +2907,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   function viasOf(x: Built) {
     const tap = x.tap
     const m = tap?.vias.length ?? 0
-    const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : rb.layer)
+    const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : tap!.layer ?? rb.layer)
     return [
       ...(tap?.vias ?? []).map((v, i) => ({ at: v, from: layerAt(i), to: layerAt(i + 1), d: tap!.viaD, hole: tap!.viaHole })),
       ...layerVias(x).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
@@ -3090,11 +3165,22 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const traces: SrjTrace[] = []
   /** Each lane's vias in order from its start pad: tap vias, then via rows. */
   const laneVias = built.map(viasOf)
+  // Matched lanes should take the same number of vias (a via adds delay and a discontinuity). A tree that
+  // changes layer before some lines join leaves them uneven: say so whenever the bundle matches lengths.
+  {
+    const counts = built.map((x, li) => ({ name: x.name, n: laneVias[li]!.length })).filter((_, li) => isSig[li])
+    const lo = Math.min(...counts.map((c) => c.n))
+    const hi = Math.max(...counts.map((c) => c.n))
+    if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
+      rb.warnings.push(
+        `lanes take ${lo} to ${hi} vias (${counts.filter((c) => c.n === hi).map((c) => c.name).join(", ")} take ${hi}); a matched bus usually keeps via counts even. Move the layer change past the last tap, or change layer on every line`,
+      )
+  }
   lanesPts.forEach((pts, li) => {
     const name = built[li]!.name
     // A guard's trace carries its net's id, which tscircuit maps to the net (src/guard.ts).
     const guardNet = guardNetOf(name)
-    const t = guardNet ? toTrace(`${name.replace("~", "_")}_0`, guardNet, pts, w, rb.layer) : toTrace(`${name}_guided_0`, name, pts, w, split?.lanes.get(name)?.layer ?? rb.layer)
+    const t = guardNet ? toTrace(`${name.replace("~", "_")}_0`, guardNet, pts, w, rb.layer) : toTrace(`${name}_guided_0`, name, pts, w, split?.lanes.get(name)?.layer ?? built[li]!.tap?.layer ?? rb.layer)
     const vias = laneVias[li]!
     if (vias.length) {
       // Each via is a vertex of its own: the run into it is on its from layer, the run out on its to layer.

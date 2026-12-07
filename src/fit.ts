@@ -343,6 +343,7 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
   // to stage 1 (as corners are), and each line of vias is checked on every layer, at the row's spread pitch.
   const { changes } = layerChanges(path, rb.layer)
   if (changes.length && entry === "taps") return skip("layer changes on a tap bundle are checked by stage 1")
+  if (cfg.branches?.some((br) => br.some((q) => q.layer !== undefined))) return skip("a branch that names layers is checked by stage 1")
   const sOf = (q: Pt) => {
     let acc = 0
     for (let k = 0; k < centerline.length - 1; k++) {
