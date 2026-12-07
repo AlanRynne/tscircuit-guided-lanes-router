@@ -68,9 +68,9 @@ export interface TreeLayers {
   /** The layer lines leave their pads on, when a start says none (and vias sites' layer). Default `base`. */
   start?: number
   /**
-   * Layer changes only on the trunk past every tap and merge (what stage 1 routes today): only the first line
-   * placed (it makes the trunk) may change layer, and nothing joins or taps downstream of a via row or
-   * within half a row before it.
+   * Layer changes only on the trunk past every tap and merge (what stage 1 routed before layer changes in
+   * tap trees): only the first line placed (it makes the trunk) may change layer, and nothing joins or taps
+   * downstream of a via row or within half a row before it. The router no longer sets it.
    */
   trunkOnly?: boolean
 }

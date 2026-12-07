@@ -276,7 +276,10 @@ export interface BundleConfig {
   /**
    * Taps only: more paths, making the guide a tree. Each branch ends on the trunk or on another
    * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
-   * and a branch's lanes merge into its parent as one group, at exact pitch.
+   * and a branch's lanes merge into its parent as one group, at exact pitch. A branch point may carry
+   * `layer` (as on `path`): the branch's lanes change layer there through a via row. A branch starts on its
+   * first point's layer (or, naming none, on its parent's layer at the merge) and must arrive on its parent's
+   * layer. Taps join on the layer their line runs on where they join; rows may sit before taps.
    */
   branches?: GuidedPt[][]
   /**

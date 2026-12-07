@@ -232,9 +232,9 @@ export const groundPour = (pins: string[]) => [
   {
     id: "via-rows",
     title: "Changing layer: via rows",
-    text: `A path vertex may name a layer. Every lane drops through its own via in a row centred on that vertex, and the pitch stays exact on both layers. When the pitch is tighter than a via, the lanes fan out with 45° jogs, pass their vias in two or three staggered rows, and fan back in (<a href="examples.html#L2">L2</a>). A pair keeps its gap and skew through the row (<a href="examples.html#L3">L3</a>). Via sizes and clearances come from the board's rules.`,
+    text: `A path vertex may name a layer. Every lane drops through its own via in a row centred on that vertex, and the pitch stays exact on both layers. When the pitch is tighter than a via, the lanes fan out with 45° jogs, pass their vias in two or three staggered rows, and fan back in (<a href="examples.html#L2">L2</a>). A pair keeps its gap and skew through the row (<a href="examples.html#L3">L3</a>). In a tap tree a row may sit before taps or on a branch: the lanes already there take a via, later taps join on the new layer (<a href="examples.html#LA1">LA1</a>, <a href="examples.html#LA2">LA2</a>). Via sizes and clearances come from the board's rules.`,
     snippet: `{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0, layer: "bottom" }, { x: 25, y: 0 }] }`,
-    shots: [["L2", ["guided", "default"]], ["CROSS-2L", ["guided", "default"]]],
+    shots: [["L2", ["guided", "default"]], ["LA2", ["guided"]], ["CROSS-2L", ["guided", "default"]]],
     docs: [["changing-layer-via-rows", "Changing layer: via rows"]],
     extra: () => `<p class="note"><a href="examples.html#CROSS-2L">CROSS-2L</a>: two 16-line buses crossing on a 2-layer board. One drops to the bottom under the other: one via row per layer change.</p>`,
   },
@@ -344,7 +344,7 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", layer: "bottom", path }] 
   {
     id: "tree-layers",
     title: "Planning on two layers",
-    text: `With <code>tree: { layers: "all" }</code> the search planner plans on both layers: the trunk may change layer through a via row, charged <code>viaCost</code> per line, and obstacles block only the layers they are on. The guides planner takes guides whose vertices name layers. A bundle that uses one layer is planned exactly as without the option.`,
+    text: `With <code>tree: { layers: "all" }</code> the search planner plans on both layers: any run (trunk or branch, before or after taps) may change layer through a via row, charged <code>viaCost</code> per line, lines leave their pads on the pad's layer, and obstacles block only the layers they are on (<a href="examples.html#LA3">LA3</a>). The guides planner takes guides whose vertices name layers. A bundle that uses one layer is planned exactly as without the option.`,
     snippet: `{ bus: "KEYS", entry: "taps", path, tree: { planner: "search", layers: "all", viaCost: "2mm" } }`,
     shots: [],
     docs: [["treelayers-planning-on-two-layers-phase-3", "tree.layers"]],

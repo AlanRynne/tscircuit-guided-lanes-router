@@ -1238,9 +1238,9 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
   const cleanGuides = [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))]
   const guides: GuidedPt[][] = layeredGuides ? cleanGuides.map((g, gi) => withGuideLayers(rawGuides[gi]!, g, rb.layer)) : cleanGuides
   const straightLayers = layeredGuides || planLayers ? guides.map((g, gi) => guideSegmentLayers(rawGuides[gi]!, g, rb.layer)) : undefined
-  // Stage 1 changes layer only on the trunk past every tap and merge: no tap from the trunk's first layer change on.
-  const firstChange = straightLayers?.[0]?.findIndex((l) => l !== rb.layer) ?? -1
-  const tapClosed = firstChange >= 0 ? (node: number, i: number) => node === 0 && i >= firstChange : undefined
+  // Stage 1 takes taps on either side of a via row, on the layer their line runs on there; a tap that lands
+  // within a row is refused by stage 1, and the planner's validation moves it.
+  const tapClosed: ((node: number, i: number) => boolean) | undefined = undefined
   /** Nets with several pads away from the end (the guides planner): the candidates for the tap, nearest a guide first. */
   const merged = new Map<string, { cands: Pad[]; keep: SrjPoint[]; at: number }>()
   const startFor = (conn: SrjConnection, pad: Pad): TreeStart => {
@@ -1248,15 +1248,16 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     obstacles.forEach((o, oi) => {
       if (o.connectedTo.some((x) => sameNetOf(x, conn.name))) own.add(oi)
     })
-    // Lines leave on the bundle's (first) layer: stage 1 changes layer only on the trunk, past every tap and merge.
-    const layers = planLayers ? [layerIx(rb.layer)] : undefined
+    // Lines leave on any planned layer their pad is on (stage 1 changes layer on any line).
+    const padLayers = planLayers ? [...new Set([...pad.layers, String(pad.point.layer ?? "")])].map(layerIx).filter((i) => i >= 0) : []
+    const layers = planLayers ? (padLayers.length ? padLayers : [layerIx(rb.layer)]) : undefined
     const layerNames = [...new Set([...pad.layers, pad.point.layer])]
     return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined, layers, layerNames }
   }
   const starts: TreeStart[] = rb.connections.map((conn) => {
     // With layers the end pads are on the path's last layer (checked below), the start pads on the bundle's.
     const splitEnds = endLayer !== rb.layer
-    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !splitEnds)
+    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !splitEnds && !planLayers)
     // mergeNets: every other pad on this layer of the connection's net is one more pad of the lane.
     if (opts.planner === "guides" && opts.mergeNets && conn.netConnectionName)
       for (const o of srj.obstacles)
@@ -1267,7 +1268,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
     if (splitEnds) {
       if (!term.layers.includes(endLayer) && term.point.layer !== endLayer) fail("LAYER_MISMATCH", rb, `pad ${term.label} is on ${term.layers.join("/")}, the bundle ends on ${endLayer}`, term.label)
-      if (cfg.vias !== "auto")
+      if (cfg.vias !== "auto" && !planLayers)
         for (const x of pads) if (x !== term && !x.layers.includes(rb.layer) && x.point.layer !== rb.layer) fail("LAYER_MISMATCH", rb, `pad ${x.label} is on ${x.layers.join("/")}, the bundle is on ${rb.layer}`, x.label)
     }
     endPads.push({ key: conn.name, pos: term.pos })
@@ -1495,8 +1496,8 @@ function treeLayers(
     names,
     base: names.indexOf(endLayer),
     start: names.indexOf(rb.layer),
-    // Stage 1 changes layer only on the trunk past every tap and merge (src/viarow.ts).
-    trunkOnly: true,
+    // Stage 1 places a via row on any line, before or after taps; only the centre takes no join (src/viarow.ts).
+    trunkOnly: false,
     obstacleMask,
     copperLayer,
     guideLayers,
@@ -2569,10 +2570,14 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const depth = (ni: number): number => (ni === 0 ? 0 : 1 + depth(parentOf[ni]!))
     const nodes = lineNames.map((_, ni) => ni).sort((a, b) => depth(b) - depth(a) || a - b)
     const boardLayers = copperLayers(srj.layerCount)
-    const rowSpans = rows.filter((r) => r.node === 0).map((r) => {
-      const c = along(centerline, r.at).s
-      return { lo: c - r.length / 2 - lmin, hi: c + r.length / 2 + lmin, at: c, to: r.to }
-    })
+    /** A line's via rows along its (virtual) line: no block inside one, and the layer changes at each. */
+    const rowSpansOf = (ni: number, V: Pt[]) =>
+      rows
+        .filter((r) => r.node === ni)
+        .map((r) => {
+          const c = along(V, r.at).s
+          return { lo: c - r.length / 2 - lmin, hi: c + r.length / 2 + lmin, at: c, to: r.to }
+        })
     type Hit = { P: Pt; cuts: { j: number; A: Pt; B: Pt }[]; blk: ReturnType<typeof placeSwapBlock>; order: number[]; target: number[]; under: string }
     /** Sort `names` (lanes of line ni, in its natural order) with one block between lo and hi along the line. */
     const sortLine = (ni: number, names: string[], lo: number, hi: number): "sorted" | "no-room" => {
@@ -2581,7 +2586,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (occupants.every((x, i) => rank[i] === x)) return "sorted"
       const rankOf = new Map(rank.map((x, i) => [x, i]))
       const V = ni === 0 ? centerline : virtualOf(ni)
-      const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), rb.layer)
+      const rowSpans = rowSpansOf(ni, V)
+      const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), lineLayer[ni]!.base)
       let found: Hit | undefined
       const segs = V.slice(0, -1).map((a, i) => ({ a, b: V[i + 1]!, s0: polylineLength(V.slice(0, i + 1)) }))
       if (late) segs.reverse()
@@ -2607,7 +2613,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           // names[i] is the lane at natural index i, and natural index i takes rank i: the block takes slot k
           // (lane names[order[k]]) to the slot of the natural index its occupant ranks at.
           const target = order.map((i) => order.indexOf(rankOf.get(occupants[i]!)!))
-          const layer = ni === 0 ? layerAt(sx) : rb.layer
+          const layer = layerAt(sx)
           const under = swapCfg!.layer ?? (layer === "top" ? boardLayers[boardLayers.length - 1]! : "top")
           if (!boardLayers.includes(under)) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" isn't one of the board's layers (${boardLayers.join(", ")})`)
           if (under === layer) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" is the layer the lanes already run on there`)
@@ -2703,14 +2709,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     })
     const eStubs = built.map((x) => x.eStub)
     const slotOfConn = new Map([...occ].map(([k, conn]) => [conn, startOrder.indexOf(k)]))
+    const allRowVias = [...rowVias.values()].flat()
     built.forEach((x, li) => {
       const core = cur.get(x.name)!
       rowExtra[li]! += polylineLength(core) - polylineLength(x.core)
       x.core = core
       x.eStub = eStubs[slotOfConn.get(x.name)!]!
       Object.assign(x.lane, swapEnds!.real.get(x.name)!)
-      // Layer changes in order along the lane: via rows and swap vias.
-      const all = [...rowVias.get(x.name)!, ...swapVias.get(x.name)!]
+      // Layer changes in order along the lane: via rows and swap vias. A block before a row hands a lane
+      // another slot's tail, and with it that slot's row via, so row vias go by where they now lie.
+      const mine = allRowVias.filter((v) => core.some((q) => dist(q, v.at) < 1e-9))
+      const all = [...mine, ...swapVias.get(x.name)!]
       const pos = (v: LayerChange) => core.findIndex((q) => dist(q, v.at) < 1e-9)
       rowVias.set(x.name, all.sort((a, b) => pos(a) - pos(b)))
     })
@@ -3156,6 +3165,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const traces: SrjTrace[] = []
   /** Each lane's vias in order from its start pad: tap vias, then via rows. */
   const laneVias = built.map(viasOf)
+  // Matched lanes should take the same number of vias (a via adds delay and a discontinuity). A tree that
+  // changes layer before some lines join leaves them uneven: say so whenever the bundle matches lengths.
+  {
+    const counts = built.map((x, li) => ({ name: x.name, n: laneVias[li]!.length })).filter((_, li) => isSig[li])
+    const lo = Math.min(...counts.map((c) => c.n))
+    const hi = Math.max(...counts.map((c) => c.n))
+    if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
+      rb.warnings.push(
+        `lanes take ${lo} to ${hi} vias (${counts.filter((c) => c.n === hi).map((c) => c.name).join(", ")} take ${hi}); a matched bus usually keeps via counts even. Move the layer change past the last tap, or change layer on every line`,
+      )
+  }
   lanesPts.forEach((pts, li) => {
     const name = built[li]!.name
     // A guard's trace carries its net's id, which tscircuit maps to the net (src/guard.ts).
