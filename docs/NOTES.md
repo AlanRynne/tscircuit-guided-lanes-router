@@ -60,3 +60,10 @@ Board rules (core 0.0.2506): the `<board>` record always carries tscircuit's def
 - **Fixed points.** Path ends, pinned points, layer changes and pad-side branch starts stay. The first `minSegment` from a pinned end keeps its direction, so lane order and pad exits at that end don't change. A branch's merge point slides along its (already relaxed) parent; if the parent moved off it, the branch is trimmed at its first crossing or its last segment extended to meet it, and if neither works the parent is left as it was.
 - **Re-snap ("45").** Greedy shortcuts (one 45° run, or a two-leg elbow with both legs at least `minSegment`) along the relaxed line and, separately, along the input; each is checked for clearance, turns ≤ 90° and homotopy (the loop between old and new encloses no obstacle). The shorter valid one wins. `"any-angle"` keeps the relaxed line as it is (routable once stage 1 accepts any angle).
 - **Never worse.** A line whose result breaks any rule, or is longer, comes back as its input; if the trunk plus branches would get longer in total, everything comes back unchanged. Same input, same output.
+
+## Gate 3 and the crossing-buses board (Phase 3, brief L)
+
+- `CROSS-2L` (examples/cross.tsx): 1.27 mm headers 100 mm apart, buses at the default 0.6 mm pitch, so `maxUncoupled` is 12 mm for the fan-in. Each bus alone routes on top with DRC 0 (tests/cross.test.tsx). Before via rows land, a vertex's `layer` is ignored and the full board fails with OBSTACLE_COLLISION where the buses cross; that is why it isn't in BENCH_BOARDS or on the site yet.
+- Gate 3's Vias measure counts layer changes on the guide the bundle routed: the planner's tree when it reports one, else the drawn path and branches. A vertex counts when it names a layer other than the one in force. Via rows come from the bundle report's `viaRows` array (one entry per row, whatever its stagger); a bundle fails when it has more rows than layer changes. Tap vias (`entry: "taps"`) are not via rows and don't count.
+- `CROSS-2L-AUTO` (straight guides, `tree: "auto"` on bus V) is defined for the layer-aware search planner but not benched.
+
