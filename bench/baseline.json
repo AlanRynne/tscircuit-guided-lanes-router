@@ -1,6 +1,6 @@
 {
- "measuredAt": "2026-12-07T01:49:53.352Z",
- "commit": "a0bc758",
+ "measuredAt": "2026-12-07T13:58:46.966Z",
+ "commit": "c25139b",
  "versions": {
   "@tscircuit/core": "0.0.2506",
   "@tscircuit/props": "0.0.748",
@@ -18,7 +18,9 @@
    "length": 174.55,
    "bends": 16,
    "vias": 0,
-   "ms": 1150,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 1671,
    "detourMax": 1.33,
    "detourMean": 1.2,
    "default": {
@@ -28,7 +30,7 @@
     "bends": 25,
     "vias": 6,
     "drc": 1,
-    "ms": 8650
+    "ms": 12262
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -49,7 +51,9 @@
    "length": 413.89,
    "bends": 38,
    "vias": 0,
-   "ms": 2144,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 2418,
    "detourMax": 1.38,
    "detourMean": 1.17,
    "default": {
@@ -59,7 +63,7 @@
     "bends": 54,
     "vias": 8,
     "drc": 3,
-    "ms": 20624
+    "ms": 25183
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -80,7 +84,9 @@
    "length": 1254.12,
    "bends": 164,
    "vias": 0,
-   "ms": 3936,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 6091,
    "detourMax": 2.07,
    "detourMean": 1.42,
    "default": {
@@ -90,7 +96,7 @@
     "bends": 161,
     "vias": 22,
     "drc": 6,
-    "ms": 45974
+    "ms": 65118
    },
    "lengthRatio": 1.37,
    "checks": {
@@ -111,7 +117,9 @@
    "length": 2118.86,
    "bends": 176,
    "vias": 0,
-   "ms": 5734,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 7019,
    "detourMax": 1.82,
    "detourMean": 1.28,
    "default": {
@@ -134,7 +142,9 @@
    "length": 2215.33,
    "bends": 210,
    "vias": 0,
-   "ms": 5854,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 8342,
    "detourMax": 2.14,
    "detourMean": 1.35,
    "default": {
@@ -144,7 +154,7 @@
     "bends": 216,
     "vias": 34,
     "drc": 14,
-    "ms": 38320
+    "ms": 54938
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -165,7 +175,9 @@
    "length": 1681.43,
    "bends": 80,
    "vias": 0,
-   "ms": 2665,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 2951,
    "detourMax": 1.68,
    "detourMean": 1.27,
    "default": {
@@ -175,7 +187,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 6114
+    "ms": 8124
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -196,7 +208,9 @@
    "length": 1725.18,
    "bends": 88,
    "vias": 0,
-   "ms": 2617,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 3244,
    "detourMax": 1.67,
    "detourMean": 1.31,
    "default": {
@@ -206,7 +220,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 6015
+    "ms": 8105
    },
    "lengthRatio": 1.23,
    "checks": {
@@ -227,7 +241,9 @@
    "length": 1666.49,
    "bends": 88,
    "vias": 0,
-   "ms": 6972,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 8729,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -237,7 +253,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 5491
+    "ms": 8081
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -258,7 +274,9 @@
    "length": 1666.49,
    "bends": 88,
    "vias": 0,
-   "ms": 7035,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 10704,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -268,7 +286,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 5484
+    "ms": 7918
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -277,7 +295,7 @@
     "lengthRatio": false,
     "detour": false,
     "bends": true,
-    "runtime": true
+    "runtime": false
    }
   },
   {
@@ -289,7 +307,9 @@
    "length": 1666.8,
    "bends": 92,
    "vias": 0,
-   "ms": 2346,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 3561,
    "detourMax": 1.71,
    "detourMean": 1.28,
    "default": {
@@ -299,7 +319,7 @@
     "bends": 107,
     "vias": 13,
     "drc": 0,
-    "ms": 5899
+    "ms": 8451
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -320,7 +340,9 @@
    "length": 960.5,
    "bends": 56,
    "vias": 4,
-   "ms": 3548,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 5033,
    "detourMax": 1.62,
    "detourMean": 1.45,
    "default": {
@@ -330,7 +352,7 @@
     "bends": 82,
     "vias": 16,
     "drc": 0,
-    "ms": 6738
+    "ms": 9820
    },
    "lengthRatio": 1.41,
    "checks": {
@@ -351,7 +373,9 @@
    "length": 688.1,
    "bends": 40,
    "vias": 4,
-   "ms": 3268,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 3987,
    "detourMax": 1.39,
    "detourMean": 1.28,
    "default": {
@@ -361,7 +385,7 @@
     "bends": 28,
     "vias": 2,
     "drc": 0,
-    "ms": 6346
+    "ms": 7130
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -382,7 +406,9 @@
    "length": 564.06,
    "bends": 30,
    "vias": 4,
-   "ms": 3239,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 4018,
    "detourMax": 1.45,
    "detourMean": 1.21,
    "default": {
@@ -392,7 +418,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 5945
+    "ms": 7366
    },
    "lengthRatio": 1.15,
    "checks": {
@@ -413,7 +439,9 @@
    "length": 720.09,
    "bends": 28,
    "vias": 8,
-   "ms": 3217,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 4199,
    "detourMax": 1.47,
    "detourMean": 1.26,
    "default": {
@@ -423,7 +451,7 @@
     "bends": 35,
     "vias": 8,
     "drc": 0,
-    "ms": 5560
+    "ms": 8090
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -444,7 +472,9 @@
    "length": 570.98,
    "bends": 44,
    "vias": 4,
-   "ms": 9245,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 14307,
    "detourMax": 1.51,
    "detourMean": 1.23,
    "default": {
@@ -454,7 +484,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 4975
+    "ms": 7290
    },
    "lengthRatio": 1.16,
    "checks": {
@@ -463,7 +493,7 @@
     "lengthRatio": false,
     "detour": false,
     "bends": false,
-    "runtime": true
+    "runtime": false
    }
   },
   {
@@ -475,7 +505,9 @@
    "length": 371.54,
    "bends": 48,
    "vias": 0,
-   "ms": 913,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 956,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -485,7 +517,7 @@
     "bends": 54,
     "vias": 0,
     "drc": 0,
-    "ms": 9418
+    "ms": 13467
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -506,7 +538,9 @@
    "length": 369.99,
    "bends": 40,
    "vias": 8,
-   "ms": 706,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 879,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -516,7 +550,7 @@
     "bends": 37,
     "vias": 8,
     "drc": 0,
-    "ms": 2658
+    "ms": 3355
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -529,6 +563,39 @@
    }
   },
   {
+   "board": "FANOUT-QFN",
+   "lines": 16,
+   "routed": 16,
+   "drc": 0,
+   "errors": 0,
+   "length": 670.46,
+   "bends": 64,
+   "vias": 16,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 1788,
+   "detourMax": 1.01,
+   "detourMean": 1,
+   "default": {
+    "finished": true,
+    "routed": 16,
+    "length": 681.47,
+    "bends": 154,
+    "vias": 16,
+    "drc": 0,
+    "ms": 24566
+   },
+   "lengthRatio": 0.98,
+   "checks": {
+    "completion": true,
+    "drc": true,
+    "lengthRatio": true,
+    "detour": true,
+    "bends": true,
+    "runtime": true
+   }
+  },
+  {
    "board": "HANDOFF",
    "lines": 5,
    "routed": 5,
@@ -537,7 +604,9 @@
    "length": 212.1,
    "bends": 28,
    "vias": 2,
-   "ms": 1139,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 1221,
    "detourMax": 1.06,
    "detourMean": 1.05,
    "default": {
@@ -547,7 +616,7 @@
     "bends": 19,
     "vias": 2,
     "drc": 0,
-    "ms": 1184
+    "ms": 1239
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -568,7 +637,9 @@
    "length": 1374.5,
    "bends": 122,
    "vias": 0,
-   "ms": 56587,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 82351,
    "detourMax": 1.41,
    "detourMean": 1.19,
    "default": {
@@ -578,7 +649,7 @@
     "bends": 77,
     "vias": 8,
     "drc": 0,
-    "ms": 4311
+    "ms": 6746
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -587,6 +658,51 @@
     "lengthRatio": false,
     "detour": false,
     "bends": false,
+    "runtime": false
+   }
+  },
+  {
+   "board": "CROSS-2L",
+   "lines": 32,
+   "routed": 32,
+   "drc": 0,
+   "errors": 0,
+   "length": 3271.05,
+   "bends": 128,
+   "vias": 32,
+   "layerChanges": 2,
+   "viaRows": 2,
+   "viaRowsByBundle": [
+    {
+     "bundle": "H",
+     "layerChanges": 0,
+     "viaRows": 0
+    },
+    {
+     "bundle": "V",
+     "layerChanges": 2,
+     "viaRows": 2
+    }
+   ],
+   "ms": 28863,
+   "detourMax": 1.04,
+   "detourMean": 1.02,
+   "default": {
+    "finished": true,
+    "routed": 32,
+    "length": 3335.33,
+    "bends": 216,
+    "vias": 56,
+    "drc": 0,
+    "ms": 34187
+   },
+   "lengthRatio": 0.98,
+   "checks": {
+    "completion": true,
+    "drc": true,
+    "lengthRatio": true,
+    "detour": true,
+    "bends": true,
     "runtime": false
    }
   }
@@ -635,6 +751,12 @@
     "STAGGER-AUTO: length 1.14× the default router",
     "STAGGER-AUTO: detour 1.41"
    ]
+  },
+  {
+   "phase": 3,
+   "name": "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change",
+   "pass": true,
+   "failures": []
   }
  ]
 }
