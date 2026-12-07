@@ -15,7 +15,7 @@ import { allFixtures } from "../../examples/fixtures"
 import { extraFixtures } from "./extra"
 import { noRouting } from "../../examples/lib"
 import { guidedLanes } from "../../src"
-import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesReport } from "../../src"
+import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport } from "../../src"
 import { writePcbSnapshot } from "../../tests/fixtures/snapshot"
 import { measureTraces } from "./measure"
 import { readFileSync, writeFileSync } from "node:fs"
@@ -28,6 +28,7 @@ process.on("uncaughtException", (e: any) => {
 })
 
 let bundles: BundleConfig[] = []
+let options: Omit<GuidedLanesConfig, "bundles"> = {}
 /** The guided phase, once made: a fixture's <GuidedBus>/<GuidedPair> declare to it. */
 let guided: GuidedLanesAlgorithm | undefined
 let makeBoard: (phases: any) => any
@@ -36,6 +37,7 @@ let phasesFor: (algo: (i: number, bundles: BundleConfig[]) => any) => any
 if (kind === "fixture") {
   const f = [...allFixtures, ...extraFixtures].find((x) => x.id === id)!
   bundles = f.bundles
+  options = f.options ?? {}
   makeBoard = (phases) => f.board(phases, guided)
   phasesFor = (algo) => algo(1, f.bundles)
 } else {
@@ -55,7 +57,7 @@ const phase = (i: number, b: BundleConfig[]) => {
   if (kind === "mixer") bundles = b
   const props: any = { name: `lanes${i}`, phaseIndex: i }
   if (variant === "unrouted") props.algorithmFn = capture(noRouting)
-  else if (variant === "guided") props.algorithmFn = guided = guidedLanes({ bundles: b, onReport: (r) => (report = r), circuit: c })
+  else if (variant === "guided") props.algorithmFn = guided = guidedLanes({ ...options, bundles: b, onReport: (r) => (report = r), circuit: c })
   return <autoroutingphase key={i} {...props} />
 }
 

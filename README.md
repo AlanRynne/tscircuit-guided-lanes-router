@@ -126,9 +126,22 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
 8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads.
-9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
+9. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
+10. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, and what tuning added (`tuning`).
 
-Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
+Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit.
+
+## Length tuning
+
+When the lanes as routed break a length rule, as tscircuit's DRC checks it (pad to pad, planar), the router lengthens the short lanes in their stubs before giving up. The rules are a bus's `maxLengthSkew`, the `lengthMatchTo` connections routed in earlier phases, and `minLength`/`maxLength` (`targetLength` ± `lengthTolerance` arrives as both), for buses and pairs alike.
+
+- Every lane must land in one window: no lower than the longest lane (or matched connection) less `maxLengthSkew`, nor than `minLength`; no higher than `maxLength`. A lane short of it is tuned to the window's middle, so a lane already in it is never touched, and a route that met the rules is never changed.
+- The length goes in as meanders on a straight of the lane's stub (the stretch from the pad to where it joins the bundle), 45° corners only, every segment at least the minimum segment. Fewest meanders first, then the lowest; the start stub, the end stub, then half on each. A longer straight exit can make room for them.
+- Each stub, meanders included, stays within the bundle's `maxUncoupled`, and every candidate passes the same clearance checks as the route itself.
+
+Tuning only adds length, so a lane over `maxLength` still fails with `LENGTH_OUT_OF_BOUNDS`, and a skew no stub has room to absorb with `SKEW_EXCEEDED`; the message names the lane tuning couldn't fix and why. Stubs into a header at its own pin pitch rarely have room (the neighbours' jogs sit beside them); tap stubs usually do. [T1](examples/T1.circuit.tsx) is a tapped bus at 1.32 mm skew brought to 0.25 mm under a 0.5 mm limit; [E9](examples/E9.circuit.tsx) is a bend's skew no stub can absorb. `tune: false` on a bundle turns tuning off. `report.bundles[i].tuning` gives the window, the length added per lane, and any shortfall.
+
+**Bend skew.** A lane left of the centerline gets shorter at a left turn and longer at a right one, so opposite bends cancel. `report.bundles[i].bendSkew` gives the skew each vertex of the path adds and the running total, measured on the lanes; `bendSkew(turn, offsets)` and `pathBendSkew(path, width)` estimate it before routing. With `tree: { planner: "guides" }` and a `maxLengthSkew`, the planner prefers, for a line that would end more than the limit short of the longest, a way in that evens the lengths.
 
 ## Fit check
 
@@ -147,6 +160,21 @@ When the room is there but off to one side, the message gives the shift instead:
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
+## Relaxing the guide (Phase 2, opt-in)
+
+With `relax: true` (top level, or per bundle), each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
+
+1. **Route.** Stage 1 routes the bundle on its guide, exactly as above. Its failures are the bundle's failures.
+2. **Relax.** `relaxTree` ([Relaxation core](docs/NOTES.md)) pulls the guide stage 1 used (the drawn path and branches, or the tree the planner found) taut and smooth on the same side of every obstacle, keeping the lanes' copper its clearance from other nets' pads, holes and traces. The path ends and branch starts stay put.
+3. **Tune.** A hook between relax and recheck that may change the config the recheck routes with (nothing by default).
+4. **Recheck.** Stage 1 again, on the relaxed guide, so a kept route passes every check stage 1's did.
+
+A relaxed route is kept only if it rechecks cleanly and neither its total length nor its bends rise. Otherwise the pipeline backs off: it pins the guide's stage-1 corners nearest the failure, then pulls the whole guide back towards stage 1's (stiffness 1, 4, 16), and in the end keeps stage 1's route. Relaxing never makes a routed bundle fail, longer or bendier. `report.bundles[i].relax` says what happened: `lengthBefore`/`lengthAfter`, `bendsBefore`/`bendsAfter`, `iterations`, `rechecks`, `backedOff`, `kept` (`"relaxed"` or `"stage1"`) and, when stage 1's route was kept, the `reason`.
+
+Options: `relax: { guideStiffness, geometry, maxIterations }`. `guideStiffness` (default 0) pulls the relaxed guide towards the drawn one; `geometry: "45"` snaps it back to 45° runs; `"any-angle"` keeps its angles, and the recheck routes it with `geometry: "any-angle"` ([Corners and angles](#corners-and-angles)); unset, it follows the bundle's own `geometry`; `maxIterations` caps the relaxer (default 200). A bundle's own `relax` wins over the phase's, so `relax: false` on one bundle opts it out.
+
+On the fixtures, relaxing shortens bent buses and pairs (G4 228.5 → 202.8 mm, G5 278.8 → 258.8 mm with 8 fewer bends, D2 78.0 → 66.8 mm, D4 95.7 → 86.9 mm) and the DIRECT-AUTO-SUGGESTED keyboard (1696.7 → 1683.5 mm). Most tap trees back off to stage 1 for now: moving a straight that lines tap into leaves a tap off its straight or a stub too short. `guidedLanes({ pipeline: { relax, tune } })` takes your own relaxer and tune step (`RelaxInput` → `RelaxResult`, as `relaxTree`).
+
 ## Design rules
 
 The router routes by tscircuit's rules, never its own: wherever tscircuit has a value (including its defaults when the board leaves one unset), the router uses exactly that value, so a route it accepts passes tscircuit's DRC.
@@ -158,7 +186,7 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
 | Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
-| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Bundles aren't length-tuned yet, so a lane out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked) |
+| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning); a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
 | Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
@@ -241,6 +269,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
+| `relax` | off | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2-opt-in)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
@@ -435,7 +464,12 @@ bun run render       # renders every fixture to snapshots/*.svg and screenshots/
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
 bun run build
 bun run site         # the documentation site (site/dist); slow the first time
+bun run bench        # the benchmark: every board against tscircuit's default router, with each phase's gate
 ```
+
+### Benchmark
+
+`bun run bench` renders the same boards as the site (cached in `site/.cache`, so a second run is quick), measures the benchmark boards (mixer p1–p7, the DIRECT and MATRIX keyboards, F1, F2 and the hand-off board) against tscircuit's default router, and prints each phase's gate: completion, DRC, length ratio to the default router, worst-line detour, bends and runtime. It writes `bench/latest.json`; `--baseline` also writes [`bench/baseline.json`](bench/baseline.json), the committed baseline with the tscircuit versions it was measured on, and `--gate <phase>` exits 1 unless that phase's gate passes. The nightly run uses `--gate 1`; the site's Benchmark page shows the latest numbers next to the baseline.
 
 CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 

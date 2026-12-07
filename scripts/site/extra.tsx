@@ -49,4 +49,30 @@ export const keypadFixture: Fixture = {
   board: (phase) => keypadBoard(KEYPAD_SUGGESTED, phase),
 }
 
-export const extraFixtures: Fixture[] = [minimalFixture, keypadPlainFixture, keypadFixture]
+/** examples/handoff.tsx as a fixture: a bus plus two nets in no bundle, handed on with unguided: "pass". */
+const TestPoint = ({ name, x, y }: { name: string; x: number; y: number }) => (
+  <chip name={name} pcbX={x} pcbY={y} footprint={<footprint><smtpad shape="rect" width="1mm" height="1mm" portHints={["pin1"]} /></footprint>} />
+)
+export const handoffFixture: Fixture = {
+  id: "HANDOFF",
+  title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)",
+  bundles: [{ bus: "DATA", path: [{ x: -16, y: -1 }, { x: 0, y: -1 }, { x: 0, y: 4 }, { x: 16, y: 4 }] }],
+  options: { unguided: "pass" },
+  board: (phase, lanes = unusedPhase()) => (
+    <board width="60mm" height="30mm">
+      <Header name="J1" x={-22} y={0} />
+      <Header name="J2" x={22} y={5} />
+      <TestPoint name="TP1" x={-4} y={10} />
+      <TestPoint name="TP2" x={4} y={-10} />
+      {phase}
+      {[1, 2, 3].map((k) => (
+        <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
+      ))}
+      <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.4mm" connections={["D1", "D2", "D3"]} />
+      <trace name="EN" from=".J1 > .pin4" to=".J2 > .pin4" routingPhaseIndex={1} />
+      <trace name="PWR" from=".TP1 > .pin1" to=".TP2 > .pin1" routingPhaseIndex={1} />
+    </board>
+  ),
+}
+
+export const extraFixtures: Fixture[] = [minimalFixture, keypadPlainFixture, keypadFixture, handoffFixture]
