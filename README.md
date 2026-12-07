@@ -213,11 +213,39 @@ guidedLanes({
 - **One row** when the pitch leaves room for a via beside the next (pitch ≥ via pad + via-to-via clearance, and a trace can pass a via at the pitch): the vias sit on the lane lines, square across the bundle.
 - **Fanned and staggered** when the pitch is tighter. The lanes fan out with 45° jogs (outermost first) to a wider row pitch, at least the via-to-trace spacing, pass their vias, and fan back in to the exact pitch. If the vias still can't sit side by side at that pitch, they stagger in two or three rows (lane *i* in row *i* mod *r*). Lane order never changes, and the pitch is exact on both layers.
 - **Rules from the board** (zero drift): the via pad and hole are the board's minimums (or the bundle's larger `viaDiameter`/`viaHoleDiameter`); via-to-via, hole-to-hole and via-to-trace come from tscircuit's rules. Each via is a through via, checked against everything on every layer.
-- **Where it can go.** The vertex must sit on a straight (a change at a corner, or at the path's last point, is `UNSUPPORTED_ANGLE`), with room for the row plus a minimum segment either side on every lane (`SEGMENT_TOO_SHORT` says how much it needs). A layer the board doesn't have, or any change on a one-layer board, is `UNKNOWN_LAYER`; one outside the bus's `pcbAllowedLayers` is `CONFIG_CONFLICT`. The far end's pads must be on the path's last layer (`LAYER_MISMATCH`). Tap bundles may change layer on the trunk past where every lane has joined; branches can't change layer yet.
+- **Where it can go.** The vertex must sit on a straight (a change at a corner, or at the path's last point, is `UNSUPPORTED_ANGLE`), with room for the row plus a minimum segment either side on every lane (`SEGMENT_TOO_SHORT` says how much it needs). A layer the board doesn't have, or any change on a one-layer board, is `UNKNOWN_LAYER`; one outside the bus's `pcbAllowedLayers` is `CONFIG_CONFLICT`. The far end's pads must be on the path's last layer (`LAYER_MISMATCH`). In a tap tree, rows may also go before taps and on branches: see [Layer changes in a tap tree](#layer-changes-in-a-tap-tree).
 - **Report.** `report.bundles[i].viaRows` gives each row (`at`, `from`, `to`, `rows`, `length`, `halfWidth`, `rowPitch`), and each lane its `vias`. With a stackup, each lane's `viaLength` is its barrels' length, and `skewWithVias` the skew with them added. A lane's `length` stays planar. `skew` is tscircuit's DRC measure, which adds a fixed 1.6 mm per via.
 - **Fit check and relax.** The fit check measures each stretch on its own layer and each line of vias on both; the fan-out and fan-in are left to stage 1, as corners are. Relaxing keeps every layer change where it is, holds the straight through the row, and the recheck places the row again.
 
 `placeViaRow(input)` (src/viarow.ts) is the row geometry on its own, for planners and tools. Fixtures: [L1](examples/L1.circuit.tsx) (one row), [L2](examples/L2.circuit.tsx) (8 lanes, two staggered rows), [L3](examples/L3.circuit.tsx) (a pair, barrels in the report), [L4](examples/L4.circuit.tsx) (relaxed around a row).
+
+### Layer changes in a tap tree
+
+In a tree (`entry: "taps"`, with or without `branches`), any line can change layer, before or after its taps. A **guide point** is one of the points of `path` or of a branch in `branches`; one that carries `layer` is where the lanes change layer, and the new layer holds from that point on. The router never picks a change point on a drawn guide: it changes layer exactly where you put `layer`, or refuses with a reason. (With `tree.layers` the planner picks them: see [below](#treelayers-planning-on-two-layers-phase-3).)
+
+```ts
+guidedLanes({
+  bundles: [{
+    bus: "BUS", entry: "taps",
+    path: [{ x: -36, y: 0 }, { x: 26, y: 0 }],          // the trunk, on top
+    branches: [[
+      { x: -36, y: 11, layer: "bottom" },                 // the branch starts on bottom (bottom-side pads)
+      { x: -19, y: 11, layer: "top" },                    // its via row, centred here
+      { x: -4, y: 11 },
+      { x: -4, y: 0 },                                    // merges into the trunk, on top
+    ]],
+  }],
+})
+```
+
+- **A row moves the lanes that are there.** At a change, every lane already running on that line drops through its via, in one row (or staggered rows) sized as above. Lanes that join the line after the row (a later tap, or a branch merging after it) join on the new layer and take no via. A tap or merge may not land inside the row (its length plus a minimum segment either side): that is `SEGMENT_TOO_SHORT`, naming the lane.
+- **Branches.** A branch's points may name layers. It starts on its first point's layer; one that names none runs on whatever layer its parent has where it merges. A branch must arrive on its parent's layer at the merge (`LAYER_MISMATCH` otherwise): change layer on the branch, before it merges.
+- **Taps join on their line's layer there.** A tap's pad must be on the layer its line runs on where it joins. With `vias: "auto"`, a pad on the other layer comes in through one via onto its lane, as for any tap; explicit `vias` chains end on that layer too.
+- **Lane swaps** go on the layer the line runs on where the block sits, and cross under on the other one; a row and a swap block never overlap.
+- **Via counts.** Lanes that join after a row take fewer vias than lanes that were there before it. When the bus is length- or delay-matched (`maxLengthSkew`, `match: "delay"`), the bundle's `warnings` say which lanes take more, since matched groups usually keep the layer and via count the same on every line (for example, all data lines of a byte lane on one layer). Each lane's `vias` in the report lists them; with a stackup the barrels count in `viaLength` and in delay.
+- **Fit check.** A tree whose trunk or branches change layer is checked by stage 1, not the pre-route fit check.
+
+Not covered: changing layer at a corner (rows sit on straights), and ground return vias beside a row when the bundle moves between reference planes on a 4-layer board. Fixtures: [LA1](examples/LA1.circuit.tsx) (trunk row before three taps, one coming in through a tap via), [LA2](examples/LA2.circuit.tsx) (a branch from bottom-side pads with its own row), [LA3](examples/LA3.circuit.tsx) (the same board planned with `tree.layers`), [LA4](examples/LA4.circuit.tsx) (a swap on the bottom branch).
 
 ## Length tuning
 
@@ -640,11 +668,11 @@ tree: { layers: "all" }          // or ["top", "bottom"]
 
 By default both planners plan on the bundle's layer alone, exactly as before. With `layers`:
 
-- **Search planner.** The grid gets a layer dimension: every node exists once per layer, and obstacles, pads and earlier copper only block the layers they are on (holes and other nets' vias block every layer). The trunk may change layer on a straight through a via row (only the trunk, past every tap and merge, as stage 1 routes them): every line it carries gets a via, so the planner charges `viaCost` per line, plus the via barrel's length when the stackup is known. The row is sized by `placeViaRow` (`src/viarow.ts`, the same code stage 1 uses: one row, or staggered rows when the pitch is tighter than a via), and its whole footprint must be clear on every layer, off pads (by `viaToPad`) and holes, with a straight before and after it. Nothing joins or taps a run at a via row. Lines leave their pads on the bundle's layer (a pad on the other layer still needs `vias: "auto"`), and the bundle ends on the drawn path's last layer. Guides that name layers turn the search planner's layers on by themselves. 45° runs work per layer. The plan's path and branch vertices carry `layer` (the shared contract: a vertex's layer holds until the next vertex that names another), and a layer change is a vertex at the row's centre.
-- **Guides planner.** Guides may name layers per vertex (`path: [{ x, y }, { x, y, layer: "bottom" }, …]`, also without `tree.layers`). A line taps the nearest straight on its pad's layer; a straight on another layer costs a via more (`viaCost`). No line taps the trunk from its first layer change on (stage 1 changes layer only past every tap and merge).
+- **Search planner.** The grid gets a layer dimension: every node exists once per layer, and obstacles, pads and earlier copper only block the layers they are on (holes and other nets' vias block every layer). Any run may change layer on a straight through a via row (the trunk or a branch, before or after taps, as stage 1 routes them): every line it carries there gets a via, so the planner charges `viaCost` per line, plus the via barrel's length when the stackup is known. That price is how it decides **when** to change layer: only when the cheaper tree goes through a row, for example under a part that blocks the top, or from pads on the bottom up to a trunk on top. The row is sized by `placeViaRow` (`src/viarow.ts`, the same code stage 1 uses: one row, or staggered rows when the pitch is tighter than a via), and its whole footprint must be clear on every layer, off pads (by `viaToPad`) and holes, with a straight before and after it. Nothing joins or taps a run at a via row's centre; a line that joins after a row joins on its new layer. Lines leave their pads on the pad's own layer (any planned layer the pad is on), and the bundle ends on the drawn path's last layer. Guides that name layers turn the search planner's layers on by themselves. 45° runs work per layer. The plan's path and branch vertices carry `layer` (the shared contract: a vertex's layer holds until the next vertex that names another), and a layer change is a vertex at the row's centre.
+- **Guides planner.** Guides may name layers per vertex (`path: [{ x, y }, { x, y, layer: "bottom" }, …]`, also without `tree.layers`). A line taps the nearest straight on its pad's layer; a straight on another layer costs a via more (`viaCost`). Taps may land on either side of a layer change; stage 1 refuses one inside a row, and the planner tries the next straight.
 - A bundle that uses one layer only is planned exactly as without the option (the tests check this), and single-layer boards don't change.
 
-Limits: two layers is what's tested; layer changes on branches, and lines that start on another layer, wait for stage 1 to route them. `tests/layers-planner.test.ts` routes a three-line tree under a top-only wall end to end (two rows, every lane clear).
+Limits: two layers is what's tested. [LA3](examples/LA3.circuit.tsx) plans a branch that starts on bottom-side pads and changes up to the top trunk in its own row. `tests/layers-planner.test.ts` routes a three-line tree under a top-only wall end to end (two rows, every lane clear).
 
 ### `planner: "guides"`: the drawn tree is the tree
 
@@ -709,7 +737,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ## Limits
 
-- A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may find a trunk via row itself; a branch stays on the bundle's layer.
+- A bundle changes layer only through a via row on a straight of its trunk or a branch ([via rows](#changing-layer-via-rows), [in a tap tree](#layer-changes-in-a-tap-tree)), a tap via, or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may place rows itself. Rows add no ground return vias.
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
 - `farRow` handles two rows at the far end only, on direct buses along one guide, with each row's lines side by side at the start (no interleaved pinouts yet). Each row is matched on its own: the far row's lines are longer than the near row's by the dip, and a bus `maxLengthSkew` isn't checked across the two rows. With `escape: "outside"` and staggered vias, the far row's lines differ by two via columns.
 - A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).

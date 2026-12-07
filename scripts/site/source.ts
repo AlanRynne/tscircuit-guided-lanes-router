@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ROOT } from "./jobs"
 
-const FILES = ["examples/fixtures.tsx", "examples/direct.tsx", "examples/matrix.tsx", "examples/cross.tsx"]
+const FILES = ["examples/fixtures.tsx", "examples/direct.tsx", "examples/matrix.tsx", "examples/cross.tsx", "examples/layers-anywhere.tsx"]
 
 /** The object literal that defines a fixture (`{ id: "G1", ... }`), by brace matching around its id. Undefined when not found. */
 export function fixtureSource(id: string): { file: string; code: string } | undefined {
