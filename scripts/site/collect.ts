@@ -38,12 +38,13 @@ export async function collect(extra: Entry[] = []): Promise<Result[]> {
     const linesFile = r.unrouted.svg!.replace(/\.svg$/, ".json")
     ;[r.guided, r.default] = await Promise.all([
       runVariant(global, e, "guided", env, linesFile, 300_000),
-      runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
+      // Unlisted boards nobody compares skip tscircuit's default router, the slow render.
+      e.withDefault === false ? undefined : runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
     ])
     const g = r.guided.data
-    const d = r.default.data
+    const d = r.default?.data
     log(
-      `${e.key.padEnd(14)} guided ${String(r.guided.status).padEnd(7)} ${g?.routed ?? "-"}/${g?.total ?? "-"} ${g?.ms ?? "-"} ms | default ${String(r.default.status).padEnd(7)} ${d?.routed ?? "-"}/${d?.total ?? "-"} ${d?.ms ?? d?.fatal ?? "-"} ms${r.guided.cached && r.default.cached ? " (cached)" : ""}`,
+      `${e.key.padEnd(14)} guided ${String(r.guided.status).padEnd(7)} ${g?.routed ?? "-"}/${g?.total ?? "-"} ${g?.ms ?? "-"} ms | default ${String(r.default?.status ?? "skipped").padEnd(7)} ${d?.routed ?? "-"}/${d?.total ?? "-"} ${d?.ms ?? d?.fatal ?? "-"} ms${r.guided.cached && (r.default?.cached ?? true) ? " (cached)" : ""}`,
     )
   }
   await Promise.all(order.map(one))

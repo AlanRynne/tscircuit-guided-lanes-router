@@ -13,6 +13,7 @@ import { tuningFixtures, tzNoZoneFixture } from "./tuning"
 import { singleFixtures } from "./single"
 import { showcaseFixture } from "./showcase"
 import { negotiateFixtures } from "./negotiate"
+import { relaxFixtures } from "./relax"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
@@ -438,4 +439,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...showcaseFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures]

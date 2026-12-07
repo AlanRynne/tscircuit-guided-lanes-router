@@ -4,7 +4,8 @@ import { ROOT } from "./jobs"
 import { esc, markdown } from "./markdown"
 import { REPO, SITE_URL, Site, blob, code, exampleBlock, figures, fmt, layout, outcome, pct, threeUp } from "./html"
 import { errorCodes, interfaceDocs } from "./docsgen"
-import { fixtureGroups, mixerEntries } from "./entries"
+import { MIXER_SHOWN, catalogGroups, fixtureGroups, mixerEntries, type Entry } from "./entries"
+import type { Result } from "./collect"
 import { charts } from "./charts"
 import { featuresPage } from "./features"
 import { BENCH_BOARDS, TARGETS, benchmark, type Bench, type BenchRow } from "./bench"
@@ -70,6 +71,21 @@ bun run pin-order DIRECT-AUTO`, "bash")}
 
 /* ---------------- Docs ---------------- */
 
+/** Error code → a fixture that raises it and the router's real message, from this build's renders. */
+function errorExamples(site: Site): Map<string, { id: string; msg: string }> {
+  const msgFor = new Map<string, { id: string; msg: string }>()
+  // Boards the gallery shows first, so the link lands on a rendered board where there is one.
+  const shown = new Set(fixtureGroups.flatMap((g) => g.entries.map((e) => e.key)))
+  const rs = [...site.results].sort((a, b) => +shown.has(b.entry.key) - +shown.has(a.entry.key))
+  for (const r of rs) {
+    const x = r.entry.expect
+    if (!x || msgFor.has(x)) continue
+    const m = (r.guided?.data?.errorMessages ?? []).find((s: string) => s.startsWith(x))
+    if (m) msgFor.set(x, { id: r.entry.key, msg: m })
+  }
+  return msgFor
+}
+
 const mdLink = (href: string) => (/^(https?:|#|mailto:)/.test(href) ? href : blob(href))
 
 function docs(site: Site) {
@@ -78,21 +94,7 @@ function docs(site: Site) {
     `<div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${rows
       .map((o) => `<tr><td><code>${esc(o.name)}${o.optional ? "?" : ""}</code></td><td><code>${esc(o.type)}</code></td><td>${esc(o.doc)}</td></tr>`)
       .join("")}</tbody></table></div>`
-  // Real messages from the error fixtures.
-  const msgFor = new Map<string, { id: string; msg: string }>()
-  for (const r of site.results) {
-    if (!r.entry.expect) continue
-    const m = (r.guided?.data?.errorMessages ?? []).find((x: string) => x.startsWith(r.entry.expect!))
-    if (m) msgFor.set(r.entry.expect, { id: r.entry.key, msg: m })
-  }
-  for (const r of site.results) {
-    // Codes also raised by non-error fixtures (e.g. D5, D6).
-    const x = r.entry.expect
-    if (x && !msgFor.has(x)) {
-      const m = (r.guided?.data?.errorMessages ?? []).find((s: string) => s.startsWith(x))
-      if (m) msgFor.set(x, { id: r.entry.key, msg: m })
-    }
-  }
+  const msgFor = errorExamples(site)
   const errTable = `<div class="table-wrap"><table><thead><tr><th>Code</th><th>Fix</th><th>Example</th></tr></thead><tbody>${errorCodes
     .map((e) => {
       const m = msgFor.get(e.code)
@@ -136,23 +138,81 @@ ${generated}
 
 /* ---------------- Examples gallery ---------------- */
 
+const gid = (name: string) => `g-${name.replace(/\W+/g, "-")}`
+const shownInGallery = () => new Set(fixtureGroups.flatMap((g) => g.entries.map((e) => e.key)))
+
+/** Source files of a board: the fixture's own module and its .circuit.tsx, or the mixer problem. */
+function sourceLinks(e: Entry): string {
+  const own: Record<string, string> = { MINIMAL: "examples/minimal.tsx", KEYPAD: "examples/keypad.tsx", "KEYPAD-PLAIN": "examples/keypad.tsx", HANDOFF: "examples/handoff.tsx" }
+  const f = e.kind === "mixer" ? `mixer/${e.id}.tsx` : own[e.id] ?? `examples/${e.id}.circuit.tsx`
+  return `<a href="${blob(f)}">source</a>`
+}
+
+/**
+ * A board as one table row: id (the anchor other pages link to), title, how guided-lanes did, and its pictures.
+ * Boards the gallery shows in full link up to their section instead of carrying the anchor twice.
+ */
+function boardRow(site: Site, e: Entry, shown: Set<string>): string {
+  const r = site.results.find((x) => x.entry.key === e.key)
+  const id = shown.has(e.key) ? "" : ` id="${e.key}"`
+  const head = shown.has(e.key) ? `<a href="#${e.key}">${esc(e.key)}</a>` : esc(e.key)
+  if (!r) return `<tr${id}><th scope="row">${head}</th><td>${esc(e.title)}</td><td>–</td><td>${sourceLinks(e)}</td></tr>`
+  const g = outcome(r.guided)
+  const raised = e.expect && (r.guided?.data?.errorMessages ?? []).some((m: string) => m.startsWith(e.expect!))
+  const result = r.error
+    ? `<span class="badge bad">${esc(r.error)}</span>`
+    : e.expect
+      ? `<span class="badge ${raised ? "ok" : "bad"}">${raised ? "raises" : "expected"} ${esc(e.expect)}</span>`
+      : `<span class="badge ${g.cls}">${esc(g.label)}</span>`
+  const pics = (["guided", "ref", "default"] as const)
+    .map((v) => {
+      const url = (v === "default" && !r.default) ? undefined : site.asset(r, v)
+      return url ? `<a href="${url}">${{ guided: "ours", ref: "reference", default: "default router" }[v]}</a>` : ""
+    })
+    .filter(Boolean)
+  return `<tr${id}><th scope="row">${head}</th><td>${esc(e.title)}</td><td>${result}</td><td>${[...pics, sourceLinks(e)].join(" · ")}</td></tr>`
+}
+
+const boardTable = (rows: string) =>
+  `<div class="table-wrap"><table><thead><tr><th>Board</th><th>What it shows</th><th>guided-lanes</th><th>Pictures</th></tr></thead><tbody>${rows}</tbody></table></div>`
+
+/** Every error code: the router's real message from a fixture that raises it, the fix, and that fixture. */
+function errorTable(site: Site): string {
+  const msgFor = errorExamples(site)
+  const rows = errorCodes
+    .map((e) => {
+      const m = msgFor.get(e.code)
+      return `<tr><td><code>${e.code}</code></td><td class="errmsg">${m ? esc(m.msg.slice(0, 420)) : "–"}</td><td>${esc(e.fix)}</td><td>${m ? `<a href="#${m.id}">${m.id}</a>` : "unit tests"}</td></tr>`
+    })
+    .join("")
+  return `<h3 id="error-codes">Every error code</h3>
+<p>Messages are the router's own, from this build. Codes with no board are raised by the unit tests in <a href="${blob("tests/")}"><code>tests/</code></a>.</p>
+<div class="table-wrap"><table><thead><tr><th>Code</th><th>Message</th><th>Fix</th><th>Board</th></tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
 function gallery(site: Site) {
-  const jump = fixtureGroups
-    .map((g) => `<a href="#g-${g.entries[0]!.group.replace(/\W+/g, "-")}">${esc(g.name)}</a>`)
-    .join(" · ")
+  const shown = shownInGallery()
+  const jump = [...fixtureGroups.map((g) => `<a href="#${gid(g.name)}">${esc(g.name)}</a>`), `<a href="#all-fixtures">All test fixtures</a>`].join(" · ")
   const sections = fixtureGroups
     .map((g) => {
-      const gid = `g-${g.entries[0]!.group.replace(/\W+/g, "-")}`
       const ids = g.entries.map((e) => `<a href="#${e.key}">${e.key}</a>`).join(" ")
-      return `<h2 id="${gid}">${esc(g.name)}</h2><p>${esc(g.blurb)}</p><p class="jump">${ids}</p>${g.entries.map((e) => exampleBlock(site, site.get(e.key))).join("\n")}`
+      const blocks = g.entries.map((e) => exampleBlock(site, site.get(e.key))).join("\n")
+      return `<h2 id="${gid(g.name)}">${esc(g.name)}</h2><p>${esc(g.blurb)}</p><p class="jump">${ids}</p>${blocks}${g.name === "Errors" ? errorTable(site) : ""}`
     })
+    .join("\n")
+  const nCatalog = catalogGroups.reduce((n, g) => n + g.entries.length, 0)
+  const catalog = catalogGroups
+    .map((g) => `<h3 id="${gid(`all ${g.name}`)}">${esc(g.name)}</h3><p>${esc(g.blurb)}</p>${boardTable(g.entries.map((e) => boardRow(site, e, shown)).join(""))}`)
     .join("\n")
   const body = `
 <h1>Examples</h1>
-<p class="lede">Every fixture in <a href="${blob("examples/fixtures.tsx")}"><code>examples/fixtures.tsx</code></a>, plus the minimal example. Left to right: the reference tree, guided-lanes, tscircuit's default autorouter. Click an image to enlarge it; in the viewer, scroll to zoom, drag to pan, and press 1–3 or the arrow keys to flip between the three at the same zoom.</p>
-<p>Metrics are measured on the lines of the lane phase only, in the same way for both routers. "DRC errors" counts tscircuit's routing checks except "not connected". Times include board generation and run with several boards in parallel, so compare within a row, not across rows. For error fixtures the "ours" column is expected to fail: the message under the image is the router's own.</p>
+<p class="lede">Realistic boards first, then one or two boards per feature. Left to right: the reference tree, guided-lanes, tscircuit's default autorouter. Click an image to enlarge it; in the viewer, scroll to zoom, drag to pan, and press 1–3 or the arrow keys to flip between the three at the same zoom.</p>
+<p>Metrics are measured on the lines of the lane phase only, in the same way for both routers. "DRC errors" counts tscircuit's routing checks except "not connected". Times include board generation and run with several boards in parallel, so compare within a row, not across rows. For error boards the "ours" column is expected to fail: the message under the image is the router's own.</p>
 <p class="jump">${jump} · <a href="mixer.html">Mixer boards</a> · <a href="compare.html">Summary table and charts</a></p>
-${sections}`
+${sections}
+<h2 id="all-fixtures">All test fixtures</h2>
+<p>All ${nCatalog} fixtures in <a href="${blob("examples/fixtures.tsx")}"><code>examples/fixtures.tsx</code></a> and the example files, by family. Every one is routed by guided-lanes in each site build and in the test suite (<a href="${blob("tests/fixtures.test.tsx")}"><code>tests/fixtures.test.tsx</code></a>), which checks its geometry and DRC or the error it is built to raise. The boards above link to their section; the rest link to their pictures.</p>
+${catalog}`
   site.write("examples.html", layout({ file: "examples.html", title: "Examples gallery", body }))
 }
 
@@ -170,15 +230,21 @@ function mixer(site: Site) {
 </ol>
 <p><strong>The reference tree and the planner.</strong> On these boards <code>planner: "guides"</code> is on, so the reference tree <em>is</em> the tree the lanes follow: nothing is searched. Where a board uses the search planner (<code>tree: "auto"</code>, see <a href="examples.html#DIRECT-AUTO">DIRECT-AUTO</a>), the drawn guides are only a hint.</p>
 <p>The default router's time limit here is ${Math.round(mixerEntries[0]!.defaultTimeoutMs / 1000)} s. A "timed out" result means it did not finish in that time on the build machine, not that it never would.</p>
-<p class="jump">${mixerEntries.map((e) => `<a href="#${e.key}">${e.key}</a>`).join(" ")}</p>
-${mixerEntries.map((e) => exampleBlock(site, site.get(e.key), { headingLevel: 2 })).join("\n")}`
+<p class="jump">${MIXER_SHOWN.map((k) => `<a href="#${k}">${k}</a>`).join(" ")} · <a href="#more">More layouts</a></p>
+${MIXER_SHOWN.map((k) => exampleBlock(site, site.get(k), { headingLevel: 2 })).join("\n")}
+<h2 id="more">More layouts</h2>
+<p>Smaller strips and a second guide layout for p7. They are benchmark boards, so both routers run on them in every build; the benchmark page has their numbers.</p>
+${boardTable(mixerEntries.filter((e) => !MIXER_SHOWN.includes(e.key)).map((e) => boardRow(site, e, new Set(MIXER_SHOWN))).join(""))}`
   site.write("mixer.html", layout({ file: "mixer.html", title: "Mixer boards", body }))
 }
 
 /* ---------------- Comparison summary ---------------- */
 
+/** Boards rendered with both routers (unlisted boards nobody compares skip the default router). */
+const compared = (site: Site) => site.results.filter((r) => !r.error && r.default)
+
 function compare(site: Site) {
-  const rows = site.results.filter((r) => !r.error)
+  const rows = compared(site)
   const cell = (run: any, f: (d: any) => string) => (run?.data && run.data.routed !== undefined ? f(run.data) : `<span class="fail">${esc(outcome(run).label)}</span>`)
   const table = rows
     .map((r) => {
@@ -199,7 +265,7 @@ function compare(site: Site) {
   const stats = summaryStats(site)
   const body = `
 <h1>Comparison</h1>
-<p class="lede">guided-lanes against tscircuit's default autorouter on every example: ${stats.total} boards, ${stats.both} routed completely by both.</p>
+<p class="lede">guided-lanes against tscircuit's default autorouter on every board the gallery, the features page or the benchmark shows: ${stats.total} boards, ${stats.both} routed completely by both.</p>
 ${stats.html}
 <h2 id="charts">Charts</h2>
 <p>Only boards that both routers routed completely are charted; the table below has the rest. The default router's result is drawn in orange, guided-lanes in blue.</p>
@@ -214,7 +280,7 @@ ${charts(site)}
 }
 
 function summaryStats(site: Site) {
-  const rs = site.results.filter((r) => !r.error)
+  const rs = compared(site)
   const ok = (run: any) => run?.data?.routed !== undefined && run.data.routed === run.data.total && run.data.errors === 0
   const both = rs.filter((r) => ok(r.guided) && ok(r.default) && !r.entry.expect)
   const shorter = both.filter((r) => r.guided!.data.length < r.default!.data.length * 0.99).length
