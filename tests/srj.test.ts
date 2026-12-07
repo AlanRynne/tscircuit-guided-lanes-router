@@ -577,6 +577,16 @@ describe("taps: edge cases", () => {
       expect(swapped).toBeGreaterThanOrEqual(2)
     }, 60_000)
 
+    slowTest("planner attempts: an order no tree delivers is planned again as free pins for swaps", () => {
+      const attempts = planBundle(wired("dbaec"), cfg[0]!).attempts!
+      expect(attempts).toEqual([
+        { planner: "guides", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
+        { planner: "search", result: "LANE_ORDER_MISMATCH" },
+        { planner: "guides", pins: "free", swaps: "checked", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
+        { planner: "search", pins: "free", swaps: "checked", result: "ok" },
+      ])
+    }, 20000)
+
     test("free pins: the planner picks the order, and wiring the pins that way routes", () => {
       const plan = planBundle(wired("abcde"), { ...cfg[0]!, tree: { pins: "free" } })
       expect([...plan.order].sort().join("")).toBe("abcde")

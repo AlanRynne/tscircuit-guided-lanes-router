@@ -705,7 +705,7 @@ export interface BundleReport {
   rules: BundleRules
   warnings: string[]
   /** With `tree: "auto"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. `maxUncoupledUsed` (guides planner only) is the `maxUncoupled` in mm the plan was made with: wider than the default 5 mm when a bus that left `maxUncoupled` unset needed the planner's retry ladder (14, 20, 30 mm). Absent for the search planner. */
-  tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number; maxUncoupledUsed?: number }
+  tree?: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; cost: number; rounds: number; maxUncoupledUsed?: number; attempts?: PlanAttempt[] }
   /**
    * The pre-route fit check: `slack` is the least room to spare on any straight of the drawn guide (mm, how far
    * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
@@ -745,6 +745,23 @@ export interface BundleReport {
 }
 
 /** One swap block: where it starts, which line of the tree it sorts, and what it costs. */
+/**
+ * One planner run behind a `tree: "auto"` plan (`report.tree.attempts`, in the order they ran). The guides
+ * planner goes first; a miss retries it with wider `maxUncoupled` (a bus that left it unset), then falls back to
+ * the search planner. With lane swaps, pins no tree delivers in order are planned again as free pins (`swaps`).
+ */
+export interface PlanAttempt {
+  planner: "search" | "guides"
+  /** "free": planned without holding the lines to the end pads' order. */
+  pins?: "free"
+  /** A free-pins plan made for lane swaps: "checked" through stage 1, or "unchecked" (the last resort). */
+  swaps?: "checked" | "unchecked"
+  /** Guides planner: the `maxUncoupled` (mm) tried. */
+  maxUncoupled?: number
+  /** "ok", or the error code the run ended with. */
+  result: "ok" | string
+}
+
 export interface SwapReport {
   /** Where the block starts on its line's guide, and its length along it. */
   at: Pt
