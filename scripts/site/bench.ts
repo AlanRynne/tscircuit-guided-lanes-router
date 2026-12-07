@@ -31,6 +31,7 @@ export const BENCH_BOARDS = [
   "F1",
   "F2",
   "HANDOFF",
+  "STAGGER-AUTO",
 ]
 
 /** Targets from the plan's Measures table. */

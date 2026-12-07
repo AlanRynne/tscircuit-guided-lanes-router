@@ -121,6 +121,19 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" 
     extra: (s) => reportLine(s, "DIRECT-AUTO"),
   },
   {
+    id: "runs-45",
+    title: '45° runs for staggered layouts',
+    text: `With <code>tree: { runs: "45" }</code> the search planner may also run diagonally: turns of 45° and 90°, merges at 45° or square, pad exits and taps still square. Square runs climb a staggered layout in steps; diagonal runs cut across it. Below, one half of a column-staggered split keyboard (each column ¼ key above the last), planned square (<a href="examples.html#STAGGER-SQUARE">STAGGER-SQUARE</a>) and with 45° runs (<a href="examples.html#STAGGER-AUTO">STAGGER-AUTO</a>): less copper, fewer bends, shorter worst detour.`,
+    snippet: `{
+  bus: "KEYS", entry: "taps", maxUncoupled: "10mm",
+  tree: { planner: "search", runs: "45" },   // default runs: "square"
+  path: [{ x: -85, y: 0.5 }, { x: 25, y: 0.5 }],
+}`,
+    shots: [["STAGGER-SQUARE", ["guided"]], ["STAGGER-AUTO", ["guided"]]],
+    docs: [["tree-auto-the-router-finds-the-tree", 'tree: "auto"'], ["tree-options", "tree options"]],
+    extra: (s) => reportLine(s, "STAGGER-SQUARE") + reportLine(s, "STAGGER-AUTO"),
+  },
+  {
     id: "planner-guides",
     title: 'planner: "guides": the drawn tree is the tree',
     text: `<code>tree: { planner: "guides" }</code> searches nothing. The path and branches are the tree; each line takes the nearest guide it can reach square, arms nothing taps are dropped, and the lane order follows from the taps. It takes seconds for 32 lines and is predictable, but it only taps guides you drew: a pad with none within <code>maxUncoupled</code> gives <code>TREE_NO_ROUTE</code>. The mixer boards are the worked examples.`,
@@ -137,7 +150,7 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" 
   {
     id: "pins",
     title: "Fixed vs free pins, and suggestPinOrder",
-    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix shows what fixed pins cost: the two trees differ only in the first column.`,
+    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix wired in a plain order and as suggested: the planner finds the same tree for both, so there the fixed pins cost nothing.`,
     snippet: `import { guidedLanes, suggestPinOrder } from "guided-lanes"
 
 // 1. Ask for the order the tree delivers (your board, with its guidedLanes() phase).

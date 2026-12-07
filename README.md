@@ -339,18 +339,20 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 | `viaCost` | 3 mm | With `vias: "auto"`: what a via costs |
 | `gridStep` | 0.5 mm | Planning grid spacing (must be above 0) |
 | `rounds` | 4 | Rip-up-and-reroute rounds (0 or more) |
-| `thorough` | `true` | Build the tree twice (farthest first, nearest first), keep the cheaper, and reroute in reverse build order: about twice the time. `false` for one build |
+| `thorough` | `true` | Build the tree from several starting orders (farthest first, nearest first, nearest a guide first, and with free pins two seeded shuffles), keep the cheapest, and reroute in reverse build order. Deterministic. `false` for one build, farthest first |
+| `runs` | `"square"` | Search planner: `"45"` adds diagonal runs (turns of 45° and 90°, merges at 45° or square); `"square"` keeps runs horizontal and vertical |
+| `branchRounds` | 0 | Search planner: rounds of branch rip-up (reroute every line of a branch together, keep it if the tree is cheaper) |
 | `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
 
 ### `tree: "auto"`: the router finds the tree
 
 With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle still ends at the path's last point, arriving along its last straight (which must be horizontal or vertical); everything else is up to the planner (`src/tree.ts`), which hands its trunk and branches to the exact routing above:
 
-- It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm).
+- It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm). With `runs: "45"` it also steps diagonally, where a grid node lies exactly on the 45° line (see below).
 - A line leaves its pad square, then either lands on the tree there or starts a new run that meets the tree square, away from its bends. From there it follows the tree to the end.
 - A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm).
 - A run's width grows with the lines it carries and must clear every obstacle (holes at the hole clearance). A new run may cross the band beside the tree only heading straight for it, and never crosses another line's exit.
-- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
+- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). With `thorough` (the default) the tree is also built nearest first, nearest a guide first and, with free pins, from two seeded shuffles; the cheapest wins, so the result doesn't depend on luck and is the same every run. `branchRounds` adds branch rip-up: every line through one branch (and the branches on it) is taken out and rerouted together, farthest first, and kept only if the tree gets cheaper; that moves a shared climb as a whole. A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
 - Before a line is accepted, the planner works out the lane order the tree would give, with the same ordering code as stage 1 (`src/order.ts`). From that order it checks the line's exit and stub at its exact lane offset (`maxUncoupled` included), and that the lines it pushes aside still fit.
 - The finished tree is handed to stage 1 as a check. A line stage 1 can't route is moved off its join and the tree settles again, so a plan is only returned once stage 1 accepts it.
 
@@ -377,10 +379,12 @@ The report's `tree` field gives the trunk and branches found. A pad that can't r
 
 The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
 
-`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. The two trees differ only in the first column; that difference is what the fixed pins cost.
+`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. Since the planner tries several starting orders, it finds the same tree for both wirings (1666 mm of copper, 88 bends): here the plain order costs nothing. With a single build it didn't (the plain order's tree was 1694 mm).
+
+**45° runs.** `tree: { runs: "45" }` lets runs go diagonally. Runs turn by 45° or 90° (never sharper), and a run may merge into another at 45° heading on with it, as well as square. Pad exits and taps stay square, and diagonal runs keep away from pads (a diagonal band over a pad would leave it no square tap). A diagonal step must not cross the tree or another line's exit between grid nodes. If a starting order finds no tree with diagonals, that order is planned square. It pays on staggered layouts, where square runs climb in steps: on `STAGGER-AUTO` (`examples/stagger.tsx`, one half of a column-staggered split keyboard, each column ¼ key above the last) total copper drops from 1524 mm to 1376 mm, bends from 154 to 122 and the worst detour from 3.25 to 1.41, against the same board planned square (`STAGGER-SQUARE`). On the square key grids (`DIRECT-AUTO`, `MATRIX-AUTO`) it finds the same trees and takes two to three times as long, so `"square"` stays the default.
 
 Limits:
-- Runs are horizontal and vertical only; corners are cut to 45° as usual.
+- Square runs by default (above); corners are cut to 45° as usual.
 - Some routes still detour (the first column's lines in both examples). Route quality is the next step; see `docs/PLAN-tree-v2.md`.
 
 A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.

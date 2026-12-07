@@ -288,9 +288,10 @@ export interface TreeOptions {
   /** Cost of a run along a guide, per mm, relative to anywhere else. Default 0.5. */
   guideWeight?: number
   /**
-   * Try harder for short, direct connections: build the tree twice (farthest lines first, then nearest
-   * first) and keep the cheaper, and reroute each in the reverse order it was built. About twice the time.
-   * Default true; false for the quicker single build.
+   * Try harder for short, direct connections: build the tree from several starting orders (farthest
+   * lines first, nearest first, nearest a guide first, and, with free pins, two seeded shuffles) and
+   * keep the cheapest, and reroute each in the reverse order it was built. The result is still deterministic. Default
+   * true; false for the quicker single build (farthest first).
    */
   thorough?: boolean
   /** Cost of a bend, in mm of run. Default 2 mm. */
@@ -314,6 +315,19 @@ export interface TreeOptions {
    * joining as one block), and corners are sized by the lanes each part carries. No search.
    */
   planner?: "search" | "guides"
+  /**
+   * Search planner: "45" lets runs go diagonally as well as horizontally and vertically (turns of 45°
+   * and 90°, merges at 45° or square), which shortens the staircases staggered layouts otherwise get.
+   * Pad exits and taps stay square. "square": horizontal and vertical runs only. Default "45".
+   */
+  runs?: "square" | "45"
+  /**
+   * Search planner: branch rip-up rounds. Each takes out every line of one branch (with the branches
+   * on it) and reroutes them together, farthest first, and keeps the result only if the tree is
+   * cheaper: that moves a shared climb as a whole, which rerouting one line at a time can't. Default 0: it costs about three times the planning time
+   * and, on the boards measured so far, the extra starting orders (`thorough`) found trees as cheap.
+   */
+  branchRounds?: number
 }
 
 export interface GuidedLanesConfig {

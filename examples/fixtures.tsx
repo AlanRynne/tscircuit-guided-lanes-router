@@ -1,3 +1,4 @@
+import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
@@ -400,7 +401,7 @@ export const tuneBundles = (extra: Partial<BundleConfig> = {}): BundleConfig[] =
 ]
 integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought within its maxLengthSkew", bundles: tuneBundles(), board: tuneBoard() })
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 
