@@ -1,6 +1,6 @@
 {
- "measuredAt": "2026-12-07T13:58:46.966Z",
- "commit": "c25139b",
+ "measuredAt": "2026-12-07T17:38:49.940Z",
+ "commit": "510ff9f",
  "versions": {
   "@tscircuit/core": "0.0.2506",
   "@tscircuit/props": "0.0.748",
@@ -20,7 +20,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1671,
+   "ms": 1719,
    "detourMax": 1.33,
    "detourMean": 1.2,
    "default": {
@@ -30,7 +30,7 @@
     "bends": 25,
     "vias": 6,
     "drc": 1,
-    "ms": 12262
+    "ms": 10961
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -53,7 +53,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 2418,
+   "ms": 3013,
    "detourMax": 1.38,
    "detourMean": 1.17,
    "default": {
@@ -63,7 +63,7 @@
     "bends": 54,
     "vias": 8,
     "drc": 3,
-    "ms": 25183
+    "ms": 21071
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -86,7 +86,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 6091,
+   "ms": 4670,
    "detourMax": 2.07,
    "detourMean": 1.42,
    "default": {
@@ -96,7 +96,7 @@
     "bends": 161,
     "vias": 22,
     "drc": 6,
-    "ms": 65118
+    "ms": 60174
    },
    "lengthRatio": 1.37,
    "checks": {
@@ -119,7 +119,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 7019,
+   "ms": 7111,
    "detourMax": 1.82,
    "detourMean": 1.28,
    "default": {
@@ -144,7 +144,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 8342,
+   "ms": 7168,
    "detourMax": 2.14,
    "detourMean": 1.35,
    "default": {
@@ -154,7 +154,7 @@
     "bends": 216,
     "vias": 34,
     "drc": 14,
-    "ms": 54938
+    "ms": 52237
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -177,7 +177,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 2951,
+   "ms": 2733,
    "detourMax": 1.68,
    "detourMean": 1.27,
    "default": {
@@ -187,7 +187,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 8124
+    "ms": 7551
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -210,7 +210,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3244,
+   "ms": 3381,
    "detourMax": 1.67,
    "detourMean": 1.31,
    "default": {
@@ -220,7 +220,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 8105
+    "ms": 7952
    },
    "lengthRatio": 1.23,
    "checks": {
@@ -243,7 +243,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 8729,
+   "ms": 9690,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -253,7 +253,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 8081
+    "ms": 8141
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -276,7 +276,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 10704,
+   "ms": 10165,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -286,7 +286,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 7918
+    "ms": 7806
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -309,7 +309,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3561,
+   "ms": 3535,
    "detourMax": 1.71,
    "detourMean": 1.28,
    "default": {
@@ -319,7 +319,7 @@
     "bends": 107,
     "vias": 13,
     "drc": 0,
-    "ms": 8451
+    "ms": 7961
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -342,7 +342,7 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 5033,
+   "ms": 5010,
    "detourMax": 1.62,
    "detourMean": 1.45,
    "default": {
@@ -352,7 +352,7 @@
     "bends": 82,
     "vias": 16,
     "drc": 0,
-    "ms": 9820
+    "ms": 9922
    },
    "lengthRatio": 1.41,
    "checks": {
@@ -375,7 +375,7 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3987,
+   "ms": 4217,
    "detourMax": 1.39,
    "detourMean": 1.28,
    "default": {
@@ -385,7 +385,7 @@
     "bends": 28,
     "vias": 2,
     "drc": 0,
-    "ms": 7130
+    "ms": 8159
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -408,7 +408,7 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4018,
+   "ms": 4575,
    "detourMax": 1.45,
    "detourMean": 1.21,
    "default": {
@@ -418,7 +418,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 7366
+    "ms": 7933
    },
    "lengthRatio": 1.15,
    "checks": {
@@ -441,7 +441,7 @@
    "vias": 8,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4199,
+   "ms": 4750,
    "detourMax": 1.47,
    "detourMean": 1.26,
    "default": {
@@ -451,7 +451,7 @@
     "bends": 35,
     "vias": 8,
     "drc": 0,
-    "ms": 8090
+    "ms": 8432
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -474,7 +474,7 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 14307,
+   "ms": 11742,
    "detourMax": 1.51,
    "detourMean": 1.23,
    "default": {
@@ -484,7 +484,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 7290
+    "ms": 5967
    },
    "lengthRatio": 1.16,
    "checks": {
@@ -507,7 +507,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 956,
+   "ms": 1312,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -517,7 +517,7 @@
     "bends": 54,
     "vias": 0,
     "drc": 0,
-    "ms": 13467
+    "ms": 12728
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -540,7 +540,7 @@
    "vias": 8,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 879,
+   "ms": 1318,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -550,7 +550,7 @@
     "bends": 37,
     "vias": 8,
     "drc": 0,
-    "ms": 3355
+    "ms": 3540
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -573,7 +573,7 @@
    "vias": 16,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1788,
+   "ms": 1757,
    "detourMax": 1.01,
    "detourMean": 1,
    "default": {
@@ -583,7 +583,7 @@
     "bends": 154,
     "vias": 16,
     "drc": 0,
-    "ms": 24566
+    "ms": 24628
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -606,7 +606,7 @@
    "vias": 2,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1221,
+   "ms": 1364,
    "detourMax": 1.06,
    "detourMean": 1.05,
    "default": {
@@ -616,7 +616,7 @@
     "bends": 19,
     "vias": 2,
     "drc": 0,
-    "ms": 1239
+    "ms": 1617
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -639,7 +639,7 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 82351,
+   "ms": 82149,
    "detourMax": 1.41,
    "detourMean": 1.19,
    "default": {
@@ -649,7 +649,7 @@
     "bends": 77,
     "vias": 8,
     "drc": 0,
-    "ms": 6746
+    "ms": 4948
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -684,7 +684,7 @@
      "viaRows": 2
     }
    ],
-   "ms": 28863,
+   "ms": 27958,
    "detourMax": 1.04,
    "detourMean": 1.02,
    "default": {
@@ -694,7 +694,7 @@
     "bends": 216,
     "vias": 56,
     "drc": 0,
-    "ms": 34187
+    "ms": 35217
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -704,6 +704,326 @@
     "detour": true,
     "bends": true,
     "runtime": false
+   }
+  },
+  {
+   "board": "MEM32",
+   "lines": 34,
+   "routed": 34,
+   "drc": 0,
+   "errors": 0,
+   "length": 3018.07,
+   "bends": 196,
+   "vias": 68,
+   "layerChanges": 4,
+   "viaRows": 4,
+   "viaRowsByBundle": [
+    {
+     "bundle": "pair DQS",
+     "layerChanges": 2,
+     "viaRows": 2
+    },
+    {
+     "bundle": "DQ",
+     "layerChanges": 2,
+     "viaRows": 2
+    }
+   ],
+   "ms": 2835,
+   "matchGroups": [
+    {
+     "name": "pair DQS",
+     "members": [
+      "source_trace_0",
+      "source_trace_1"
+     ],
+     "spread": 0,
+     "tolerance": 0.1,
+     "pass": true
+    },
+    {
+     "name": "DQ",
+     "members": [
+      "source_trace_2",
+      "source_trace_3",
+      "source_trace_4",
+      "source_trace_5",
+      "source_trace_6",
+      "source_trace_7",
+      "source_trace_8",
+      "source_trace_9",
+      "source_trace_10",
+      "source_trace_11",
+      "source_trace_12",
+      "source_trace_13",
+      "source_trace_14",
+      "source_trace_15",
+      "source_trace_16",
+      "source_trace_17",
+      "source_trace_18",
+      "source_trace_19",
+      "source_trace_20",
+      "source_trace_21",
+      "source_trace_22",
+      "source_trace_23",
+      "source_trace_24",
+      "source_trace_25",
+      "source_trace_26",
+      "source_trace_27",
+      "source_trace_28",
+      "source_trace_29",
+      "source_trace_30",
+      "source_trace_31",
+      "source_trace_32",
+      "source_trace_33",
+      "source_trace_0",
+      "source_trace_1"
+     ],
+     "spread": 0.05000000000003979,
+     "tolerance": 0.1,
+     "pass": true
+    }
+   ],
+   "detourMax": 1.05,
+   "detourMean": 1.05,
+   "default": {
+    "finished": false,
+    "outcome": "timed out after 150 s"
+   },
+   "checks": {
+    "completion": true,
+    "drc": true,
+    "detour": true,
+    "runtime": true
+   }
+  },
+  {
+   "board": "USB-ETH-4L",
+   "lines": 6,
+   "routed": 6,
+   "drc": 0,
+   "errors": 0,
+   "length": 226.85,
+   "bends": 36,
+   "vias": 0,
+   "layerChanges": 0,
+   "viaRows": 0,
+   "ms": 663,
+   "matchGroups": [
+    {
+     "name": "pair USB",
+     "members": [
+      "source_trace_1",
+      "source_trace_0"
+     ],
+     "spread": 0,
+     "tolerance": 0.15,
+     "pass": true
+    },
+    {
+     "name": "pair ETH_TX",
+     "members": [
+      "source_trace_3",
+      "source_trace_2"
+     ],
+     "spread": 7.105427357601002e-15,
+     "tolerance": 0.1,
+     "pass": true
+    },
+    {
+     "name": "pair ETH_RX",
+     "members": [
+      "source_trace_5",
+      "source_trace_4"
+     ],
+     "spread": 7.105427357601002e-15,
+     "tolerance": 0.1,
+     "pass": true
+    }
+   ],
+   "impedance": [
+    {
+     "bundle": "pair USB",
+     "connection": "source_trace_1",
+     "name": ".J1 > .pin1 to .U1A > .pin1",
+     "kind": "differential",
+     "target": "90±9ohm",
+     "parsed": {
+      "nominal": 90,
+      "min": 81,
+      "max": 99
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.1877,
+       "gap": 0.1877,
+       "solved": {
+        "width": 0.1877,
+        "gap": 0.1877,
+        "z0": 48.11334576911019,
+        "zdiff": 90.0013468467475,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "bundle": "pair USB",
+     "connection": "source_trace_0",
+     "name": ".J1 > .pin2 to .U1A > .pin2",
+     "kind": "differential",
+     "target": "90±9ohm",
+     "parsed": {
+      "nominal": 90,
+      "min": 81,
+      "max": 99
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.1877,
+       "gap": 0.1877,
+       "solved": {
+        "width": 0.1877,
+        "gap": 0.1877,
+        "z0": 48.11334576911019,
+        "zdiff": 90.0013468467475,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "bundle": "pair ETH_TX",
+     "connection": "source_trace_3",
+     "name": ".U1B > .pin1 to .J2A > .pin1",
+     "kind": "differential",
+     "target": "100±10ohm",
+     "parsed": {
+      "nominal": 100,
+      "min": 90,
+      "max": 110
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.15,
+       "gap": 0.17079999999999998,
+       "solved": {
+        "width": 0.15,
+        "gap": 0.1708,
+        "z0": 54.09870862873199,
+        "zdiff": 99.99913509450583,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "bundle": "pair ETH_TX",
+     "connection": "source_trace_2",
+     "name": ".U1B > .pin2 to .J2A > .pin2",
+     "kind": "differential",
+     "target": "100±10ohm",
+     "parsed": {
+      "nominal": 100,
+      "min": 90,
+      "max": 110
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.15,
+       "gap": 0.17079999999999998,
+       "solved": {
+        "width": 0.15,
+        "gap": 0.1708,
+        "z0": 54.09870862873199,
+        "zdiff": 99.99913509450583,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "bundle": "pair ETH_RX",
+     "connection": "source_trace_5",
+     "name": ".U1C > .pin1 to .J2B > .pin1",
+     "kind": "differential",
+     "target": "100±10ohm",
+     "parsed": {
+      "nominal": 100,
+      "min": 90,
+      "max": 110
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.15,
+       "gap": 0.17079999999999998,
+       "solved": {
+        "width": 0.15,
+        "gap": 0.1708,
+        "z0": 54.09870862873199,
+        "zdiff": 99.99913509450583,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "bundle": "pair ETH_RX",
+     "connection": "source_trace_4",
+     "name": ".U1C > .pin2 to .J2B > .pin2",
+     "kind": "differential",
+     "target": "100±10ohm",
+     "parsed": {
+      "nominal": 100,
+      "min": 90,
+      "max": 110
+     },
+     "layers": [
+      {
+       "layer": "top",
+       "width": 0.15,
+       "gap": 0.17079999999999998,
+       "solved": {
+        "width": 0.15,
+        "gap": 0.1708,
+        "z0": 54.09870862873199,
+        "zdiff": 99.99913509450583,
+        "model": "microstrip",
+        "accuracy": 0.02
+       }
+      }
+     ]
+    }
+   ],
+   "detourMax": 1.09,
+   "detourMean": 1.08,
+   "default": {
+    "finished": true,
+    "routed": 6,
+    "length": 224.79,
+    "bends": 15,
+    "vias": 0,
+    "drc": 2,
+    "ms": 5714
+   },
+   "lengthRatio": 1.01,
+   "checks": {
+    "completion": true,
+    "drc": true,
+    "lengthRatio": true,
+    "detour": true,
+    "bends": false,
+    "runtime": true
    }
   }
  ],
@@ -755,6 +1075,12 @@
   {
    "phase": 3,
    "name": "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change",
+   "pass": true,
+   "failures": []
+  },
+  {
+   "phase": 4,
+   "name": "Memory-bus and USB/Ethernet boards complete with DRC 0; every match group in tolerance; every impedance target's width and gap from the stackup",
    "pass": true,
    "failures": []
   }

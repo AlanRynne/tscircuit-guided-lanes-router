@@ -124,15 +124,8 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Single nets and power nets (S, PWR)", blurb: "A bundle of one line along a guide: a clock bent round a part and relaxed, a reset tapped onto a trunk by the search planner, and a ground net joined pad to pad at its own 0.4 mm trace width (tree.mergeNets).", entries: fixtureEntries("Single nets and power nets (S, PWR)", singleFixtures) },
   { name: "Impedance (IMP)", blurb: "Width from the stackup: a 50 Ω bus and a 90 Ω pair on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. The bus runs top → inner1 → top and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout. A <bus> width that misses the target is refused.", entries: fixtureEntries("Impedance (IMP)", [...integrationFixtures, ...errorFixtures].filter(isImp).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Length tuning: zones (TZ)", blurb: "Skew no stub can absorb, taken by a tuning zone on a straight of the guide: the bus fans out to a wider pitch, the short lanes meander, and the bus closes back to its exact pitch. Each board shows its match groups pass or fail.", entries: fixtureEntries("Length tuning: zones (TZ)", [...integrationFixtures, ...errorFixtures].filter(isZone).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Phase 4 gate boards (MEM32, USB-ETH-4L)", blurb: "The boards gate 4 is measured on. MEM32: a 32-bit memory-style bus and its strobe pair on a 4-layer board, one guide each running top → inner1 → top, all 34 lines in one 0.1 mm match group (the strobe pins sit 1.5 mm out, so the bus's tuning zone takes the skew). USB-ETH-4L: a 90 Ω USB pair and two 100 Ω Ethernet pairs whose width and gap come from the stackup, each pair length-matched.", entries: fixtureEntries("Phase 4 gate boards (MEM32, USB-ETH-4L)", phase4Fixtures) },
   { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
 ]
 
 export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]
-
-/** The group of boards `bun run bench` renders for a gate but the site doesn't show yet. */
-export const BENCH_ONLY_GROUP = "Bench only"
-/**
- * The Phase 4 gate boards (MEM32, USB-ETH-4L): rendered by `bun run bench` for gate 4, kept off the site and out
- * of gate 1 until Phase 4 N and O merge. Phase 4 U moves them into a site group and BENCH_BOARDS.
- */
-export const benchOnlyEntries: Entry[] = fixtureEntries(BENCH_ONLY_GROUP, phase4Fixtures)

@@ -13,10 +13,8 @@ import { drcThresholds } from "./helpers/drc-probe"
 import { add, arcCorners, dir, dist, dot, mul, perpLeft, polylineLength, segSegDist, sub, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
 import { writePcbSnapshot } from "./fixtures/snapshot"
-import { slowDescribe, slowTest } from "./helpers/slow"
+import { SLOW_FIXTURES, SLOW_FIXTURE_TIMEOUT, slowDescribe, slowTest } from "./helpers/slow"
 
-/** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE", "CROSS-2L"]
 const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
@@ -315,7 +313,7 @@ describe("router fixtures: integration", () => {
       const r = await render(f.id)
       expectClean(r)
       expect(r.report!.bundles.length).toBe(f.bundles.length)
-    }, SLOW_FIXTURES.includes(f.id) ? 120_000 : 20000)
+    }, SLOW_FIXTURES.includes(f.id) ? SLOW_FIXTURE_TIMEOUT : 20000)
 
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")

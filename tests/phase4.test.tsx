@@ -8,7 +8,7 @@ import { phase4Fixtures } from "../examples/phase4"
 import { allFixtures } from "../examples/fixtures"
 import { guidedLanes, type BundleConfig, type GuidedLanesAlgorithm, type GuidedLanesReport } from "../src"
 import { BENCH_BOARDS, PHASE4_BOARDS, benchmark, benchText, gate4Failures, type BenchRow } from "../scripts/site/bench"
-import { BENCH_ONLY_GROUP, allEntries, benchOnlyEntries } from "../scripts/site/entries"
+import { allEntries } from "../scripts/site/entries"
 import type { Result } from "../scripts/site/collect"
 
 setDefaultTimeout(60_000)
@@ -30,14 +30,13 @@ async function render(board: (phase: ReactElement, lanes?: GuidedLanesAlgorithm)
 }
 
 describe("the Phase 4 gate boards", () => {
-  test("stay out of the site and BENCH_BOARDS until Phase 4 N and O merge; the bench renders them for gate 4", () => {
+  test("are benchmark boards, fixtures and on the site (Phase 4 U)", () => {
     expect(phase4Fixtures.map((f) => f.id)).toEqual(PHASE4_BOARDS)
     for (const k of PHASE4_BOARDS) {
-      expect(BENCH_BOARDS).not.toContain(k)
-      expect(allEntries.some((e) => e.key === k)).toBe(false)
-      expect(allFixtures.some((f) => f.id === k)).toBe(false)
+      expect(BENCH_BOARDS).toContain(k)
+      expect(allEntries.some((e) => e.key === k)).toBe(true)
+      expect(allFixtures.some((f) => f.id === k)).toBe(true)
     }
-    expect(benchOnlyEntries.map((e) => e.key)).toEqual(PHASE4_BOARDS)
   })
 
   test("MEM32: one guide per bundle, top → inner1 → top", () => {
@@ -85,12 +84,22 @@ describe("the Phase 4 gate boards", () => {
     ])
   })
 
-  // As gated, the pairs give no gap: it comes from the impedance solve (Phase 4 O). Until then it's refused.
-  test("USB-ETH-4L as gated: no gap written, so the gap must come from the stackup (MISSING_PAIR_GAP until O)", async () => {
+  // As gated, the pairs write no width or gap: both come from the stackup. USB's 90 Ω solves at gap = width;
+  // Ethernet's 100 Ω would need 0.144 mm at gap = width, under the board's 0.15 mm minimum, so those pairs take
+  // the minimum width and the gap that gives 100 Ω with it.
+  test("USB-ETH-4L as gated: DRC 0, widths and gaps from the stackup, every pair within its skew", async () => {
     const r = await render(usbEthFixture.board, usbEthFixture.bundles)
-    const e = r.errors.find((m) => /in bundle "pair /.test(m))
-    if (e) expect(e).toMatch(/^MISSING_PAIR_GAP/)
-    else expect(r.drc).toEqual([])
+    expect(r.errors).toEqual([])
+    expect(r.routed).toBe(6)
+    expect(r.drc).toEqual([])
+    const imp = Object.fromEntries(r.report!.bundles.map((b) => [b.bundle, b.impedance?.layers.find((l) => l.layer === "top")]))
+    expect(imp["pair USB"]).toMatchObject({ width: 0.1877, gap: 0.1877 })
+    expect(imp["pair USB"]!.zdiff).toBeCloseTo(90, 0)
+    for (const k of ["pair ETH_TX", "pair ETH_RX"]) {
+      expect(imp[k]).toMatchObject({ width: 0.15, gap: 0.1708 })
+      expect(imp[k]!.zdiff).toBeCloseTo(100, 0)
+    }
+    for (const g of r.report!.matchGroups!) expect(g.pass).toBe(true)
   })
 })
 
@@ -113,7 +122,7 @@ const lane = (o: { width?: number; gap?: number; solved?: any } = {}) => ({
 })
 const report = (o: { matchGroups?: any[]; impedance?: any[] }) => ({ report: { detourMax: 1, detourMean: 1, viaRows: [], ...o } })
 const gate4 = (results: Result[]) => benchmark(results).gates.find((g) => g.phase === 4)!
-const passing = () => [result("MEM32", report({ matchGroups: [group(true)] }), BENCH_ONLY_GROUP), result("USB-ETH-4L", report({ matchGroups: [], impedance: [lane()] }), BENCH_ONLY_GROUP)]
+const passing = () => [result("MEM32", report({ matchGroups: [group(true)] })), result("USB-ETH-4L", report({ matchGroups: [], impedance: [lane()] }))]
 
 describe("gate 4", () => {
   test("needs both boards", () => {
@@ -126,19 +135,19 @@ describe("gate 4", () => {
 
   test("fails on an unrouted line or DRC, and names the router's error", () => {
     const [, usb] = passing()
-    const g = gate4([result("MEM32", { routed: 0, errors: 3, errorMessages: ["SKEW_EXCEEDED in bundle \"DQ\": …"] }, BENCH_ONLY_GROUP), usb!])
+    const g = gate4([result("MEM32", { routed: 0, errors: 3, errorMessages: ["SKEW_EXCEEDED in bundle \"DQ\": …"] }), usb!])
     expect(g.failures).toEqual(['MEM32: 0/4 routed, 3 errors (SKEW_EXCEEDED in bundle "DQ": …)'])
-    expect(gate4([result("MEM32", { drc: 2, ...report({ matchGroups: [group(true)] }) }, BENCH_ONLY_GROUP), usb!]).failures).toEqual(["MEM32: 2 DRC errors"])
+    expect(gate4([result("MEM32", { drc: 2, ...report({ matchGroups: [group(true)] }) }), usb!]).failures).toEqual(["MEM32: 2 DRC errors"])
   })
 
   test("fails on a match group out of tolerance, or no match-group status in the report", () => {
     const [, usb] = passing()
-    expect(gate4([result("MEM32", report({ matchGroups: [group(false)] }), BENCH_ONLY_GROUP), usb!]).failures).toEqual(["MEM32: match group DQ spreads 1.500 mm, over its 0.1 mm"])
-    expect(gate4([result("MEM32", report({}), BENCH_ONLY_GROUP), usb!]).failures).toEqual(["MEM32: the report has no match-group status (report.matchGroups, Phase 4 N)"])
+    expect(gate4([result("MEM32", report({ matchGroups: [group(false)] })), usb!]).failures).toEqual(["MEM32: match group DQ spreads 1.500 mm, over its 0.1 mm"])
+    expect(gate4([result("MEM32", report({})), usb!]).failures).toEqual(["MEM32: the report has no match-group status (report.matchGroups, Phase 4 N)"])
   })
 
   test("fails on a lane whose width or gap isn't the solve's, whose solve misses the target, or with no solve", () => {
-    const usbWith = (l: any) => [passing()[0]!, result("USB-ETH-4L", report({ matchGroups: [], impedance: [l] }), BENCH_ONLY_GROUP)]
+    const usbWith = (l: any) => [passing()[0]!, result("USB-ETH-4L", report({ matchGroups: [], impedance: [l] }))]
     expect(gate4(usbWith(lane({ width: 0.15 }))).failures).toEqual(["USB-ETH-4L: pair USB USB_DP on top: width 0.15 mm, the solve gives 0.1200 mm"])
     expect(gate4(usbWith(lane({ gap: 0.2 }))).failures).toEqual(["USB-ETH-4L: pair USB USB_DP on top: gap 0.2000 mm, the solve gives 0.1500 mm"])
     expect(gate4(usbWith(lane({ solved: { ...solved, zdiff: 105 } }))).failures).toEqual(["USB-ETH-4L: pair USB USB_DP on top: the solve gives 105.0 Ω, outside 90±9ohm (± the formula's 3%)"])
@@ -147,9 +156,10 @@ describe("gate 4", () => {
     expect(gate4(usbWith(lane({ solved: undefined }))).failures).toEqual(["USB-ETH-4L: pair USB USB_DP on top: no impedance solve (src/impedance.ts solveImpedance, Phase 4 O)"])
   })
 
-  test("bench-only boards don't count towards gate 1", () => {
-    const g1 = benchmark([...BENCH_BOARDS.map((k) => result(k)), result("MEM32", { routed: 0, errors: 1 }, BENCH_ONLY_GROUP)]).gates.find((g) => g.phase === 1)!
-    expect(g1.failures).toEqual([])
+  test("the gate boards count towards gate 1 and gate 3 like every benchmark board", () => {
+    const gates = benchmark([...BENCH_BOARDS.filter((k) => k !== "MEM32").map((k) => result(k)), result("MEM32", { routed: 0, errors: 1 })]).gates
+    expect(gates.find((g) => g.phase === 1)!.failures).toEqual(["MEM32: 0/4 routed, 1 errors"])
+    expect(gates.find((g) => g.phase === 3)!.failures).toContain("MEM32: 0/4 routed, 1 errors")
   })
 
   test("the terminal output lists match groups and impedance per Phase 4 board", () => {

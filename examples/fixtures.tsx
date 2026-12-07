@@ -1,4 +1,5 @@
 import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
+import { phase4Fixtures } from "./phase4"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
@@ -434,4 +435,4 @@ errorFixtures.push(...impedanceErrorFixtures)
 integrationFixtures.push(...tuningFixtures)
 errorFixtures.push(tzNoZoneFixture)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...phase4Fixtures]

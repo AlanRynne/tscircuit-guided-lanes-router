@@ -1,13 +1,11 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { allFixtures } from "../examples/fixtures"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
-import { slowTest } from "./helpers/slow"
+import { SLOW_FIXTURES, SLOW_FIXTURE_TIMEOUT, slowTest } from "./helpers/slow"
 
 // Every test renders a board twice in tscircuit.
 setDefaultTimeout(120_000)
 
-/** The boards the auto planner takes longest over: rendered twice with SLOW=1 only (as in fixtures.test.tsx). */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE", "CROSS-2L"]
 
 /** What a render produced, as bytes: every trace, every error message, and the report. */
 const bytes = (r: RenderResult) =>
@@ -29,6 +27,6 @@ describe("determinism: every fixture renders byte-identically twice", () => {
       const b = bytes(await renderWithLanes(f.board, f.bundles, f.options))
       expect(b.length).toBe(a.length)
       expect(b === a).toBe(true)
-    }, slow ? 600_000 : undefined)
+    }, slow ? SLOW_FIXTURE_TIMEOUT : undefined)
   }
 })

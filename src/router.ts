@@ -2798,7 +2798,14 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       lengths = lanesPts.map((pts) => polylineLength(pts))
       // The zone tunes planar length; a bus matched by delay is rechecked by delay below.
       delays = delaysOf(built)
-      tuning = { ...(tuning ?? { lanes: [] }), window: z.window ?? tuning?.window, zone: z.report } as BundleReport["tuning"]
+      // The zone's window is planar length (mm). Under match "delay" the stubs' window is in ps and stays as
+      // tuning.window (tuning.unit says so); the zone's mm window goes on the zone, so no number carries the wrong unit.
+      const delayUnit = tuning?.unit === "ps"
+      tuning = {
+        ...(tuning ?? { lanes: [] }),
+        window: delayUnit ? tuning!.window : z.window ?? tuning?.window,
+        zone: { ...z.report, ...(z.window ? { window: z.window } : {}) },
+      } as BundleReport["tuning"]
       if (!tuning!.window) delete tuning!.window
     }
   }
