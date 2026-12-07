@@ -216,8 +216,9 @@ export interface BundleConfig {
   /**
    * Lane swaps (custom pin mappings): when the far end is wired in another order than the lanes arrive in,
    * the lanes swap places on the way, crossing under on another layer in swap blocks (src/swap.ts). On by
-   * default (`"auto"`); `"off"` refuses the order with LANE_ORDER_MISMATCH, as before. Not for pairs, split
-   * bundles or guard lanes. See SwapOptions.
+   * default (`"auto"`); `"off"` refuses the order with LANE_ORDER_MISMATCH, as before. A pair whose P and N
+   * land the other way round crosses over once (two vias, nearest the far end unless `place: "early"`; `"off"`
+   * gives PAIR_POLARITY_SWAP). Not for split bundles or guard lanes yet. See SwapOptions.
    */
   swaps?: "auto" | "off" | SwapOptions
   /**

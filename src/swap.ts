@@ -392,3 +392,40 @@ export function cutAcross(core: Pt[], P: Pt, u: Pt, len: number, margin: number)
   }
   return best && { j: best.j, A: best.A, B: best.B }
 }
+
+/**
+ * A differential pair's P/N crossover: both lines spread just enough to clear a via, cross in a symmetric X with
+ * the left line (slot 1) dropping to `under` for the diagonal, and close back to the pair's pitch. Both lines run
+ * the same planar length; the one that crosses under has two vias, which the router's skew correction balances.
+ * Same input and output as placeSwapBlock; `target` must be [1, 0] (the two lines trade sides).
+ *
+ *   slot 1 ──╮   ╭── slot 0        H: half the spread, so the via clears the other line's diagonal
+ *            ●╲ ╱                  (√2·H ≥ via/2 + width/2 + viaToTrace) and the two vias each other.
+ *              ╳
+ *            ╱ ╲●
+ *   slot 0 ──╯   ╰── slot 1
+ */
+export function placePairCross(input: SwapBlockInput): SwapBlock {
+  if (input.target.length !== 2 || input.target[0] !== 1 || input.target[1] !== 0) throw new Error("placePairCross: target must be [1, 0]")
+  const u = norm(input.dir)
+  const nrm = perpLeft(u)
+  const [s0, s1] = input.slots as [number, number]
+  const mid = (s0 + s1) / 2
+  const h = Math.abs(s1 - s0) / 2
+  const r = input.via.pad / 2
+  const H = Math.max(
+    (r + input.width / 2 + input.clearance.viaToTrace) / Math.SQRT2,
+    (input.via.pad + input.clearance.viaToVia) / (2 * Math.SQRT2),
+    h + input.minSegment / Math.SQRT2,
+  )
+  const d = H - h
+  const P = (t: number, y: number) => add(input.at, add(mul(u, t), mul(nrm, mid + y)))
+  const L = 2 * d + 2 * H
+  // Slot 0 is the lower offset (right of dir); it rises across on the bundle's layer.
+  const lo = s0 <= s1 ? 0 : 1
+  const hi = 1 - lo
+  const lanes: SwapLane[] = []
+  lanes[lo] = { pts: [P(0, -h), P(d, -H), P(d + 2 * H, H), P(L, h)], layers: [input.layer, input.layer, input.layer], vias: [] }
+  lanes[hi] = { pts: [P(0, h), P(d, H), P(d + 2 * H, -H), P(L, -h)], layers: [input.layer, input.under, input.layer], vias: [1, 2] }
+  return { sections: [{ from: [0, 1], to: [1, 0], under: [lo !== 0, lo === 0] }], lanes, length: L, viaCount: 2 }
+}

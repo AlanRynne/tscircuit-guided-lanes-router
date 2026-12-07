@@ -274,9 +274,9 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
   },
   {
     id: "D6",
-    title: "Swapped ends",
+    title: 'Swapped ends with swaps: "off"',
     expect: "PAIR_POLARITY_SWAP",
-    bundles: [{ pair: "USB", path: pairStraight }],
+    bundles: [{ pair: "USB", path: pairStraight, swaps: "off" }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
   },
 ]
@@ -440,6 +440,14 @@ integrationFixtures.push(
   { id: "SWAP-REV", title: "Lane swaps: far header mirrored, all 8 lanes reversed in swap blocks", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: (k) => 9 - k }) },
   { id: "SWAP-FAR", title: "Lane swaps: the two edge lanes exchanged (lanes 1 and 8)", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: swapFar }) },
   { id: "SWAP-LATE", title: 'Lane swaps placed near the far end (swaps: { place: "late" })', bundles: [{ bus: "BUS", path: straight, swaps: { place: "late" } }], board: busBoard({ n: 8, map: swapFar }) },
+  // A pair whose P and N land on the far part's pins the other way round (D6's board): one crossover near the far
+  // end, two vias, and bumps right beside it give back the vias' length.
+  {
+    id: "SWAP-PAIR",
+    title: "Pair polarity: P and N reversed at the far part, crossed over once near it",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
   // A reversed bus with two bends and a 1 mm maxLengthSkew. The lanes cross under 0 to 2 times (each crossing is
   // two vias, which tscircuit's DRC counts as 1.6 mm each), so the router tunes them in a zone on the long straight.
   {

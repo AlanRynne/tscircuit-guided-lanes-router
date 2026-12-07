@@ -49,7 +49,7 @@ import { checkZoneFit, type FitSpot } from "./fit"
 import { bendSkews, estimateLine } from "./skew"
 import { guardConnections, guardNetId, guardNetOf, guardOptions, isGuard, stitchTrace, stitchVias, type GuardOptions } from "./guard"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
-import { cutAcross, placeSwapBlock } from "./swap"
+import { cutAcross, placePairCross, placeSwapBlock } from "./swap"
 import type {
   BundleConfig,
   GuidedPt,
@@ -1042,9 +1042,9 @@ export interface BumpPlan {
  * sloped leg at least the minimum segment (see README: the spec's 3 × width leg rule can't be met
  * together with the 2 × gap height cap for any common USB stackup).
  */
-export function planBumps(needed: number, tol: number, width: number, gap: number, pitch: number): BumpPlan | null {
+export function planBumps(needed: number, tol: number, width: number, gap: number, pitch: number, maxHeight = 2 * gap): BumpPlan | null {
   const lmin = minSegmentLength(width)
-  const hMax = 2 * gap
+  const hMax = maxHeight
   const hMin = lmin / Math.SQRT2
   if (hMin > hMax + EPS) return null
   const top = Math.max(3 * width, lmin)
@@ -2196,7 +2196,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // the far-end slot of that order (virtual ends), and splice swap blocks in after stage 1's lanes are built.
   const swapCfg = cfg.swaps === undefined || cfg.swaps === "auto" ? {} : cfg.swaps === "off" ? undefined : cfg.swaps
   const noSwap =
-    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? "" : rb.layers ? "split bundles (layers) don't swap lanes yet" : rb.guards ? "a bus with guard lanes doesn't swap lanes yet" : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
+    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? (rb.rules.layerCount < 2 ? "" : undefined) : rb.layers ? "split bundles (layers) don't swap lanes yet" : rb.guards ? "a bus with guard lanes doesn't swap lanes yet" : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
   let swapEnds: { real: Map<string, { end: Pad; endPads: Pad[] }>; endOrder: string[] } | undefined
   if (startOrder.join("|") !== endOrder.join("|") && noSwap === undefined) {
     const real = new Map(lanes.map((l) => [l.conn.name, { end: l.end, endPads: l.endPads }]))
@@ -2205,7 +2205,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     endOrder.splice(0, endOrder.length, ...startOrder)
   }
   if (startOrder.join("|") !== endOrder.join("|")) {
-    if (rb.kind === "pair") fail("PAIR_POLARITY_SWAP", rb, "the positive and negative traces swap sides between the ends")
+    if (rb.kind === "pair")
+      fail("PAIR_POLARITY_SWAP", rb, `the positive and negative traces swap sides between the ends${swapCfg === undefined ? ' (swaps is "off": with swaps on, the pair crosses over once, through two vias)' : " (a one-layer board has no layer to cross over on)"}`)
     // The far end has to take the lanes in the start's order: lane startOrder[i] goes to the pad endOrder[i] holds now.
     // Listed by pin label (pin1, pin2, ...), so the message needs no notion of which side is "first".
     const endPad = new Map(lanes.map((l) => [l.conn.name, l.end]))
@@ -2563,7 +2564,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const swapsReport: SwapReport[] = []
   const trunkMoves: { s: number; occ: Map<string, string> }[] = []
   if (swapEnds) {
-    const late = swapCfg!.place === "late"
+    // A pair crosses over nearest its far end unless told otherwise; a bus sorts nearest the leaves.
+    const late = swapCfg!.place === "late" || (rb.kind === "pair" && swapCfg!.place === undefined)
     const endIdx = new Map(swapEnds.endOrder.map((k, i) => [k, i]))
     /** Natural lane (whose geometry a slot is) -> the connection now running in it. */
     const occ = new Map(startOrder.map((k) => [k, k]))
@@ -2625,7 +2627,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           const key = `${u.x.toFixed(6)},${u.y.toFixed(6)}|${slots.map((v) => v.toFixed(6)).join(",")}|${target.join(",")}|${layer}`
           let blk = blockCache.get(key)
           if (!blk) {
-            blk = placeSwapBlock({
+            blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
               at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
               via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
               clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
@@ -2782,15 +2784,24 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Pair skew correction.
   let bumps = 0
   if (rb.kind === "pair" && rb.skewLimit !== undefined) {
-    const totals = cum.map((c) => c[c.length - 1]!)
+    // As the DRC measures: each via on a line (a crossover's, a via row's) counts DRC_VIA_LENGTH from where it is.
+    const pcum = cum.map((c, li) => {
+      const core = built[li]!.core
+      const at = (rowVias.get(built[li]!.name) ?? []).map((v) => core.findIndex((q) => dist(q, v.at) < 1e-9)).filter((j) => j >= 0)
+      return c.map((x, k) => x + at.filter((j) => j <= k).length * DRC_VIA_LENGTH)
+    })
+    const totals = pcum.map((c) => c[c.length - 1]!)
     const skew = Math.abs(totals[0]! - totals[1]!)
     if (skew > rb.skewLimit + 1e-9) {
       const si = totals[0]! < totals[1]! ? 0 : 1
       const oi = 1 - si
-      const plan = planBumps(skew, rb.skewLimit, w, rb.gap!, p)
+      // A crossover's two vias (3.2 mm to the DRC) take bumps up to a tuning zone's default height (6 × (width +
+      // clearance), at most 2 mm), the pair being uncoupled there anyway; a bend's skew keeps the 2 × gap cap.
+      const crossing = swapsReport.length > 0
+      const plan = planBumps(skew, rb.skewLimit, w, rb.gap!, p, crossing ? Math.max(2 * rb.gap!, Math.min(2, 6 * (w + rb.clearance))) : undefined)
       if (!plan) fail("SKEW_UNCORRECTABLE", rb, `skew ${skew.toFixed(3)} mm can't be corrected within the bump height and leg limits`)
       // The bend that caused the skew: the first vertex after which the deficit stays over the limit.
-      const deficit = cum[0]!.map((_, k) => cum[oi]![k]! - cum[si]![k]!)
+      const deficit = pcum[0]!.map((_, k) => pcum[oi]![k]! - pcum[si]![k]!)
       let kStar = 0
       for (let k = 0; k < deficit.length; k++)
         if (deficit[k]! > rb.skewLimit) {
@@ -2810,13 +2821,38 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (isCut(seg)) seg++
       // Nor on an arc: bumps go on the straight after it.
       while (seg < core.length - 2 && arcChord(core[seg]!, core[seg + 1]!)) seg++
+      const usableOf = (k: number) => Math.min(dist(core[k]!, core[k + 1]!) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
+      // A crossover (a pair's lane swap): the bumps go on the straight right before or after it that has room,
+      // the end nearest the crossover, on the side away from the other line (which has changed sides there).
+      let nearEnd = false
+      let outSign = Math.sign(offsets[si]!)
+      const cross = crossing ? swapsReport[0] : undefined
+      if (cross) {
+        let best: { k: number; d: number; end: boolean } | undefined
+        for (let k = 0; k < core.length - 1; k++) {
+          if (usableOf(k) + 1e-9 < bumpSpan(plan!)) continue
+          const dA = dist(core[k]!, cross.at)
+          const dB = dist(core[k + 1]!, cross.at)
+          const dd = Math.min(dA, Math.max(0, dA - cross.length), dB, Math.max(0, dB - cross.length))
+          if (!best || dd < best.d - 1e-9) best = { k, d: dd, end: dB < dA }
+        }
+        if (best) {
+          seg = best.k
+          nearEnd = best.end
+          const M = mul(add(core[seg]!, core[seg + 1]!), 0.5)
+          const other = built[oi]!.core
+          const Q = other.reduce((a, q) => (dist(q, M) < dist(a, M) ? q : a), other[0]!)
+          const side = dot(sub(Q, core[seg]!), perpLeft(dir(core[seg]!, core[seg + 1]!)))
+          outSign = side > 0 ? -1 : 1
+        }
+      }
       const A = core[seg]!
       const B = core[seg + 1]!
-      const usable = Math.min(dist(A, B) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
+      const usable = usableOf(seg)
       if (bumpSpan(plan!) > usable + 1e-9)
-        fail("SKEW_UNCORRECTABLE", rb, `${plan!.count} bump(s) need ${bumpSpan(plan!).toFixed(2)} mm of straight; ${Math.max(0, usable).toFixed(2)} mm is free within ${BUMP_MAX_DISTANCE_FROM_BEND} mm of the bend`, `lane ${built[si]!.name}, segment ${seg}`)
-      const outward = mul(perpLeft(dir(A, B)), Math.sign(offsets[si]!))
-      core.splice(seg + 1, 0, ...insertBumps([A, B], plan!, outward, lmin))
+        fail("SKEW_UNCORRECTABLE", rb, `${plan!.count} bump(s) need ${bumpSpan(plan!).toFixed(2)} mm of straight; ${Math.max(0, usable).toFixed(2)} mm is free within ${BUMP_MAX_DISTANCE_FROM_BEND} mm of the ${cross ? "crossover" : "bend"}`, `lane ${built[si]!.name}, segment ${seg}`)
+      const outward = mul(perpLeft(dir(A, B)), outSign)
+      core.splice(seg + 1, 0, ...(nearEnd ? insertBumps([B, A], plan!, outward, lmin).reverse() : insertBumps([A, B], plan!, outward, lmin)))
       bumps = plan!.count
     }
   }
@@ -3209,7 +3245,15 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const counts = built.map((x, li) => ({ name: x.name, n: laneVias[li]!.length })).filter((_, li) => isSig[li])
     const lo = Math.min(...counts.map((c) => c.n))
     const hi = Math.max(...counts.map((c) => c.n))
-    if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
+    if (rb.kind === "pair" && swapsReport.length)
+      rb.warnings.push(
+        `P and N cross over once (${counts.find((c) => c.n === hi)!.name} through 2 vias, its partner matched beside it). Many receivers can invert a pair's polarity themselves (PCIe, USB 3, some MIPI PHYs): swapping the pins in the schematic saves the vias`,
+      )
+    else if (counts.length > 1 && hi > lo && swapsReport.length && (rb.skewLimit !== undefined || matchDelay))
+      rb.warnings.push(
+        `lanes take ${lo} to ${hi} vias where they cross under in swap blocks; lengths are matched with the vias counted as the DRC counts them (${DRC_VIA_LENGTH} mm each)`,
+      )
+    else if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
       rb.warnings.push(
         `lanes take ${lo} to ${hi} vias (${counts.filter((c) => c.n === hi).map((c) => c.name).join(", ")} take ${hi}); a matched bus usually keeps via counts even. Move the layer change past the last tap, or change layer on every line`,
       )

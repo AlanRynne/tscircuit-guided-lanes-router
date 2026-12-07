@@ -332,6 +332,20 @@ describe("router fixtures: integration", () => {
     expect(b.bendSkew![1]!.cumulative).toBeCloseTo(0, 6)
   })
 
+  test("SWAP-PAIR: P and N cross over once near the far end (2 vias on one line); the partner's bumps match the vias' DRC length", async () => {
+    const r = await render("SWAP-PAIR")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBe(1)
+    expect(b.swaps![0]!.vias).toBe(2)
+    expect(b.swaps![0]!.at.x).toBeGreaterThan(0)
+    expect(b.lanes.map((l) => l.vias?.length ?? 0).sort()).toEqual([0, 2])
+    expect(b.bumps).toBeGreaterThan(0)
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * 1.6)
+    expect(Math.abs(drc[0]! - drc[1]!)).toBeLessThanOrEqual(0.635 + 1e-6)
+    expect(b.warnings.some((w) => /invert a pair's polarity/.test(w))).toBe(true)
+  })
+
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")
     const others = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))
