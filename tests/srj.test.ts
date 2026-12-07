@@ -564,7 +564,8 @@ describe("taps: edge cases", () => {
       expect(plan.slots!.join("")).toBe("edcba")
       const r = solve(wired([...plan.order].reverse().join("")), cfg)
       expect(topDown(r.traces)).toBe([...plan.order].reverse().join(""))
-    })
+      // Free pins plan from five starting orders: about 2 s here, over bun's 5 s default on CI.
+    }, 20000)
 
     test("the plan doesn't depend on how the connections happen to be listed", () => {
       const p = wired("aebdc")
