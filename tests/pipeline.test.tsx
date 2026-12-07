@@ -222,7 +222,8 @@ describe("relax pipeline on every fixture", () => {
     const run = FAST.includes(f.id) || SLOW
     test.skipIf(!run)(`${f.id}: length and bends never rise with relax on`, async () => {
       const { srj, declarations, circuit } = await capture(f)
-      const base = { bundles: f.bundles, circuit, unguided: "pass" as const }
+      // A fixture's own relax: false (kept for its drawn shape) is overridden: this checks relaxing itself.
+      const base = { bundles: f.bundles.map((b) => ({ ...b, relax: undefined })), circuit, unguided: "pass" as const }
       let off: GuidedLanesReport
       try {
         off = solveGuidedLanes(srj, { ...base, relax: false }, declarations).report
