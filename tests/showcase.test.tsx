@@ -25,13 +25,33 @@ describe("MIXED-4L, the mixed-signal showcase board", () => {
     expect(g.pass).toBe(true)
   })
 
-  test("USB: a 90 Ω pair at the connector's 0.65 mm pitch, width solved from the stackup", async () => {
+  test("USB: a 90 Ω pair, width and gap solved from the stackup, necking in from the connector's 0.65 mm pads", async () => {
     const b = await bundle("pair USB")
     const top = b.impedance!.layers.find((l) => l.layer === "top")!
     expect(b.impedance!.target).toBe(90)
     expect(Math.abs(top.zdiff! - 90)).toBeLessThan(9)
-    expect(top.width + top.gap!).toBeCloseTo(0.65, 2)
+    // No gap is written: the solve couples it at gap = width, well inside the connector's pitch.
+    expect(top.gap!).toBeCloseTo(top.width, 3)
+    expect(top.width + top.gap!).toBeLessThan(0.45)
     expect(b.skew).toBeLessThanOrEqual(0.15)
+  })
+
+  test("USB: the length rule counts the fanout trace from the MCU's pin, as tscircuit's DRC does", async () => {
+    const b = await bundle("pair USB")
+    for (const l of b.lanes) expect(l.fanoutLength!).toBeGreaterThan(0)
+    const total = b.lanes.map((l) => l.length)
+    expect(Math.max(...total) - Math.min(...total)).toBeLessThanOrEqual(0.15 + 1e-6)
+  })
+
+  test("QSPI under match \"delay\": tuning.window is in ps, the zone's own window in mm", async () => {
+    const t = (await bundle("QSPI")).tuning!
+    expect(t.unit).toBe("ps")
+    const lens = (await bundle("QSPI")).lanes.map((l) => l.length)
+    const delays = (await bundle("QSPI")).lanes.map((l) => l.delay!)
+    // Each window is in its own unit: ps near the lanes' delays, mm near their lengths.
+    const near = (w: [number, number], xs: number[]) => Math.abs((w[0] + w[1]) / 2 - xs.reduce((a, b) => a + b) / xs.length) / xs[0]!
+    expect(near(t.window!, delays)).toBeLessThan(0.15)
+    expect(near(t.zone!.window!, lens)).toBeLessThan(0.15)
   })
 
   test("ADC inputs: three GND guards (edges and between every two inputs), stitched into the inner1 plane", async () => {

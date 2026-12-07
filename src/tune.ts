@@ -29,6 +29,8 @@ export interface TuneLane {
   end: TuneEnd
   /** The lane's points between its two join points (exclusive): the lane length is stub + J…inner…J + stub. */
   inner: Pt[]
+  /** Copper of the connection outside the lane that counts in its length (a fanout's trace from the pin to its exit), mm. */
+  lead?: number
 }
 
 export interface TuneInput {
@@ -88,7 +90,7 @@ export interface TuneResult {
 const EPS = 1e-6
 
 export const laneLength = (l: TuneLane, start: Pt[], end: Pt[]) =>
-  polylineLength(start) + polylineLength([start[start.length - 1]!, ...l.inner, end[end.length - 1]!]) + polylineLength(end)
+  (l.lead ?? 0) + polylineLength(start) + polylineLength([start[start.length - 1]!, ...l.inner, end[end.length - 1]!]) + polylineLength(end)
 
 /**
  * The window every lane's final length must land in. Lanes only get longer, so the window starts no lower
