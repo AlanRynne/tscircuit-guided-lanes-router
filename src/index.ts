@@ -57,6 +57,7 @@ export { checkFit, checkZoneFit, describeMisfit, type FitResult, type FitSpot } 
 export { planZone, planZones, zoneStraights, spliceZone, zoneToWorld, meanderGeometry, minMeanderGain, type ZoneInput, type ZoneLaneIn, type ZonePlan, type ZoneLanePlan, type ZoneStraight } from "./meander"
 export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
+export { defaultDelayPerMm, standInDelayPerMm, viaDelay, laneDelay, parseTime, PS_PER_MM_VACUUM, type DelayPerMmFn } from "./delay"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {

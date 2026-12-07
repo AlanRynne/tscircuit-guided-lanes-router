@@ -254,6 +254,20 @@ export interface BundleConfig {
    * its exact pitch. Stub tuning still runs first.
    */
   tune?: boolean | TuneZoneConfig
+  /**
+   * What the bundle's lanes are matched by (Phase 4 R). `"length"` (default): planar length, as tscircuit's
+   * DRC measures it. `"delay"`: propagation delay, each segment's length times its layer's delay per mm
+   * (from the stackup's Dk) plus via barrels, so a lane that runs further on a slow inner layer counts as
+   * longer. Needs a stackup with Dk. Tuning then aims at `maxDelaySkew`; tscircuit's planar checks
+   * (maxLengthSkew, min/max length) still run.
+   */
+  match?: "length" | "delay"
+  /**
+   * With `match: "delay"`: the most the lanes' delays may differ, a time ("2ps", "0.002ns"; a bare number is
+   * ps). tscircuit has no delay rules, so this is ours. Unset: the bundle's maxLengthSkew at its own layer's
+   * delay per mm.
+   */
+  maxDelaySkew?: number | string
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -443,6 +457,8 @@ export interface LaneReport {
   viaLength?: number
   /** Split bundles (`layers`): the layer the lane runs on along the guide. */
   layer?: string
+  /** With a stackup that gives Dk: the lane's propagation delay pad to pad (ps), segments by layer plus via barrels (src/delay.ts). */
+  delay?: number
   /** With an impedance target: the lane's geometry on each layer it runs on, in order of first use, and what the formula gives there. */
   impedance?: LaneImpedance[]
 }
@@ -518,14 +534,23 @@ export interface BundleReport {
    */
   bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
   tuning?: {
+    /** "ps" when the bundle matches by delay (`window` and `need` are then times); else "mm". */
+    unit?: "mm" | "ps"
     window?: [number, number]
-    lanes: { connection: string; added: number }[]
+    /** `added` is planar length (mm) in either unit; `delayAdded` the delay it adds (ps), when matching by delay. */
+    lanes: { connection: string; added: number; delayAdded?: number }[]
     shortfall?: { connection: string; need: number; reason: string }[]
     /** The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there. */
     zone?: { from: Pt; to: Pt; length: number; width: number; lanes: { connection: string; added: number; meanders: number; amplitude: number }[] }
   }
   /** The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none. */
   lengthRules?: { maxLengthSkew?: number; minLength?: number; maxLength?: number; lengthMatchTo?: string[] }
+  /** `"delay"` when the bundle matches by delay (`match: "delay"`); absent for length. */
+  match?: "delay"
+  /** With lane delays: longest minus shortest (ps). */
+  delaySkew?: number
+  /** With `match: "delay"`: the delay skew limit the bundle was tuned to (ps). */
+  maxDelaySkew?: number
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */

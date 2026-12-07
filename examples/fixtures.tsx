@@ -6,6 +6,7 @@ import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } f
 import { fanoutFixtures } from "./fanout"
 import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
+import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
 import { tuningFixtures, tzNoZoneFixture } from "./tuning"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
@@ -430,4 +431,4 @@ errorFixtures.push(...impedanceErrorFixtures)
 integrationFixtures.push(...tuningFixtures)
 errorFixtures.push(tzNoZoneFixture)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures]
