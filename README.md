@@ -59,7 +59,7 @@ const { order, wiring } = await suggestPinOrder(board, "KEYS")   // board: your 
 
 Wire each pin to its connection (`order` is the same names, pin by pin) and route. It renders the board once with tscircuit (`@tscircuit/core` is loaded only then) and plans the bundle with `pins: "free"`.
 
-If the pins are fixed and the order doesn't fit, you get `LANE_ORDER_MISMATCH` with the wiring that would: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
+If the pins are fixed and the order doesn't fit, lanes swap on the other layer ([Lane swaps](#lane-swaps)), so any wiring routes; the suggested wiring needs no swaps and no vias. With `swaps: "off"` you get `LANE_ORDER_MISMATCH` with the wiring that would fit instead: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
 
 ```tsx
 const circuit = new RootCircuit()
@@ -67,6 +67,28 @@ const circuit = new RootCircuit()
 ```
 
 or map a message yourself with `nameTraces(message, circuit.getCircuitJson())`.
+
+### Lane swaps
+
+When the far end is wired in another order than the lanes arrive in, the router swaps lanes (`swaps: "auto"`, the default) instead of refusing:
+
+- A **swap block** sits on a straight of a line. In each section the lanes split into two sets that each keep their order; one set drops through vias, crosses under the other on the swap layer, and rises again. Any order takes at most ⌈log₂ r⌉ sections, where r is the number of rising runs in the order (an adjacent swap: 1 section, 2 vias; any two lanes: 2 sections, 4 vias; 8 lanes reversed: 3 sections, 16 vias). A lane that would rise and drop again between sections stays under instead.
+- **Leaf first.** On a tap tree, taps join each line as usual. After each tap or branch joins, the lanes present are sorted on the straight before the next one joins, so a line is sorted nearest its pads. A branch's sorted run and its parent's meet sorted, and one section merges them. A line with no straight long enough defers to the next stretch, then to its parent; the trunk is the fallback.
+- Exchanging the two edge lanes of a bus moves only those two lanes (a bypass through the slot outside the bus).
+- If no straight has room, the route fails with `SWAP_NO_ROOM`.
+
+```ts
+{ bus: "BUS", path, swaps: { place: "late", layer: "bottom" } }   // blocks nearest the far end, crossing under on bottom
+{ bus: "BUS", path, swaps: "off" }                                // LANE_ORDER_MISMATCH instead
+```
+
+| `swaps` | Meaning |
+| --- | --- |
+| `"auto"` (default) | Swap where needed, blocks placed as early as they fit (nearest the leaves) |
+| `{ place: "early" \| "late", layer }` | `"late"`: blocks nearest the line's far end. `layer`: the layer lanes cross under on (default: bottom, or top for a bundle on bottom) |
+| `"off"` | No swaps: a mismatched order is `LANE_ORDER_MISMATCH` |
+
+The report lists each block in `bundles[i].swaps`: `{ at, line, sections, vias, under, lanes, length }`. Pairs, split buses (`layers`), buses with guard lanes, `pins: "free"` and one-layer boards don't swap. A swapped bus skips the per-bend skew correction. The crossing runs cut any pour on the swap layer, so pick `layer` accordingly. Fixtures: SWAP-REV, SWAP-FAR, SWAP-LATE, DIRECT-TREE-SWAP, KEYPAD-PLAIN, E12 (`SWAP_NO_ROOM`).
 
 ## Which planner
 
@@ -451,6 +473,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
+| `swaps` | `"auto"` | Buses: route a far end wired in another order by swapping lanes on the other layer; `{ place, layer }` or `"off"` ([Lane swaps](#lane-swaps)) |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
 | `geometry` | `"45"` | `"any-angle"`: the path may run in any direction ([Corners and angles](#corners-and-angles)) |
 | `corners`, `cornerRadius`, `maxChordError` | `"chamfer"`, d_max + max(3w, L_min), 0.01 mm | `"arc"`: corners become concentric arcs of that centerline radius, drawn as chords within `maxChordError` of the true arc |
@@ -664,7 +687,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 

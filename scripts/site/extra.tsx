@@ -35,10 +35,10 @@ export const minimalFixture: Fixture = {
   ),
 }
 
-/** examples/keypad.tsx: the same keypad wired in plain order (refused, with the wiring to use) and as suggestPinOrder says. */
+/** examples/keypad.tsx: the same keypad wired in plain order (lanes swap on the bottom layer) and as suggestPinOrder says (no vias). */
 export const keypadPlainFixture: Fixture = {
   id: "KEYPAD-PLAIN",
-  title: "Keypad, header wired SW1…SW8 in plain order: the lines would cross, so it's refused with the wiring to use",
+  title: "Keypad, header wired SW1…SW8 in plain order: the lines would cross, so lanes swap on the bottom layer",
   bundles: [keypadBundle],
   board: (phase) => keypadBoard(PLAIN_ORDER, phase),
 }

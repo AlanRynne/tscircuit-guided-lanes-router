@@ -126,6 +126,20 @@ export type Length = number | string
  */
 export type GuidedPt = Pt & { layer?: string }
 
+/** Lane swaps: where the swap blocks go and which layer lanes cross under on. */
+export interface SwapOptions {
+  /**
+   * "early" (default): every line of the tree sorts its lanes as soon as they have all joined, on its first
+   * straight with room, so swaps happen near the leaves where the bundle is narrow, and a joining line only
+   * needs one merge section. A line with no room passes its lanes on unsorted and its parent sorts them. On a
+   * bus without taps, that is the first straight with room from the start.
+   * "late": one block on the trunk, as near the far end as it fits.
+   */
+  place?: "early" | "late"
+  /** The copper layer lanes cross under on. Default: the outer layer the bundle isn't on. */
+  layer?: string
+}
+
 export interface BundleConfig {
   /**
    * A single guided net (Phase 4 S): one connection, routed as a bundle of one line along the guide with the
@@ -174,6 +188,13 @@ export interface BundleConfig {
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
   order?: "auto" | string[]
+  /**
+   * Lane swaps (custom pin mappings): when the far end is wired in another order than the lanes arrive in,
+   * the lanes swap places on the way, crossing under on another layer in swap blocks (src/swap.ts). On by
+   * default (`"auto"`); `"off"` refuses the order with LANE_ORDER_MISMATCH, as before. Not for pairs, split
+   * bundles or guard lanes. See SwapOptions.
+   */
+  swaps?: "auto" | "off" | SwapOptions
   /**
    * Length of the centerline's cut at each corner over 45° (a 90° bend becomes two 45° turns; with
    * `geometry: "any-angle"`, a turn of θ becomes two of θ/2). Default 0.83·d_max + L_min.
@@ -670,6 +691,8 @@ export interface BundleReport {
   negotiation?: NegotiationReport
   /** Where the bundle changes layer: one via row per change, in order along the path. */
   viaRows?: ViaRowReport[]
+  /** Lane swaps (custom pin mappings): one entry per swap block, in the order they were placed (leaves first). */
+  swaps?: SwapReport[]
   /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
@@ -690,6 +713,22 @@ export interface BundleReport {
   locked?: LockedBundle
   /** True when this route is a replayed `lock` (no planning, relaxing or tuning ran). */
   fromLock?: boolean
+}
+
+/** One swap block: where it starts, which line of the tree it sorts, and what it costs. */
+export interface SwapReport {
+  /** Where the block starts on its line's guide, and its length along it. */
+  at: Pt
+  length: number
+  /** 0 = the trunk, i + 1 = branch i. */
+  line: number
+  /** Sections (each lets one set of lanes cross under another) and vias. */
+  sections: number
+  vias: number
+  /** The layer the lanes cross under on. */
+  under: string
+  /** The lanes that change place, by connection name. */
+  lanes: string[]
 }
 
 /** A pad a locked route ends on or touches, as it was when the route was stored. */
