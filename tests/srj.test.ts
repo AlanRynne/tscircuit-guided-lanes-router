@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SimpleRouteJson as CoreSimpleRouteJson } from "@tscircuit/core"
-import { checkTree } from "./helpers/plan"
+import { checkTree, minGap } from "./helpers/plan"
 import { slowTest } from "./helpers/slow"
 import { dir, segSegDist, turnDeg } from "../src/geometry"
 import { GuidedLanesError, guidedLanes, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
@@ -528,18 +528,21 @@ describe("taps: edge cases", () => {
       }
     }, 20000)
 
+    const perms = (a: string): string[] => (a.length <= 1 ? [a] : [...a].flatMap((x, i) => perms(a.slice(0, i) + a.slice(i + 1)).map((r) => x + r)))
+    // Every 15th permutation: 8 orders, a mix of achievable and not.
+    const orders = perms("abcde").filter((_, i) => i % 15 === 0)
+    // With swaps off the tree alone must deliver the pins' order (the planner's own fixed-pins search).
+    const noSwaps = cfg.map((c) => ({ ...c, swaps: "off" as const }))
+
     slowTest("the planner's order is stage 1's, and every plan routes or fails with a named mismatch", () => {
-      const perms = (a: string): string[] => (a.length <= 1 ? [a] : [...a].flatMap((x, i) => perms(a.slice(0, i) + a.slice(i + 1)).map((r) => x + r)))
-      // Every 15th permutation: 8 orders, a mix of achievable and not.
-      const orders = perms("abcde").filter((_, i) => i % 15 === 0)
       let met = 0
       for (const order of orders) {
         const p = wired(order)
-        const code = codeOf(() => solve(p, cfg))
+        const code = codeOf(() => solve(p, noSwaps))
         expect(["no error", "LANE_ORDER_MISMATCH"]).toContain(code)
         if (code !== "no error") continue
         met++
-        const plan = planBundle(p, cfg[0]!)
+        const plan = planBundle(p, noSwaps[0]!)
         // Index 0 is the trunk's right (here the bottom).
         expect([...plan.order].reverse().join("")).toBe(order)
         expect(plan.order).toEqual(plan.slots!)
@@ -548,16 +551,31 @@ describe("taps: edge cases", () => {
       expect(met).toBeGreaterThan(2)
     }, 60_000)
 
-    slowTest("an order no tree can deliver → LANE_ORDER_MISMATCH, with what free pins would give", () => {
+    slowTest("with swaps off, an order no tree can deliver → LANE_ORDER_MISMATCH, with what free pins would give", () => {
       let err: any
       try {
-        solve(wired("dbaec"), cfg)
+        solve(wired("dbaec"), noSwaps)
       } catch (e) {
         err = e
       }
       expect(err?.code).toBe("LANE_ORDER_MISMATCH")
       expect(err.message).toMatch(/with free pins the tree delivers [a-e](, [a-e]){4}/)
     }, 20000)
+
+    slowTest("with swaps on (the default), every order routes clear; the ones no tree delivers swap lanes", () => {
+      let swapped = 0
+      for (const order of [...orders, "dbaec"]) {
+        const r = solve(wired(order), cfg)
+        expect(r.traces.length).toBe(5)
+        expect(minGap(r.traces)).toBeGreaterThan(0.15 - 1e-6)
+        const swaps = r.report.bundles[0]!.swaps ?? []
+        // Swaps only where the tree alone can't deliver the order.
+        expect(swaps.length > 0).toBe(codeOf(() => solve(wired(order), noSwaps)) === "LANE_ORDER_MISMATCH")
+        if (swaps.length) swapped++
+      }
+      // dbaec and one of the sampled orders need swaps.
+      expect(swapped).toBeGreaterThanOrEqual(2)
+    }, 60_000)
 
     test("free pins: the planner picks the order, and wiring the pins that way routes", () => {
       const plan = planBundle(wired("abcde"), { ...cfg[0]!, tree: { pins: "free" } })
