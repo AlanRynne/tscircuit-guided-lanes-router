@@ -413,11 +413,12 @@ function buildGrid(P: TreeProblem) {
   const cells = nx * ny
   const n = cells * NL
   const at = (ix: number, iy: number, l = base) => l * cells + iy * nx + ix
-  const layerOf = (id: number) => (id / cells) | 0
-  const cellOf = (id: number) => id % cells
+  const layerOf = NL === 1 ? (_id: number) => 0 : (id: number) => (id / cells) | 0
+  const cellOf = NL === 1 ? (id: number) => id : (id: number) => id % cells
   /** The same cell on layer l. */
   const twin = (id: number, l: number) => l * cells + (id % cells)
-  const pos = (id: number): Pt => ({ x: xs[id % nx]!, y: ys[((id % cells) / nx) | 0]! })
+  // One layer (the usual case) keeps the plain grid's arithmetic: these are the planner's hot paths.
+  const pos = NL === 1 ? (id: number): Pt => ({ x: xs[id % nx]!, y: ys[(id / nx) | 0]! }) : (id: number): Pt => ({ x: xs[id % nx]!, y: ys[((id % cells) / nx) | 0]! })
   const nodeAt = (q: Pt, l = base) => {
     const ix = lowerBound(xs, q.x - 1e-6)
     const iy = lowerBound(ys, q.y - 1e-6)
@@ -449,7 +450,13 @@ function buildGrid(P: TreeProblem) {
             }
           }
         }
-  const nb = (id: number, d: number) => {
+  const nb1 = (id: number, d: number) => {
+    if (d >= 4) return diagNb ? diagNb[id * 4 + d - 4]! : -1
+    const ix = (id % nx) + DX[d]!
+    const iy = ((id / nx) | 0) + DY[d]!
+    return ix < 0 || iy < 0 || ix >= nx || iy >= ny ? -1 : iy * nx + ix
+  }
+  const nbL = (id: number, d: number) => {
     const c = id % cells
     if (d >= 4) {
       const z = diagNb ? diagNb[c * 4 + d - 4]! : -1
@@ -459,8 +466,14 @@ function buildGrid(P: TreeProblem) {
     const iy = ((c / nx) | 0) + DY[d]!
     return ix < 0 || iy < 0 || ix >= nx || iy >= ny ? -1 : id - c + iy * nx + ix
   }
+  const nb = NL === 1 ? nb1 : nbL
   /** Distance between two nodes on one heading (no objects: this is the hot path). */
-  const edgeLen = (a: number, b: number) => {
+  const edgeLen1 = (a: number, b: number) => {
+    const dx = Math.abs(xs[a % nx]! - xs[b % nx]!)
+    const dy = Math.abs(ys[(a / nx) | 0]! - ys[(b / nx) | 0]!)
+    return dx === 0 || dy === 0 ? dx + dy : dx * Math.SQRT2
+  }
+  const edgeLen = NL === 1 ? edgeLen1 : (a: number, b: number) => {
     const dx = Math.abs(xs[a % nx]! - xs[b % nx]!)
     const dy = Math.abs(ys[((a % cells) / nx) | 0]! - ys[((b % cells) / nx) | 0]!)
     // Along the grid one of them is 0; on a diagonal they're equal.
@@ -624,7 +637,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     return r
   }
   /** Whether a and b are the same cell on two layers: a via edge of the tree. */
-  const isVia = (a: number, b: number) => a !== b && a >= 0 && b >= 0 && cellOf(a) === cellOf(b)
+  const isVia = NL === 1 ? (_a: number, _b: number) => false : (a: number, b: number) => a !== b && a >= 0 && b >= 0 && cellOf(a) === cellOf(b)
   // The tree.
   const next = new Int32Array(n).fill(-1)
   /** Each tree node's heading towards next. */
@@ -716,12 +729,12 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     for (let cx = Math.floor(Math.min(A.x, Bp.x) / CELL); cx <= Math.floor(Math.max(A.x, Bp.x) / CELL); cx++)
       for (let cy = Math.floor(Math.min(A.y, Bp.y) / CELL); cy <= Math.floor(Math.max(A.y, Bp.y) / CELL); cy++) {
         const list = B.hash.get(cellKey(cx, cy))
-        if (list) for (const k of list) if (B.segs[k]!.l === l && crosses(A, Bp, B.segs[k]!.a, B.segs[k]!.b)) return true
+        if (list) for (const k of list) if ((NL === 1 || B.segs[k]!.l === l) && crosses(A, Bp, B.segs[k]!.a, B.segs[k]!.b)) return true
       }
     return false
   }
   /** One-cell diagonal steps: the cell's lower-left node, else -1. */
-  const cy = (id: number) => ((id % cells) / nx) | 0
+  const cy = NL === 1 ? (id: number) => (id / nx) | 0 : (id: number) => ((id % cells) / nx) | 0
   const oneCell = (a: number, b: number) => {
     const dx = (b % nx) - (a % nx)
     const dy = cy(b) - cy(a)
@@ -1281,7 +1294,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     const stepOK = (x: number, z: number, d: number) => {
       if (!diag) return true
       if (d >= 4) {
-        if (nearPad[cellOf(x)] || nearPad[cellOf(z)]) return false
+        if (NL === 1 ? nearPad[x] || nearPad[z] : nearPad[cellOf(x)] || nearPad[cellOf(z)]) return false
         const extra = edgeLen(x, z) / 2 - h * Math.SQRT1_2
         if (extra > 1e-9 && (room[x]! < hw(1) + clr + extra - 1e-9 || room[z]! < hw(1) + clr + extra - 1e-9)) return false
         return !crossesTree(x, z, true)
