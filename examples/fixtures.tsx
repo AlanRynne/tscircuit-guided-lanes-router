@@ -6,8 +6,11 @@ import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } f
 import { fanoutFixtures } from "./fanout"
 import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
+import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
 import { guardFixtures } from "./guard"
+import { singleFixtures } from "./single"
+import { negotiateFixtures } from "./negotiate"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
@@ -427,4 +430,4 @@ integrationFixtures.push(crossFixture)
 integrationFixtures.push(...impedanceFixtures)
 errorFixtures.push(...impedanceErrorFixtures)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...guardFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures]
