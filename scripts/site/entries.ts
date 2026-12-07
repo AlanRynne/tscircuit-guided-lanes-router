@@ -1,6 +1,7 @@
 import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../../examples/fixtures"
 import { layerFixtures } from "../../examples/layers"
 import { delayFixtures } from "../../examples/delay"
+import { phase4Fixtures } from "../../examples/phase4"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -121,3 +122,11 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
 ]
 
 export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]
+
+/** The group of boards `bun run bench` renders for a gate but the site doesn't show yet. */
+export const BENCH_ONLY_GROUP = "Bench only"
+/**
+ * The Phase 4 gate boards (MEM32, USB-ETH-4L): rendered by `bun run bench` for gate 4, kept off the site and out
+ * of gate 1 until Phase 4 N and O merge. Phase 4 U moves them into a site group and BENCH_BOARDS.
+ */
+export const benchOnlyEntries: Entry[] = fixtureEntries(BENCH_ONLY_GROUP, phase4Fixtures)
