@@ -230,7 +230,7 @@ export interface BundleConfig {
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
    * again on the relaxed guide, and keep that only if it routes cleanly and its total length and bends
    * don't rise; otherwise back off towards stage 1's route, and in the end keep stage 1's. Overrides the
-   * phase's `relax`. Default off (see GuidedLanesConfig.relax).
+   * phase's `relax`. Default on (see GuidedLanesConfig.relax); `false` keeps the drawn guide's shape.
    */
   relax?: RelaxConfig
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
@@ -318,7 +318,8 @@ export interface TreeOptions {
   /**
    * Search planner: "45" lets runs go diagonally as well as horizontally and vertically (turns of 45°
    * and 90°, merges at 45° or square), which shortens the staircases staggered layouts otherwise get.
-   * Pad exits and taps stay square. "square": horizontal and vertical runs only. Default "45".
+   * Pad exits and taps stay square. "square" (default): horizontal and vertical runs only. "45" plans
+   * the same trees on square-grid boards (DIRECT, MATRIX) but takes 2–3× as long, so it is opt-in.
    */
   runs?: "square" | "45"
   /**
@@ -340,7 +341,10 @@ export interface GuidedLanesConfig {
    * core runs its default router straight after its own fanout phase.
    */
   unguided?: "error" | "pass"
-  /** Relax every bundle's guide after stage 1 (see BundleConfig.relax); a bundle's own `relax` wins. Default off. */
+  /**
+   * Relax every bundle's guide after stage 1 (see BundleConfig.relax); a bundle's own `relax` wins.
+   * Default on (`true`): relaxing never makes a route longer, bendier or invalid. `false` turns it off.
+   */
   relax?: RelaxConfig
   /**
    * The relaxer and tuner the relax pipeline runs (src/pipeline.ts). Defaults: the built-in ones. For

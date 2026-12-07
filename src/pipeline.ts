@@ -62,7 +62,8 @@ export interface ResolvedRelaxOptions {
 
 /** The bundle's relax options (its own `relax`, else the phase's), or undefined when relaxing is off. */
 export function relaxOptions(own: RelaxConfig | undefined, phase: RelaxConfig | undefined, label = "(config)"): ResolvedRelaxOptions | undefined {
-  const v = own ?? phase
+  // On unless turned off (Phase 2 G): relaxing never makes a valid route invalid, and never longer.
+  const v = own ?? phase ?? true
   if (!v) return undefined
   const o = v === true ? {} : v
   const bad = (what: string) => {
