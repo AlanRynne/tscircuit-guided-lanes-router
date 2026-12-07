@@ -23,8 +23,8 @@ describe("determinism: every fixture renders byte-identically twice", () => {
   for (const f of allFixtures) {
     const slow = SLOW_FIXTURES.includes(f.id)
     ;(slow ? slowTest : test)(f.id, async () => {
-      const a = bytes(await renderWithLanes(f.board, f.bundles, f.options))
-      const b = bytes(await renderWithLanes(f.board, f.bundles, f.options))
+      const a = bytes(await renderWithLanes(f.board, f.bundles, f.options, f.withCircuit))
+      const b = bytes(await renderWithLanes(f.board, f.bundles, f.options, f.withCircuit))
       expect(b.length).toBe(a.length)
       expect(b === a).toBe(true)
     }, slow ? SLOW_FIXTURE_TIMEOUT : undefined)

@@ -5,7 +5,7 @@ import { GuidedLanesError, canonicalOrder, negotiate, shiftStraights, shoveAwayF
 import type { CopperSeg } from "../src/router"
 import { dir, dist, dot, segSegDist } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
-import { slowTest } from "./helpers/slow"
+import { SLOW_FIXTURES, SLOW_FIXTURE_TIMEOUT, slowTest } from "./helpers/slow"
 
 setDefaultTimeout(60_000)
 
@@ -161,7 +161,7 @@ const clean = (r: RenderResult) => {
   expect(r.drc.filter((e: any) => e.type !== "pcb_trace_style_warning").map((e: any) => e.message)).toEqual([])
 }
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
-/** Every fixture with two bundles or more; CROSS-2L takes ~25 s a render, so it runs with SLOW=1 only. */
+/** Every fixture with two bundles or more; slow ones (CROSS-2L takes ~25 s a render) run with SLOW=1 only, with a long timeout. */
 const MULTI = allFixtures.filter((f) => f.bundles.length > 1).map((f) => f.id)
 
 describe("order-insensitivity: every fixture with two bundles or more routes the same with its bundles reversed", () => {
@@ -169,17 +169,18 @@ describe("order-insensitivity: every fixture with two bundles or more routes the
     for (const id of ["I2", "R1", "MATRIX-TR", "CROSS-2L", "NEG1", "NEG2"]) expect(MULTI).toContain(id)
   })
   for (const id of MULTI) {
-    const t = id === "CROSS-2L" ? slowTest : test
+    const slow = SLOW_FIXTURES.includes(id)
+    const t = slow ? slowTest : test
     t(id, async () => {
       const f = byId(id)
-      const fwd = await renderWithLanes(f.board, f.bundles, f.options)
-      const rev = await renderWithLanes(f.board, [...f.bundles].reverse(), f.options)
+      const fwd = await renderWithLanes(f.board, f.bundles, f.options, f.withCircuit)
+      const rev = await renderWithLanes(f.board, [...f.bundles].reverse(), f.options, f.withCircuit)
       expect(sig(rev)).toBe(sig(fwd))
       // A board that fails falls back to config order, so its error names the first listed bundle that fails: the
       // same error, possibly for another bundle.
       const codes = (r: RenderResult) => r.errors.map((e) => String(e.message).replace(/ in bundle "[^"]*"/, "").split(":")[0]).sort()
       expect(codes(rev)).toEqual(codes(fwd))
-    })
+    }, slow ? SLOW_FIXTURE_TIMEOUT : undefined)
   }
 })
 
