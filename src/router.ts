@@ -40,8 +40,10 @@ import { diagnoseNoRoute } from "./diagnose"
 import { TREE_SEEDS, planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
 import { bendSkews, estimateLine } from "./skew"
+import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
 import type {
   BundleConfig,
+  GuidedPt,
   Length,
   TreeOptions,
   BundleReport,
@@ -98,6 +100,8 @@ export interface CopperSeg {
   role: "stub" | "lane" | "extra" | "via"
   /** Distance along the lane where this segment starts. */
   s0?: number
+  /** A via of a via row (src/viarow.ts): kept viaToVia from the row's other vias, viaToTrace from its other lanes. */
+  viaRow?: boolean
 }
 
 export interface RoutedBundle {
@@ -227,6 +231,7 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
     if (pts.length < minCount) fail("UNSUPPORTED_ANGLE", b, `${what} needs at least ${minCount} points, got ${pts.length}`)
     pts.forEach((q, i) => {
       if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) bad(`${what} point ${i} isn't a finite {x, y}`)
+      if (q.layer !== undefined && typeof q.layer !== "string") bad(`${what} point ${i}'s layer must be a layer name, got ${typeof q.layer}`)
     })
   }
   length(cfg.maxUncoupled, "maxUncoupled", "nonneg")
@@ -322,6 +327,28 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       : (other: number) => parseSpacing(declared.pcbSpacingToOtherSignals!, Math.max(other, widthForSpacing), "pcbSpacingToOtherSignals")
   const warnings: string[] = []
   const common = { clearance, spacingToOther, rules, viaDiameter, viaHoleDiameter }
+  // Layers named on guide vertices (Phase 3): each must be a copper layer of the board (and of the <bus>'s
+  // allowed layers); the first vertex's is the bundle's layer.
+  const firstLayer = cfg.path?.[0]?.layer
+  if (firstLayer !== undefined && cfg.layer !== undefined && firstLayer !== cfg.layer)
+    fail("CONFIG_CONFLICT", b, `the path starts on ${firstLayer} but the bundle's layer is ${cfg.layer}`)
+  const checkVertexLayers = (allowed?: string[]) => {
+    const names = copperLayers(srj.layerCount)
+    for (const q of [...(cfg.path ?? []), ...(cfg.branches ?? []).flat()]) {
+      if (q?.layer === undefined) continue
+      if (!names.includes(q.layer))
+        fail(
+          "UNKNOWN_LAYER",
+          b,
+          srj.layerCount <= 1
+            ? `the guide names layer ${q.layer} at ${fmt(q)}, but the board has one copper layer, so the bundle can't change layer`
+            : `the guide names layer ${q.layer} at ${fmt(q)}; the board's copper layers are ${names.join(", ")}`,
+          fmt(q),
+        )
+      if (allowed?.length && !allowed.includes(q.layer))
+        fail("CONFIG_CONFLICT", b, `the guide changes to ${q.layer} at ${fmt(q)}, which isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
+    }
+  }
 
   const pickConns = (names: string[]) =>
     names.map((n) => connByName.get(n) ?? fail("UNKNOWN_BUNDLE", b, `connection ${n} isn't in this phase`))
@@ -372,8 +399,9 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     const allowed = bus.allowedLayers
     if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
       fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
+    checkVertexLayers(allowed)
     const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
-    const layer = cfg.layer ?? preferred ?? allowed?.[0] ?? "top"
+    const layer = cfg.layer ?? firstLayer ?? preferred ?? allowed?.[0] ?? "top"
     if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
     const skewLimit = fromTscircuit("maxLengthSkew", bus.maxLengthSkew, "the <bus> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew"))
     return {
@@ -437,7 +465,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     ...common,
     targetImpedance: declared?.targetDifferentialImpedance,
     ...pairLengthBounds(declared, b),
-    layer: cfg.layer ?? "top",
+    layer: (checkVertexLayers(), cfg.layer ?? firstLayer ?? "top"),
     maxUncoupled,
     // tscircuit always sends a pair's lengthTolerance (its maxLengthSkew, 0.1 mm when unset).
     skewLimit: fromTscircuit("maxLengthSkew", pair.lengthTolerance, "the <differentialpair> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew")),
@@ -492,8 +520,22 @@ function pinLabel(srj: SimpleRouteJsonInput, pad: Pad): string {
 /* Step 2: clean the path                                              */
 /* ------------------------------------------------------------------ */
 
-export function cleanPath(path: Pt[], b: { label: string }, geometry: "45" | "any-angle" = "45"): Pt[] {
-  const pts = removeCollinear(path)
+export function cleanPath<T extends GuidedPt>(path: T[], b: { label: string; layer?: string }, geometry: "45" | "any-angle" = "45"): T[] {
+  // A vertex that changes layer (shared contract, src/viarow.ts) is kept even on a straight: the via row centres on it.
+  // The base layer is the bundle's (else the first one the path names).
+  const base = path[0]?.layer ?? b.layer ?? path.find((q) => q.layer !== undefined)?.layer ?? ""
+  const { changes } = layerChanges(path, base)
+  const cuts = changes.map((c) => c.index)
+  let pts: T[]
+  if (!cuts.length) pts = removeCollinear(path) as T[]
+  else {
+    pts = []
+    const bounds = [0, ...cuts, path.length - 1]
+    for (let k = 0; k < bounds.length - 1; k++) {
+      const run = removeCollinear(path.slice(bounds[k]!, bounds[k + 1]! + 1)) as T[]
+      pts.push(...(k === 0 ? run : run.slice(1)))
+    }
+  }
   if (pts.length < 2) fail("UNSUPPORTED_ANGLE", b, "the path needs two distinct points")
   for (let i = 0; geometry === "45" && i < pts.length - 1; i++) {
     const d = dir(pts[i]!, pts[i + 1]!)
@@ -504,6 +546,14 @@ export function cleanPath(path: Pt[], b: { label: string }, geometry: "45" | "an
     const t = Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))
     if (t > 90 + 1e-6)
       fail("UNSUPPORTED_ANGLE", b, `the path turns ${t.toFixed(0)}° here, which would leave an acute corner`, `path point ${i} ${fmt(pts[i]!)}`)
+  }
+  for (const c of layerChanges(pts, base).changes) {
+    const i = pts.findIndex((q) => dist(q, c.at) < 1e-9)
+    if (i === pts.length - 1)
+      fail("UNSUPPORTED_ANGLE", b, `the path changes to ${c.to} at its last point, with nothing after it; put the change where the bundle still runs`, `path point ${i} ${fmt(c.at)}`)
+    const t = Math.abs(turnDeg(dir(pts[i - 1]!, pts[i]!), dir(pts[i]!, pts[i + 1]!)))
+    if (t > 1e-6)
+      fail("UNSUPPORTED_ANGLE", b, `the path changes layer at a ${t.toFixed(0)}° corner; a via row sits on a straight, so move the change onto one`, `path point ${i} ${fmt(c.at)}`)
   }
   return pts
 }
@@ -1320,9 +1370,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Pads for every lane.
   // With tap vias, a start pad may sit on the other layer only: its layer is checked once its via is known.
   const deferLayers = entry === "taps" && cfg.vias !== undefined
-  const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry, !deferLayers)]))
-  const onBundleLayer = (pad: Pad) => pad.layers.includes(rb.layer) || pad.point.layer === rb.layer
-  const layerMismatch = (pad: Pad) => fail("LAYER_MISMATCH", rb, `pad ${pad.label} is on ${pad.layers.join("/")}, the bundle is on ${rb.layer}`, pad.label)
+  // Layer changes on the path (Phase 3): the far end's pads are on the path's last layer.
+  for (const br of cfg.branches ?? [])
+    if (br.some((q) => q.layer !== undefined && q.layer !== rb.layer))
+      fail("LAYER_MISMATCH", rb, `a branch changes layer; via rows only go on the trunk for now, past where every branch merges`, "branch")
+  const endLayer = cfg.path ? layerChanges(cfg.path, rb.layer).layers[cfg.path.length - 1]! : rb.layer
+  const splitEnds = endLayer !== rb.layer
+  const padsByConn = new Map(rb.connections.map((c) => [c.name, padsOf(srj, c, rb, entry, !deferLayers && !splitEnds)]))
+  const onLayer = (pad: Pad, layer: string) => pad.layers.includes(layer) || pad.point.layer === layer
+  const onBundleLayer = (pad: Pad) => onLayer(pad, rb.layer)
+  const layerMismatch = (pad: Pad, layer = rb.layer) =>
+    fail("LAYER_MISMATCH", rb, `pad ${pad.label} is on ${pad.layers.join("/")}, the bundle ${layer === rb.layer ? "is" : "ends"} on ${layer}`, pad.label)
   for (const [name, pads] of padsByConn)
     if (pads.length < 2) fail("MULTI_DROP_NET", rb, `connection ${name} has ${pads.length} pad(s); a lane needs one at each end`, name)
 
@@ -1341,7 +1399,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     rawPath = [centroid(starts), centroid(ends)]
   }
   const geometry = cfg.geometry ?? "45"
-  const path = cleanPath(rawPath, rb, geometry)
+  const guided = cleanPath(rawPath, rb, geometry)
+  // Where the bundle changes layer: a via row centres on each change (src/viarow.ts). The corner work below
+  // runs on the path without those vertices (each sits on a straight).
+  const { changes } = layerChanges(guided, rb.layer)
+  const path = changes.length ? removeCollinear(guided.map((q) => ({ x: q.x, y: q.y }))) : guided
   const P0 = path[0]!
   const Pn = path[path.length - 1]!
 
@@ -1368,6 +1430,10 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       for (const x of group)
         if (dist(x.pos, term.pos) > clusterRadius)
           fail("MULTI_DROP_NET", rb, `pad ${x.label} is ${dist(x.pos, term.pos).toFixed(2)} mm from the lane's end pad, not at either end`, x.label)
+    if (splitEnds) {
+      if (!deferLayers) for (const pad of startPads) if (!onBundleLayer(pad)) layerMismatch(pad)
+      for (const pad of endPads) if (!onLayer(pad, endLayer)) layerMismatch(pad, endLayer)
+    }
     return { conn, startPads, endPads, start, end }
   })
   // Free pins (the planner checking a tree): line freeEnds.order[i] lands on the pad slots[i] is wired to.
@@ -1507,7 +1573,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       }
       // Deferred layer check: everything but a start pad that leaves through a via must be on the bundle layer.
       if (deferLayers) {
-        for (const pad of l.endPads) if (!onBundleLayer(pad)) layerMismatch(pad)
+        for (const pad of l.endPads) if (!onLayer(pad, endLayer)) layerMismatch(pad, endLayer)
         if (!best!.vias.length && !best!.autoVia && !onBundleLayer(l.start)) layerMismatch(l.start)
       }
       tapOf.set(l.conn.name, best!)
@@ -1769,6 +1835,47 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
   if (refusals.length) throw Object.assign(refusals[0]!, { also: refusals })
 
+  // Via rows: at each layer change every lane drops through its via (src/viarow.ts), spliced into its straight.
+  const rows: (ViaRow & LayerChange)[] = []
+  const rowVias = new Map<string, LayerChange[]>(built.map((x) => [x.name, []]))
+  const rowExtra = built.map(() => 0)
+  for (const ch of changes) {
+    const at = `via row at ${fmt(ch.at)}`
+    const k = centerline.findIndex((a, i) => i < centerline.length - 1 && pointSegDist(ch.at, a, centerline[i + 1]!) < 1e-6)
+    if (k < 0) fail("SEGMENT_TOO_SHORT", rb, `the layer change at ${fmt(ch.at)} falls inside a corner cut; move it onto a straight`, at)
+    const row = placeViaRow({
+      at: ch.at,
+      dir: dir(centerline[k]!, centerline[k + 1]!),
+      lanes: built.map((x, li) => ({ name: x.name, offset: offsets[li]! })),
+      pitch: p,
+      via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
+      clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
+      from: ch.from,
+      to: ch.to,
+      width: w,
+      traceGap: rb.clearance,
+      minSegment: lmin,
+    })
+    rows.push({ ...row, ...ch })
+    built.forEach((x, li) => {
+      const rl = row.lanes[li]!
+      const A = rl.pts[0]!
+      const B = rl.pts[rl.pts.length - 1]!
+      const j = x.core.findIndex((a, i) => i < x.core.length - 1 && pointSegDist(A, a, x.core[i + 1]!) < 1e-6 && pointSegDist(B, a, x.core[i + 1]!) < 1e-6)
+      const room = j < 0 ? -1 : Math.min(dist(x.core[j]!, A), dist(B, x.core[j + 1]!))
+      if (room < lmin - 1e-9)
+        fail(
+          "SEGMENT_TOO_SHORT",
+          rb,
+          `the via row needs ${row.length.toFixed(3)} mm of straight on every lane${row.rows > 1 ? ` (${row.rows} staggered rows)` : ""}, plus ${lmin.toFixed(3)} mm either side; lane ${x.name} ${j < 0 ? "bends, joins or ends within it" : `has ${Math.max(0, room).toFixed(3)} mm to spare`}. Move the layer change along the straight, or lengthen it`,
+          at,
+        )
+      x.core.splice(j + 1, 0, ...rl.pts)
+      rowVias.get(x.name)!.push({ ...ch, at: rl.pts[rl.via]! })
+      rowExtra[li]! += polylineLength(rl.pts) - row.length
+    })
+  }
+
   // Uncoupled lengths.
   const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
   uncoupled.forEach((u, i) => {
@@ -1787,7 +1894,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Skew along the guide path alone (stubs excluded), overall and at each centerline vertex.
   const pathCum = cores.map((core) => core.map((_, k) => polylineLength(core.slice(0, k + 1))))
   const spread = (vals: number[]) => Math.max(...vals) - Math.min(...vals)
-  const pathSkew = spread(pathCum.map((c) => c[c.length - 1]!))
+  const pathSkew = spread(pathCum.map((c, li) => c[c.length - 1]! + rowExtra[li]!))
   // Compare lanes across a common perpendicular through each centerline segment's midpoint:
   // lane vertices sit at different places along the path, so vertex-to-vertex compares unlike sections.
   let localSkew = 0
@@ -1850,7 +1957,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     // A via is a vertex of its own: the run to it and the run from it are on different layers.
     const lanesPts = rawPts.map((pts, li) => {
       const m = bs[li]!.tap?.vias.length ?? 0
-      return [...pts.slice(0, m), ...removeSlivers(pts.slice(m))]
+      return [...pts.slice(0, m), ...cleanKeeping(pts.slice(m), (rowVias.get(bs[li]!.name) ?? []).map((v) => v.at))]
     })
 
     // Final segment-length check (skip segments that lie inside the lane's own pads).
@@ -1873,27 +1980,35 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
     // Copper, including links to extra pads at a lane's end (e.g. a USB-C receptacle's doubled pads).
     const copper: CopperSeg[] = []
-    const extraTraces: { name: string; pts: Pt[] }[] = []
+    const extraTraces: { name: string; pts: Pt[]; layer: string }[] = []
     rawPts.forEach((raw, li) => {
       const pts = raw.filter((q, k) => k === 0 || dist(q, raw[k - 1]!) > 1e-9)
       const x = bs[li]!
       const nS = x.sStub.pts.length
       const nE = x.eStub.pts.length
       let s0 = 0
+      const rv = rowVias.get(x.name) ?? []
+      let cur = rb.layer
+      let vi = 0
       for (let s = 0; s < pts.length - 1; s++) {
         const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
-        const layer = x.tap?.runLayers[s] ?? rb.layer
+        if (vi < rv.length && dist(pts[s]!, rv[vi]!.at) < 1e-9) cur = rv[vi++]!.to
+        const layer = x.tap?.runLayers[s] ?? cur
         copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
         s0 += dist(pts[s]!, pts[s + 1]!)
       }
       for (const v of x.tap?.vias ?? [])
         for (const layer of ["top", "bottom"])
           copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
-      for (const [group, term] of [[x.lane.startPads, x.lane.start], [x.lane.endPads, x.lane.end]] as const)
+      // A row's via is a through via: copper on every layer.
+      for (const v of rv)
+        for (const layer of copperLayers(srj.layerCount))
+          copper.push({ a: v.at, b: v.at, width: rb.viaDiameter, layer, connection: x.name, bundle: rb.label, role: "via", viaRow: true })
+      for (const [group, term, layer] of [[x.lane.startPads, x.lane.start, rb.layer], [x.lane.endPads, x.lane.end, endLayer]] as const)
         for (const extra of group)
           if (extra !== term) {
-            extraTraces.push({ name: x.name, pts: [term.pos, extra.pos] })
-            copper.push({ a: term.pos, b: extra.pos, width: w, layer: rb.layer, connection: x.name, bundle: rb.label, role: "extra" })
+            extraTraces.push({ name: x.name, pts: [term.pos, extra.pos], layer })
+            copper.push({ a: term.pos, b: extra.pos, width: w, layer, connection: x.name, bundle: rb.label, role: "extra" })
           }
     })
 
@@ -2016,28 +2131,42 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Step 9: emit and report.
   const traces: SrjTrace[] = []
+  /** Each lane's vias in order from its start pad: tap vias, then via rows. */
+  const laneVias = built.map((x) => {
+    const tap = x.tap
+    const m = tap?.vias.length ?? 0
+    const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : rb.layer)
+    return [
+      ...(tap?.vias ?? []).map((v, i) => ({ at: v, from: layerAt(i), to: layerAt(i + 1), d: tap!.viaD, hole: tap!.viaHole })),
+      ...(rowVias.get(x.name) ?? []).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
+    ]
+  })
   lanesPts.forEach((pts, li) => {
     const name = built[li]!.name
-    const tap = built[li]!.tap
     const t = toTrace(`${name}_guided_0`, name, pts, w, rb.layer)
-    if (tap?.vias.length) {
-      // pts[0] is the pad and pts[1..m] the vias: each run ends at a via, which changes layer.
-      const m = tap.vias.length
-      const layerAt = (i: number) => (i < m ? tap.runLayers[i]! : rb.layer)
-      const route: SrjTrace["route"] = [{ route_type: "wire", x: pts[0]!.x, y: pts[0]!.y, width: w, layer: layerAt(0) }]
-      tap.vias.forEach((v, i) => {
-        route.push(
-          { route_type: "wire", x: v.x, y: v.y, width: w, layer: layerAt(i) },
-          { route_type: "via", x: v.x, y: v.y, from_layer: layerAt(i), to_layer: layerAt(i + 1), via_diameter: tap.viaD, via_hole_diameter: tap.viaHole },
-          { route_type: "wire", x: v.x, y: v.y, width: w, layer: layerAt(i + 1) },
-        )
+    const vias = laneVias[li]!
+    if (vias.length) {
+      // Each via is a vertex of its own: the run into it is on its from layer, the run out on its to layer.
+      const route: SrjTrace["route"] = []
+      let cur = vias[0]!.from
+      let vi = 0
+      pts.forEach((q, i) => {
+        const v = vias[vi]
+        if (i > 0 && v && dist(q, v.at) < 1e-9) {
+          route.push(
+            { route_type: "wire", x: q.x, y: q.y, width: w, layer: v.from },
+            { route_type: "via", x: q.x, y: q.y, from_layer: v.from, to_layer: v.to, via_diameter: v.d, via_hole_diameter: v.hole },
+            { route_type: "wire", x: q.x, y: q.y, width: w, layer: v.to },
+          )
+          cur = v.to
+          vi++
+        } else route.push({ route_type: "wire", x: q.x, y: q.y, width: w, layer: cur })
       })
-      for (const q of pts.slice(m + 1)) route.push({ route_type: "wire", x: q.x, y: q.y, width: w, layer: rb.layer })
       t.route = route
     }
     traces.push(t)
   })
-  extraTraces.forEach((t, k) => traces.push(toTrace(`${t.name}_guided_extra_${k}`, t.name, t.pts, w, rb.layer)))
+  extraTraces.forEach((t, k) => traces.push(toTrace(`${t.name}_guided_extra_${k}`, t.name, t.pts, w, t.layer)))
 
   const metricSegs = copper.filter((c) => c.role === "lane" || c.role === "stub")
   const metricObstacles = srj.obstacles
@@ -2054,6 +2183,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       uncoupledEnd: uncoupled[i]!.e,
       detour: direct && direct > 1e-9 ? lengths[i]! / direct : 1,
       grouped: groupedShare(x.name, metricSegs, p * 1.5),
+      ...(laneVias[i]!.length ? { vias: laneVias[i]!.map((v) => ({ at: v.at, from: v.from, to: v.to })) } : {}),
     }
   })
   return {
@@ -2075,6 +2205,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       bumps,
       ...(tuning ? { tuning } : {}),
       ...(bendSkew.length ? { bendSkew } : {}),
+      ...(rows.length ? { viaRows: rows.map((r) => ({ at: r.at, from: r.from, to: r.to, rows: r.rows, length: r.length, halfWidth: r.halfWidth, rowPitch: r.rowPitch })) } : {}),
       totalLength: lengths.reduce((a, b) => a + b, 0),
       bends: lanesPts.reduce((a, pts) => a + countBends(pts, 1, arcs.length ? arcChord : undefined), 0),
       longestLine: Math.max(...lengths),
@@ -2171,6 +2302,22 @@ function joinExtras(
     // The next net keeps clear of these.
     for (const l of r.joins) for (let i = 0; i < l.length - 1; i++) all.push({ a: l[i]!, b: l[i + 1]!, width: w, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" })
   }
+  return out
+}
+
+/** removeSlivers, run by run between the points in `keep` (vias), which stay as vertices. */
+function cleanKeeping(pts: Pt[], keep: Pt[]): Pt[] {
+  if (!keep.length) return removeSlivers(pts)
+  const out: Pt[] = []
+  let start = 0
+  const push = (run: Pt[]) => out.push(...(out.length ? run.slice(1) : run))
+  for (const v of keep) {
+    const i = pts.findIndex((q, k) => k > start && dist(q, v) < 1e-9)
+    if (i < 0) continue
+    push(removeSlivers(pts.slice(start, i + 1)))
+    start = i
+  }
+  push(removeSlivers(pts.slice(start)))
   return out
 }
 
@@ -2301,7 +2448,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   const inner = Math.min(rb.clearance, rb.pitch - rb.width) - 1e-6
   const own = new LayerIndex(copper, (c) => [c.layer], (c) => segBox(c.a, c.b, c.width / 2))
   const ownHits: { i: number; k: number; report: () => void }[] = []
-  const ownReach = Math.max(rb.clearance, inner) + 1e-6
+  const ownReach = Math.max(rb.clearance, inner, rb.rules.viaToVia, rb.rules.viaToTrace, rb.rules.viaHoleToViaHole) + 1e-6
   // Wide enough for the fold-back test too, which measures from this segment's edge to the other's centre line.
   copper.forEach((c, i) => {
     for (const k of own.querySegment(c.layer, c.a, c.b, ownReach + c.width)) {
@@ -2321,6 +2468,16 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
       const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
       if (gap < inner)
         ownHits.push({ i, k, report: () => flag(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c)) })
+      else if (c.viaRow || o.viaRow) {
+        // A via row's vias keep the board's via rules from the row's other vias and lanes.
+        const both = c.role === "via" && o.role === "via"
+        const need = both ? rb.rules.viaToVia : rb.rules.viaToTrace
+        const holes = both ? dist(c.a, o.a) - rb.viaHoleDiameter : Infinity
+        if (gap < need - 1e-6)
+          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts ${c.connection} and ${o.connection} ${Math.max(0, gap).toFixed(3)} mm apart; needs ${need} mm`, where(c)) })
+        else if (holes < rb.rules.viaHoleToViaHole - 1e-6)
+          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts the holes of ${c.connection} and ${o.connection} ${holes.toFixed(3)} mm apart; needs ${rb.rules.viaHoleToViaHole} mm`, where(c)) })
+      }
     }
   })
   inOrder(ownHits)

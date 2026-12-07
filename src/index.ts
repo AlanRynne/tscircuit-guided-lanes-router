@@ -6,6 +6,7 @@ import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
 import { resolveStackup } from "./stackup"
+import { addViaLengths } from "./viarow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
@@ -43,6 +44,7 @@ export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
 export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {
@@ -97,6 +99,7 @@ export function solveGuidedLanes(
   }
   const report = solver.getReport()
   if (stackup) report.stackup = stackup
+  addViaLengths(report, stackup)
   let traces = solver.getOutput()
   const handed = report.unguided
   if (handed?.connections.length && autorouter) {

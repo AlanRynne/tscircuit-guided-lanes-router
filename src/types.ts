@@ -118,6 +118,14 @@ export interface SimpleRouteJsonInput {
 
 export type Length = number | string
 
+/**
+ * A guide vertex. `layer` (Phase 3) changes the bundle's copper layer at this vertex: the layer holds from
+ * here until the next vertex that names another, and the bundle's `layer` is its first segment's. Where the
+ * layer changes, every lane drops through a via, in a via row centred on the vertex (src/viarow.ts); the
+ * vertex must sit on a straight of the path.
+ */
+export type GuidedPt = Pt & { layer?: string }
+
 export interface BundleConfig {
   /** Bus to guide, matched against the bus ID (its JSX `name`). Defaults to the only bus in the phase. */
   bus?: string
@@ -127,8 +135,11 @@ export interface BundleConfig {
    * pair's index in the phase. Defaults to the only pair in the phase.
    */
   pair?: string | number
-  /** Centerline in absolute board mm. Defaults to a straight line between the two pad-group centres. */
-  path?: Pt[]
+  /**
+   * Centerline in absolute board mm. Defaults to a straight line between the two pad-group centres. A vertex
+   * may carry `layer` to change the bundle's layer there, through a via row (see GuidedPt).
+   */
+  path?: GuidedPt[]
   layer?: string
   /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. Left unset, the guides planner retries wider (14, 20, 30 mm) on TREE_NO_ROUTE before falling back to search; set explicitly, it is never widened. */
   maxUncoupled?: Length
@@ -185,7 +196,7 @@ export interface BundleConfig {
    * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
    * and a branch's lanes merge into its parent as one group, at exact pitch.
    */
-  branches?: Pt[][]
+  branches?: GuidedPt[][]
   /**
    * Taps only. "auto" (or options): the router finds the tree itself. `path` and `branches` become
    * guides, cheaper to follow but not binding; the bundle still ends at the path's last point, arriving
@@ -382,6 +393,26 @@ export interface LaneReport {
   detour: number
   /** Share (0..1) of this line's length run within 1.5 pitch of another line of the bundle. */
   grouped: number
+  /** The vias on this line, in order from its start pad (tap vias and via rows), with the layers each joins. */
+  vias?: { at: Pt; from: string; to: string }[]
+  /** With a stackup: the vias' barrel length summed (mm), from the stackup (src/stackup.ts). Not in `length`, which is planar as tscircuit's DRC measures it. */
+  viaLength?: number
+}
+
+/** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
+export interface ViaRowReport {
+  /** The layer-change vertex the row is centred on. */
+  at: Pt
+  from: string
+  to: string
+  /** 1, or 2–3 staggered rows. */
+  rows: 1 | 2 | 3
+  /** Path length the row takes (fan-out, rows, fan-in), mm. */
+  length: number
+  /** The bundle's half width across the row (copper edge from the centreline), mm. */
+  halfWidth: number
+  /** Lane pitch inside the row: wider than the bundle's when the row fans out. */
+  rowPitch: number
 }
 
 export interface BundleReport {
@@ -431,6 +462,10 @@ export interface BundleReport {
   fit?: { slack?: number; at?: string; skipped?: string }
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
+  /** Where the bundle changes layer: one via row per change, in order along the path. */
+  viaRows?: ViaRowReport[]
+  /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
+  skewWithVias?: number
 }
 
 export interface RelaxReport {
