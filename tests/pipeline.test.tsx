@@ -5,6 +5,7 @@ import {
   GuidedLanesError,
   guidedLanes,
   identityRelax,
+  relaxTree,
   solveGuidedLanes,
   type BundleConfig,
   type GuidedLanesReport,
@@ -159,7 +160,8 @@ describe("relax pipeline", () => {
     expect(seen!.obstacles.map((o) => [o.net, o.clearance])).toEqual([[["OTHER"], 0.15]])
     expect(seen!.guide).toMatchObject({ stiffness: 0.5 })
     expect(seen!).toMatchObject({ geometry: "45", maxIterations: 50, boardEdge: 0.2 })
-    expect(seen!.minSegment).toBeCloseTo(0.3, 9)
+    // No straight shorter than stage 1's corner cut: the innermost lane keeps 0.3 mm after two 45° turns.
+    expect(seen!.minSegment).toBeCloseTo(2 * Math.tan(Math.PI / 8) * 0.9 + 0.3, 9)
   })
 
   test("tune runs between relax and recheck, on the relaxed config", () => {
@@ -242,8 +244,24 @@ describe("relax pipeline on every fixture", () => {
   }
 })
 
+describe("tap trees", () => {
+  test("MATRIX: the points lines tap in at are held, and the keyboard's trunk relaxes", async () => {
+    const f = allFixtures.find((x) => x.id === "MATRIX")!
+    const { srj, declarations, circuit } = await capture(f)
+    const pins: Pt[][] = []
+    const spy: RelaxFn = (input) => (pins.push(input.pinned), relaxTree(input))
+    const off = solveGuidedLanes(srj, { bundles: f.bundles, circuit }, declarations).report.bundles[0]!
+    const on = solveGuidedLanes(srj, { bundles: f.bundles, circuit, relax: true, pipeline: { relax: spy } }, declarations).report.bundles[0]!
+    expect(on.relax).toMatchObject({ kept: "relaxed", backedOff: false })
+    expect(on.relax!.tapsHeld).toBeGreaterThan(0)
+    expect(on.totalLength).toBeLessThan(off.totalLength - 20)
+    // The relaxer got the two path ends and every held tap point as pins.
+    expect(pins[0]!.length).toBe(2 + on.relax!.tapsHeld!)
+  })
+})
+
 describe("relaxed routes pass tscircuit's DRC", () => {
-  for (const id of ["G4", "G5", "D2", "D4"])
+  for (const id of ["G4", "G5", "D2", "D4", "MATRIX"])
     test(`${id} with relax on (relaxTree): relaxed, no routing errors, DRC 0`, async () => {
       const f = allFixtures.find((x) => x.id === id)!
       let report: GuidedLanesReport | undefined
