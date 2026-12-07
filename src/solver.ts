@@ -3,12 +3,37 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
+import { routedLengths } from "./measure"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
-import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+
+/** Everything the solver takes: the routing data, the bundles, and the phase's options. */
+export interface GuidedLanesSolverParams {
+  srj: SimpleRouteJsonInput
+  bundles: BundleConfig[]
+  unguided?: "error" | "pass"
+  checkFit?: boolean
+  relax?: RelaxConfig
+  pipeline?: PipelineOptions
+  stackup?: Stackup
+  negotiate?: boolean
+  maxParallel?: CrosstalkConfig
+}
+
+/** The phase options of a guidedLanes() config, as the solver takes them. */
+export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup): Omit<GuidedLanesSolverParams, "srj" | "bundles"> => ({
+  unguided: config.unguided,
+  checkFit: config.checkFit,
+  relax: config.relax,
+  pipeline: config.pipeline,
+  stackup,
+  negotiate: config.negotiate,
+  maxParallel: config.maxParallel,
+})
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -43,9 +68,11 @@ export class GuidedLanesSolver extends BaseSolver {
   /** With `negotiate` on: per bundle (by index), what negotiation did. */
   negotiation: NegotiationReport[] = []
   private next = 0
+  private readonly params: GuidedLanesSolverParams
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup; negotiate?: boolean; maxParallel?: CrosstalkConfig }) {
+  constructor(params: GuidedLanesSolverParams) {
     super()
+    this.params = params
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
     this.bundles = params.bundles
@@ -60,7 +87,7 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   override getConstructorParams() {
-    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit, relax: this.relax, pipeline: this.pipeline, stackup: this.stackup, negotiate: this.negotiate, maxParallel: this.maxParallel }] as any
+    return [this.params] as any
   }
 
   override _setup() {
@@ -152,15 +179,7 @@ export class GuidedLanesSolver extends BaseSolver {
    * routed after this phase can't be measured yet, and is noted in the report.
    */
   private checkLengthMatch() {
-    const lengths = new Map<string, number>()
-    for (const t of this.srj.traces ?? []) {
-      const w = t.route.filter((r) => r.route_type === "wire") as { x: number; y: number }[]
-      let len = 0
-      for (let i = 1; i < w.length; i++) len += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
-      const name = t.connection_name ?? t.pcb_trace_id
-      lengths.set(name, (lengths.get(name) ?? 0) + len)
-    }
-    for (const r of this.routed) for (const l of r.report.lanes) lengths.set(l.connection, l.length)
+    const lengths = routedLengths(this.srj, this.routed.map((r) => r.report))
     for (const r of this.routed) {
       if (r.report.kind !== "bus") continue
       const bus = (this.srj.buses ?? []).find((b) => b.busId === r.report.bundle || b.name === r.report.bundle)
@@ -267,20 +286,6 @@ export class GuidedLanesSolver extends BaseSolver {
       title: "guided-lanes",
     }
   }
-}
-
-/** Lengths of every connection routed so far: earlier phases' traces, then this phase's lanes. */
-function routedLengths(srj: SimpleRouteJsonInput, bundles: BundleReport[]): Map<string, number> {
-  const lengths = new Map<string, number>()
-  for (const t of srj.traces ?? []) {
-    const w = t.route.filter((r) => r.route_type === "wire") as { x: number; y: number }[]
-    let len = 0
-    for (let i = 1; i < w.length; i++) len += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
-    const name = t.connection_name ?? t.pcb_trace_id
-    lengths.set(name, (lengths.get(name) ?? 0) + len)
-  }
-  for (const b of bundles) for (const l of b.lanes) lengths.set(l.connection, l.length)
-  return lengths
 }
 
 /**
