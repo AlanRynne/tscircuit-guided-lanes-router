@@ -221,6 +221,20 @@ guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }]
 
 [SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`.
 
+## Bundles that meet (negotiation, Phase 4)
+
+Every bundle in a phase routes together, not one by one in the order you list them (`src/negotiate.ts`):
+
+- **A fixed order.** Bundles route costliest first (lines × pad-to-pad length, then by name), so listing them in another order gives the same route. Every fixture with two bundles or more is tested both ways round.
+- **Shove.** When a bundle can't route because of one already routed, the cheaper of the two has its guide shoved sideways: each straight of the guide that comes within the lanes' half width plus clearance of the other bundle's lanes moves square to itself, away from them, and its neighbours keep their directions. The path's ends never move. The shoved bundle then runs the whole pipeline again (stage 1, relax, recheck), so a shoved route passes every check an unshoved one does.
+- **Local shove.** In a tap bundle, a line whose lane runs into a pad first tries tapping another straight of the guide, nearest first, before any bundle is shoved.
+- **Rip-up.** If neither shove routes, the failing bundle routes without the other one, and the other routes again around it (a planned tree replans; a drawn guide may in turn negotiate).
+- **Bounded, never worse.** Negotiation takes at most 3 actions per bundle. A failure no other bundle causes isn't negotiated. If negotiation can't route every bundle, the phase routes in config order as it did before, with that order's error, so it never routes fewer lines or has more errors.
+
+`report.bundles[i].negotiation` gives `shoves`, `ripUps` and `tapShoves` for each bundle, `notes` on what each did, and `fallback` when the phase was routed in config order instead. `negotiate: false`, at the top level, routes in config order with each earlier bundle a fixed obstacle, as before.
+
+[NEG1](examples/NEG1.circuit.tsx) has a bus whose guide dips too close to a wider one. Routed in config order with the wide bus first, the dip runs into it; negotiated, the dip is shoved off and the bus then relaxes straight, in either order. [NEG2](examples/NEG2.circuit.tsx) has two buses turning one corner, which used to route differently depending on which was listed first.
+
 ## Relaxing the guide (Phase 2)
 
 Relaxing is on by default (`relax: false`, top level or per bundle, turns it off). Each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
@@ -365,6 +379,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 | `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
+| `negotiate` | `true` | Top level: route bundles in a fixed order whatever order they're listed in, and shove or rip up where they meet ([Bundles that meet](#bundles-that-meet-negotiation-phase-4)). `false`: config order, each earlier bundle a fixed obstacle |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
