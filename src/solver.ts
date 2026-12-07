@@ -6,8 +6,9 @@ import { checkFit, fitError, type FitResult } from "./fit"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
+import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
-import type { BundleConfig, BundleReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -34,13 +35,16 @@ export class GuidedLanesSolver extends BaseSolver {
   readonly pipeline: PipelineOptions
   /** The phase's stackup, when known (the planners' via cost counts the barrel). */
   readonly stackup?: Stackup
+  /** The phase's crosstalk budget between bundles, and its result once every bundle is routed. */
+  readonly maxParallel?: CrosstalkConfig
+  crosstalk?: CrosstalkReport
   /** Negotiate between bundles (default true); false routes them in config order, one per step. */
   readonly negotiate: boolean
   /** With `negotiate` on: per bundle (by index), what negotiation did. */
   negotiation: NegotiationReport[] = []
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup; negotiate?: boolean }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup; negotiate?: boolean; maxParallel?: CrosstalkConfig }) {
     super()
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
@@ -50,12 +54,13 @@ export class GuidedLanesSolver extends BaseSolver {
     this.relax = params.relax
     this.pipeline = params.pipeline ?? {}
     this.stackup = params.stackup
+    this.maxParallel = params.maxParallel
     this.negotiate = params.negotiate ?? true
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit, relax: this.relax, pipeline: this.pipeline, stackup: this.stackup, negotiate: this.negotiate }] as any
+    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit, relax: this.relax, pipeline: this.pipeline, stackup: this.stackup, negotiate: this.negotiate, maxParallel: this.maxParallel }] as any
   }
 
   override _setup() {
@@ -91,6 +96,7 @@ export class GuidedLanesSolver extends BaseSolver {
     if (this.next >= this.bundles.length) {
       try {
         this.checkLengthMatch()
+        this.checkSignalIntegrity()
       } catch (err) {
         return this.abort(err instanceof Error ? err : new Error(String(err)))
       }
@@ -176,6 +182,28 @@ export class GuidedLanesSolver extends BaseSolver {
     }
   }
 
+  /**
+   * Phase 4 P's checks once every bundle is routed (src/guard.ts): reference-plane gaps under each bundle's lanes
+   * (a warning), and the crosstalk budget between bundles (a warning, or CROSSTALK_EXCEEDED with `strict`).
+   */
+  private checkSignalIntegrity() {
+    for (const r of this.routed) {
+      const plane = referencePlaneCheck(this.srj, r.report, r.copper)
+      if (!plane) continue
+      r.report.referencePlane = plane
+      for (const g of plane.gaps)
+        r.report.warnings.push(`lane ${g.connection} crosses a gap in its reference plane (${g.plane}) for ${g.length.toFixed(2)} mm from (${g.from.x.toFixed(2)}, ${g.from.y.toFixed(2)})`)
+    }
+    if (!this.maxParallel) return
+    const ct = crosstalkCheck(this.routed, this.maxParallel)
+    this.crosstalk = ct
+    if (ct.pass) return
+    const worst = ct.over[0]!
+    const detail = `lanes ${worst.a} (${worst.bundles[0]}) and ${worst.b} (${worst.bundles[1]}) run ${worst.length.toFixed(2)} mm side by side within ${ct.spacing} mm (closest ${worst.minGap.toFixed(3)} mm), over the ${ct.length} mm maxParallel${ct.over.length > 1 ? `; ${ct.over.length - 1} more pair(s) over it` : ""}`
+    if (ct.strict) throw new GuidedLanesError("CROSSTALK_EXCEEDED", worst.bundles[0], detail, `(${worst.at.x.toFixed(2)}, ${worst.at.y.toFixed(2)})`)
+    for (const r of this.routed) if (ct.over.some((o) => o.bundles.includes(r.report.bundle))) r.report.warnings.push(`crosstalk: ${detail}`)
+  }
+
   private finish() {
     this.progress = 1
     this.solved = true
@@ -203,6 +231,7 @@ export class GuidedLanesSolver extends BaseSolver {
       }),
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
+    if (this.crosstalk) report.crosstalk = this.crosstalk
     const groups = matchGroups(this.srj, report.bundles)
     if (groups.length) report.matchGroups = groups
     return report
