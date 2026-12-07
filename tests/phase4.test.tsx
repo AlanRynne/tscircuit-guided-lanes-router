@@ -84,6 +84,15 @@ describe("the Phase 4 gate boards", () => {
     ])
   })
 
+  // A pair leaves pads wider than its pitch straight, then each line jogs in at 45°. At 0.65 mm pads that jog is
+  // shorter than the minimum segment, which a pair's fan-in may be (it was SEGMENT_TOO_SHORT before).
+  test("USB-ETH-4L with every pair's pads at 0.65 mm: the pairs neck in to their solved pitch, DRC 0", async () => {
+    const r = await render(usbEthBoardWith({ padPitch: 0.65 }), usbEthFixture.bundles)
+    expect(r.errors).toEqual([])
+    expect(r.routed).toBe(6)
+    expect(r.drc).toEqual([])
+  })
+
   // As gated, the pairs write no width or gap: both come from the stackup. USB's 90 Ω solves at gap = width;
   // Ethernet's 100 Ω would need 0.144 mm at gap = width, under the board's 0.15 mm minimum, so those pairs take
   // the minimum width and the gap that gives 100 Ω with it.

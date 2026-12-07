@@ -3,6 +3,7 @@ export const ERROR_CODES = {
   UNGUIDED_CONNECTION: 'Give the connection a bundle, set unguided: "pass" to hand it to the default autorouter, or move it out of this phase',
   UNSUPPORTED_ANGLE: "Adjust the path points",
   LANE_ORDER_MISMATCH: "Reorder pins or rotate a part",
+  SWAP_NO_ROOM: "Give the line a longer straight after its last tap (or the trunk one before its end), wire the far end in the order the router suggests (suggestPinOrder), or move the swaps with swaps.place",
   MULTI_DROP_NET: "Declare the lane's link as its own trace; leave the rest of the net to the autorouter",
   SEGMENT_TOO_SHORT: "Raise cornerLength (cornerRadius with arc corners) or space the path points",
   AMBIGUOUS_PAD_EXIT: 'Use entry: "fanout"',

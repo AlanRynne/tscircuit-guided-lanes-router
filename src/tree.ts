@@ -300,10 +300,14 @@ class Heap {
   peek() {
     return this.c[0]!
   }
-  pop(): [number, number] {
+  /** The cost of the entry `pop` last took. */
+  popped = 0
+  /** Take the cheapest entry: returns its id, its cost is `popped` (no tuple per pop: this is the search's hot path). */
+  pop(): number {
     const c = this.c
     const ids = this.i
-    const top: [number, number] = [c[0]!, ids[0]!]
+    this.popped = c[0]!
+    const top = ids[0]!
     const lc = c.pop()!
     const li = ids.pop()!
     const n = c.length
@@ -388,6 +392,31 @@ function gridFor(P: TreeProblem) {
   gridCache.set(P.starts, { P, grid })
   return grid
 }
+
+/**
+ * One line's search (routeSized) depends only on the problem, the tree as it stands (the lines placed),
+ * the line, the corner and run sizing, whether the order is enforced and the joins stage 1 refused for
+ * that line. Builds from different seeds, and the rounds that reroute an unchanged tree, repeat many of
+ * the same searches: each is remembered per grid, per problem (bar the fields only the build order and
+ * the final check read) and per corner sizing mode, and replayed, result and rejection counts alike.
+ */
+interface SearchResult {
+  line?: Line
+  rejected: { order: number; tap: number; tree: number }
+}
+/** TreeProblem fields a single search never reads: problems that differ only in these share searches. */
+const BUILD_ONLY = new Set<string>(["seed", "nearestFirst", "thorough", "rounds", "branchRounds", "validate"])
+const searchMemos = new WeakMap<object, { P: TreeProblem; perChain: boolean; memo: Map<string, SearchResult> }[]>()
+function searchMemo(grid: object, P: TreeProblem, perChain: boolean) {
+  let list = searchMemos.get(grid)
+  if (!list) searchMemos.set(grid, (list = []))
+  const same = (a: TreeProblem, b: TreeProblem) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => BUILD_ONLY.has(k) || (a as any)[k] === (b as any)[k])
+  let hit = list.find((e) => e.perChain === perChain && same(e.P, P))
+  if (!hit) list.push((hit = { P, perChain, memo: new Map() }))
+  return hit.memo
+}
+const copyLine = (L: Line): Line => ({ ...L, leg: [...L.leg], nodes: [...L.nodes] })
 
 interface Site {
   pos: Pt
@@ -557,6 +586,16 @@ function buildGrid(P: TreeProblem) {
     }
 
   // Starts: each pad on the grid, and how far it can run out square in each direction.
+  // Each obstacle's and copper segment's bounding box: one farther from an exit than a line's clearance
+  // (with a margin far above rounding) can't stop it, so only the rest get the exact distance.
+  const obBox = P.obstacles.map((o) => {
+    const r = Math.hypot(o.width, o.height) / 2
+    return { minX: o.center.x - r, maxX: o.center.x + r, minY: o.center.y - r, maxY: o.center.y + r }
+  })
+  const cuBox = P.copper.map((c) => ({ minX: Math.min(c.a.x, c.b.x) - c.half, maxX: Math.max(c.a.x, c.b.x) + c.half, minY: Math.min(c.a.y, c.b.y) - c.half, maxY: Math.max(c.a.y, c.b.y) + c.half }))
+  const reach = w / 2 + clr + 1e-3
+  const farFrom = (b: { minX: number; maxX: number; minY: number; maxY: number }, a: Pt, q: Pt) =>
+    b.minX - Math.max(a.x, q.x) > reach || Math.min(a.x, q.x) - b.maxX > reach || b.minY - Math.max(a.y, q.y) > reach || Math.min(a.y, q.y) - b.maxY > reach
   const legFreeFrom = (s: TreeStart, home: number, at: Pt, half: (e: Pt) => number) => {
     const lb = 1 << layerOf(home)
     return [0, 1, 2, 3].map((d) => {
@@ -568,8 +607,8 @@ function buildGrid(P: TreeProblem) {
         const t = dist(q, at)
         if (t > P.maxLeg + hw(N) + 1e-9) break
         const ok =
-          P.obstacles.every((o, oi) => s.own.has(oi) || !(obMask(oi) & lb) || segShapeDist(a, q, o) - w / 2 >= clr - 1e-9) &&
-          P.copper.every((c, ci) => !(cuMask(ci) & lb) || segSegDist(a, q, c.a, c.b) - c.half - w / 2 >= clr - 1e-9)
+          P.obstacles.every((o, oi) => s.own.has(oi) || !(obMask(oi) & lb) || farFrom(obBox[oi]!, a, q) || segShapeDist(a, q, o) - w / 2 >= clr - 1e-9) &&
+          P.copper.every((c, ci) => !(cuMask(ci) & lb) || farFrom(cuBox[ci]!, a, q) || segSegDist(a, q, c.a, c.b) - c.half - w / 2 >= clr - 1e-9)
         if (!ok) break
         free = t
       }
@@ -622,7 +661,17 @@ function buildGrid(P: TreeProblem) {
       }
   }
 
-  return { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag, maxSkip }
+  // Each node's neighbour and the step's length per heading, tabled: the search walks them millions of times.
+  const nbTable = new Int32Array(n * 8)
+  const stepLen = new Float64Array(n * 8)
+  for (let id = 0; id < n; id++)
+    for (let d = 0; d < 8; d++) {
+      const j = nb(id, d)
+      nbTable[id * 8 + d] = j
+      stepLen[id * 8 + d] = j < 0 ? 0 : edgeLen(id, j)
+    }
+  const nbFast = (id: number, d: number) => nbTable[id * 8 + d]!
+  return { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos, nodeAt, nb: nbFast, edgeLen, stepLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag, maxSkip }
 }
 
 function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
@@ -633,7 +682,9 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const mc = (n: number) => fa(n + 1) - fa(n)
   const hw = (n: number) => (Math.max(1, n) - 1) * p / 2 + w / 2
 
-  const { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos: pos0, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag } = gridFor(P)
+  const grid = gridFor(P)
+  const { endD, tailStart, xs, ys, nx, ny, n, cells, NL, at, layerOf, cellOf, twin, pos: pos0, nodeAt, nb, edgeLen, headingOf, room, inEndZone, guideFac, sites, nearPad, diag, stepLen } = grid
+  const memo = searchMemo(grid, P, perChain)
   const LY = P.layers
   /** A node's point; with layers, carrying the node's layer (the layer of the segment it starts). */
   const pos = LY ? (id: number): GuidedPt => ({ ...pos0(id), layer: LY.names[layerOf(id)]! }) : pos0
@@ -666,8 +717,33 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   }
   pinned[root] = 1
   /** Every node on the tree. */
-  const treeSet = new Set<number>([root])
-  for (let id = tailNode; id !== root; id = next[id]!) treeSet.add(id)
+  // A list with each member's index (swap-remove): cheaper than a Set on the planner's hot path. Its order
+  // is never read (rebuild sorts it).
+  const treeList: number[] = []
+  const treeIdx = new Int32Array(n).fill(-1)
+  const treeAdd = (id: number) => {
+    if (treeIdx[id]! >= 0) return
+    treeIdx[id] = treeList.push(id) - 1
+  }
+  const treeDelete = (id: number) => {
+    const i = treeIdx[id]!
+    if (i < 0) return
+    const last = treeList.pop()!
+    if (last !== id) {
+      treeList[i] = last
+      treeIdx[last] = i
+    }
+    treeIdx[id] = -1
+  }
+  treeAdd(root)
+  for (let id = tailNode; id !== root; id = next[id]!) treeAdd(id)
+  /**
+   * Each tree node's children, in the order they joined the tree, kept as lines are added and removed
+   * so `chains` needn't regroup the whole tree on every evaluation.
+   */
+  const children: (number[] | undefined)[] = new Array(n)
+  const childOf = (id: number) => (children[next[id]!] ??= []).push(id)
+  for (let id = tailNode; id !== root; id = next[id]!) childOf(id)
   const inTree = (id: number) => id === root || next[id]! >= 0
   const outDir = (id: number) => {
     if (id === root) return endD
@@ -761,6 +837,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   }
   /** Whether the step from node a to node b crosses the tree or an exit between nodes. */
   const crossesTree = (a: number, b: number, isDiag: boolean) => {
+    if (!isDiag && !skipSegs.segs.length) return false
     const ax = a % nx
     const ay = cy(a)
     const bx = b % nx
@@ -790,14 +867,19 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const viaNode = new Uint8Array(LY ? n : 0)
   const viaMarked: number[] = []
 
+  /** Bumped on every add and remove: the views below are rebuilt only when the tree changed since. */
+  let version = 0
+  let builtAt = -1
   const rebuild = () => {
+    if (builtAt === version) return
+    builtAt = version
     for (const id of treeNodes) {
       bend[id] = 0
       tapAt[id] = 0
     }
     band.fill(OPEN)
     blocked.fill(0)
-    treeNodes = [...treeSet].sort((a, b) => a - b)
+    treeNodes = treeList.slice().sort((a, b) => a - b)
     kids.clear()
     for (const id of treeNodes) if (id !== root) (kids.get(next[id]!) ?? kids.set(next[id]!, []).get(next[id]!)!).push(id)
     // A via edge (the same cell on another layer) is no straight-on child: the row is a bend of its own
@@ -1026,24 +1108,31 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   }
 
   const add = (L: Line) => {
+    version++
     for (let i = 0; i < L.nodes.length; i++) {
       const id = L.nodes[i]!
       if (i < L.nodes.length - 1 && !inTree(id)) {
         next[id] = L.nodes[i + 1]!
         // A via keeps the run's heading (the row sits on a straight).
         head[id] = isVia(id, next[id]!) ? head[L.nodes[i - 1]!]! : headingOf(id, next[id]!)
-        treeSet.add(id)
+        treeAdd(id)
+        childOf(id)
       }
       flow[id] = flow[id]! + 1
     }
     lines[L.start] = L
   }
   const remove = (L: Line) => {
+    version++
     for (const id of L.nodes) flow[id] = flow[id]! - 1
     for (const id of L.nodes)
       if (flow[id] === 0 && !pinned[id]) {
+        if (next[id]! >= 0) {
+          const sib = children[next[id]!]!
+          sib.splice(sib.indexOf(id), 1)
+        }
         next[id] = -1
-        treeSet.delete(id)
+        treeDelete(id)
       }
     lines[L.start] = undefined
   }
@@ -1070,14 +1159,12 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
    * every other child starts a branch that ends on its parent.
    */
   const chains = () => {
-    const ks = new Map<number, number[]>()
-    for (const id of treeSet) if (id !== root) (ks.get(next[id]!) ?? ks.set(next[id]!, []).get(next[id]!)!).push(id)
     const chainFrom = (top: number) => {
       const pts = [top]
       const others: number[] = []
       for (let cur = top; ; ) {
-        const kk = ks.get(cur) ?? []
-        if (!kk.length) break
+        const kk = children[cur]
+        if (!kk || !kk.length) break
         const main = kk.find((c) => outDir(c) === outDir(cur)) ?? kk.reduce((m, c) => (flow[c]! > flow[m]! || (flow[c] === flow[m] && c < m) ? c : m))
         for (const c of kk) if (c !== main) others.push(c)
         pts.push(main)
@@ -1196,7 +1283,33 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   }
   const routeSized = (si: number): Line | undefined => {
     if (enforce && --budget < 0) throw new TreePlanError(P.starts[si]!.key, "ran out of reroutes fitting the tree to the pins", "order")
+    const key = `${si}|${enforce ? 1 : 0}|${cornerLanes}|${runFor}|${[...refused[si]!].sort().join(";")}|${lines.map((L) => (L ? `${L.site},${L.e},${L.nodes.join(",")}/${L.leg.join(",")}` : "")).join("|")}`
+    const seen = memo.get(key)
+    if (seen) {
+      Object.assign(rejected, seen.rejected)
+      return seen.line && copyLine(seen.line)
+    }
+    const line = search(si)
+    memo.set(key, { line: line && copyLine(line), rejected: { ...rejected } })
+    return line
+  }
+  /** fits(z, 1)'s bound, computed once (the same expression, so the same value). */
+  const room1 = hw(1) + clr - 1e-9
+  /**
+   * Per node, the headings a single line may step onto it with: its band, or none where it is blocked, in
+   * the end zone or too tight for one line. Folded into one byte per search (the search's hot check).
+   */
+  const pass = new Uint8Array(n)
+  let passAt = -1
+  /** 45° runs: stepOK's answers for the tree as rebuilt, per node and heading (0 unknown, 1 ok, 2 not). */
+  const stepCache = new Uint8Array(diag ? n * 8 : 0)
+  const search = (si: number): Line | undefined => {
     rebuild()
+    if (passAt !== version) {
+      passAt = version
+      for (let z = 0; z < n; z++) pass[z] = blocked[z] || inEndZone[z] || !(room[z]! >= room1) ? 0 : band[z]!
+      stepCache.fill(0)
+    }
     // Trunk-only layer changes: only a line placed alone (it makes the trunk) may take a via row.
     viaOK = !LY?.trunkOnly || lines.every((L, i) => !L || i === si)
     rejected.order = rejected.tap = rejected.tree = 0
@@ -1237,7 +1350,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     }
     const settleUpTo = (g: number) => {
       while (!found && cands.size && cands.peek() <= g + 1e-9) {
-        const [cost, k] = cands.pop()
+        const k = cands.pop()
+        const cost = cands.popped
         const { L, key } = pending[k]!
         if (outOfOrder.has(key)) {
           rejected.order++
@@ -1313,13 +1427,22 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         offer(cost + P.bendCost + follow[z]!, state, d, z)
       }
     }
-    const free = (z: number, d: number) => !blocked[z] && !inEndZone[z] && (band[z]! & bit(d)) !== 0 && fits(z, 1)
+    const free = (z: number, d: number) => (pass[z]! & (1 << d)) !== 0
     /**
      * 45° runs: a step mustn't cross the tree or an exit between nodes, and a diagonal step longer than
      * a cell needs the room its middle lacks.
      */
     const stepOK = (x: number, z: number, d: number) => {
       if (!diag) return true
+      // z is always x's neighbour along d: the answer depends on (x, d) and the tree as rebuilt.
+      const k = x * 8 + d
+      const known = stepCache[k]!
+      if (known) return known === 1
+      const ok = stepCheck(x, z, d)
+      stepCache[k] = ok ? 1 : 2
+      return ok
+    }
+    const stepCheck = (x: number, z: number, d: number) => {
       if (d >= 4) {
         if (NL === 1 ? nearPad[x] || nearPad[z] : nearPad[cellOf(x)] || nearPad[cellOf(z)]) return false
         const extra = edgeLen(x, z) / 2 - h * Math.SQRT1_2
@@ -1347,7 +1470,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         const z = nb(x, d)
         if (z < 0) return
         if (!stepOK(x, z, d)) return
-        const L = edgeLen(x, z)
+        const L = stepLen[x * 8 + d]!
         cost += L * guideFac[x * 8 + d]!
         run += L
         if (inTree(z)) {
@@ -1454,12 +1577,14 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     })
 
     while (heap.size) {
-      const [g, st] = heap.pop()
+      const st = heap.pop()
+      const g = heap.popped
       if (g > best[st]! + 1e-12) continue
       settleUpTo(g)
       if (found) break
-      const hd = Math.floor(st / S) % 8
-      const id = Math.floor(st / S / 8)
+      // States are small non-negative integers: integer division is exact.
+      const hd = ((st / S) | 0) % 8
+      const id = (st / S / 8) | 0
       for (let d = 0; d < (diag ? 8 : 4); d++) {
         // Turns of 45° (with 45° runs) and 90°; nothing sharper.
         if (turnOf(d, hd) > 2) continue
@@ -1469,7 +1594,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         }
         const z = nb(id, d)
         if (z < 0 || !stepOK(id, z, d)) continue
-        const cost = g + edgeLen(id, z) * guideFac[id * 8 + d]!
+        const cost = g + stepLen[id * 8 + d]! * guideFac[id * 8 + d]!
         if (inTree(z)) join(cost, st, d, z)
         else if (free(z, d)) relax(sid(z, d, 1), cost, st)
       }

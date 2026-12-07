@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
-import { guidedLanes, nameTraces, suggestPinOrder, type GuidedLanesConfig } from "../src"
+import { guidedLanes, nameTraces, suggestPinOrder, type BundleConfig, type GuidedLanesConfig } from "../src"
 import { KEYPAD_SUGGESTED } from "../examples/keypad"
 
 // A keypad: 2 rows x 4 switches (one signal pad each), wired to an 8-pin header on the right along a
@@ -8,13 +8,13 @@ import { KEYPAD_SUGGESTED } from "../examples/keypad"
 const keys = [0, 1, 2, 3].flatMap((c) => [0, 1].map((r) => ({ name: `SW${r * 4 + c + 1}`, x: -30 + c * 14, y: r === 0 ? 10 : -10 })))
 const PLAIN = keys.map((k) => k.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 
-const keypad = (order: string[], extra: Partial<GuidedLanesConfig> = {}) => (
+const keypad = (order: string[], extra: Partial<GuidedLanesConfig> = {}, bundle: Partial<BundleConfig> = {}) => (
   <board width="90mm" height="40mm">
     <autoroutingphase
       name="keys"
       phaseIndex={1}
       algorithmFn={guidedLanes({
-        bundles: [{ bus: "KEYS", entry: "taps", tree: "auto", path: [{ x: -36, y: 0 }, { x: 26, y: 0 }], maxUncoupled: "12mm", pcbTraceSpacing: "0.5mm" }],
+        bundles: [{ bus: "KEYS", entry: "taps", tree: "auto", path: [{ x: -36, y: 0 }, { x: 26, y: 0 }], maxUncoupled: "12mm", pcbTraceSpacing: "0.5mm", ...bundle }],
         ...extra,
       })}
     />
@@ -37,9 +37,9 @@ async function render(el: (circuit: RootCircuit) => any) {
   return { cj, errors: cj.filter((e) => e.type === "pcb_autorouting_error").map((e) => String(e.message)), traces: cj.filter((e) => e.type === "pcb_trace") }
 }
 
-describe("LANE_ORDER_MISMATCH names the traces and says how to wire the far end", () => {
+describe("LANE_ORDER_MISMATCH (swaps: \"off\") names the traces and says how to wire the far end", () => {
   test("with the circuit passed, the message uses the trace names and gives the wiring pin by pin", async () => {
-    const { errors } = await render((circuit) => keypad(PLAIN, { circuit }))
+    const { errors } = await render((circuit) => keypad(PLAIN, { circuit }, { swaps: "off" }))
     expect(errors.length).toBe(1)
     const msg = errors[0]!
     expect(msg).toStartWith('LANE_ORDER_MISMATCH in bundle "KEYS": lane order at the start (L_SW')
@@ -48,9 +48,23 @@ describe("LANE_ORDER_MISMATCH names the traces and says how to wire the far end"
   }, 30_000)
 
   test("without it, the ids (which nameTraces maps back) and the same wiring", async () => {
-    const { cj, errors } = await render(() => keypad(PLAIN))
+    const { cj, errors } = await render(() => keypad(PLAIN, {}, { swaps: "off" }))
     expect(errors[0]).toMatch(/wire the far end as pin1: source_trace_\d+, pin2: source_trace_\d+/)
     expect(nameTraces(errors[0]!, cj)).toContain("wire the far end as pin1: L_SW4, pin2: L_SW3,")
+  }, 30_000)
+})
+
+describe("lane swaps (the default)", () => {
+  test("the same plain wiring routes: the planner plans the cheapest tree and the lanes swap into the header's order", async () => {
+    let report: any
+    const circuit = new RootCircuit()
+    const board = keypad(PLAIN, { onReport: (r) => (report = r) })
+    circuit.add(board)
+    await circuit.renderUntilSettled()
+    const cj = circuit.getCircuitJson() as any[]
+    expect(cj.filter((e) => e.type === "pcb_autorouting_error")).toEqual([])
+    expect(report.bundles[0].swaps.length).toBeGreaterThan(0)
+    expect(cj.filter((e) => e.type === "pcb_trace").length).toBe(8)
   }, 30_000)
 })
 

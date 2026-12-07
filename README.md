@@ -59,7 +59,7 @@ const { order, wiring } = await suggestPinOrder(board, "KEYS")   // board: your 
 
 Wire each pin to its connection (`order` is the same names, pin by pin) and route. It renders the board once with tscircuit (`@tscircuit/core` is loaded only then) and plans the bundle with `pins: "free"`.
 
-If the pins are fixed and the order doesn't fit, you get `LANE_ORDER_MISMATCH` with the wiring that would: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
+If the pins are fixed and the order doesn't fit, lanes swap on the other layer ([Lane swaps](#lane-swaps)), so any wiring routes; the suggested wiring needs no swaps and no vias. With `swaps: "off"` you get `LANE_ORDER_MISMATCH` with the wiring that would fit instead: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
 
 ```tsx
 const circuit = new RootCircuit()
@@ -67,6 +67,28 @@ const circuit = new RootCircuit()
 ```
 
 or map a message yourself with `nameTraces(message, circuit.getCircuitJson())`.
+
+### Lane swaps
+
+When the far end is wired in another order than the lanes arrive in, the router swaps lanes (`swaps: "auto"`, the default) instead of refusing:
+
+- A **swap block** sits on a straight of a line. In each section the lanes split into two sets that each keep their order; one set drops through vias, crosses under the other on the swap layer, and rises again. Any order takes at most ⌈log₂ r⌉ sections, where r is the number of rising runs in the order (an adjacent swap: 1 section, 2 vias; any two lanes: 2 sections, 4 vias; 8 lanes reversed: 3 sections, 16 vias). A lane that would rise and drop again between sections stays under instead.
+- **Leaf first.** On a tap tree, taps join each line as usual. After each tap or branch joins, the lanes present are sorted on the straight before the next one joins, so a line is sorted nearest its pads. A branch's sorted run and its parent's meet sorted, and one section merges them. A line with no straight long enough defers to the next stretch, then to its parent; the trunk is the fallback.
+- Exchanging the two edge lanes of a bus moves only those two lanes (a bypass through the slot outside the bus).
+- If no straight has room, the route fails with `SWAP_NO_ROOM`.
+
+```ts
+{ bus: "BUS", path, swaps: { place: "late", layer: "bottom" } }   // blocks nearest the far end, crossing under on bottom
+{ bus: "BUS", path, swaps: "off" }                                // LANE_ORDER_MISMATCH instead
+```
+
+| `swaps` | Meaning |
+| --- | --- |
+| `"auto"` (default) | Swap where needed, blocks placed as early as they fit (nearest the leaves) |
+| `{ place: "early" \| "late", layer }` | `"late"`: blocks nearest the line's far end. `layer`: the layer lanes cross under on (default: bottom, or top for a bundle on bottom) |
+| `"off"` | No swaps: a mismatched order is `LANE_ORDER_MISMATCH` |
+
+The report lists each block in `bundles[i].swaps`: `{ at, line, sections, vias, under, lanes, length }`. Pairs, split buses (`layers`), buses with guard lanes, `pins: "free"` and one-layer boards don't swap. A swapped bus skips the per-bend skew correction. The crossing runs cut any pour on the swap layer, so pick `layer` accordingly. Fixtures: SWAP-REV, SWAP-FAR, SWAP-LATE, DIRECT-TREE-SWAP, KEYPAD-PLAIN, E12 (`SWAP_NO_ROOM`).
 
 ## Which planner
 
@@ -166,7 +188,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path, lock: readFileSync("d
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
 5. **Cut corners.** Each 90° bend becomes two 45° turns (any turn θ over 45° becomes two of θ/2). The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm). With `corners: "arc"` each corner is a set of concentric arcs instead ([Corners and angles](#corners-and-angles)).
 6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
-7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
+7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit. A pair fans out to its pads' pitch this way: each line leaves its pad straight and necks in to the coupled pitch. At pads a little wider than the pair (a 0.65 mm micro-USB connector against a 0.375 mm, 90 Ω pair) that jog is shorter than L_min, which a pair's fan-in jog may be; every other segment still meets L_min.
 8. **Via rows.** Where the path changes layer, every lane drops through its own via ([Changing layer](#changing-layer-via-rows)).
 9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
 10. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
@@ -451,6 +473,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
+| `swaps` | `"auto"` | Buses: route a far end wired in another order by swapping lanes on the other layer; `{ place, layer }` or `"off"` ([Lane swaps](#lane-swaps)) |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
 | `geometry` | `"45"` | `"any-angle"`: the path may run in any direction ([Corners and angles](#corners-and-angles)) |
 | `corners`, `cornerRadius`, `maxChordError` | `"chamfer"`, d_max + max(3w, L_min), 0.01 mm | `"arc"`: corners become concentric arcs of that centerline radius, drawn as chords within `maxChordError` of the true arc |
@@ -657,19 +680,19 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
   - `report.bundles[].lanes[].vias` lists each lane's vias (with their layers). When the fanout itself went to the other layer inside the region (its trace has a via) and the bundle comes back, the report warns that routing the fanout on the bundle's layer saves those vias (F3). A one-layer board can't change layer: `LAYER_MISMATCH` names the exit.
 - **Order.** The lanes keep the exits' order along the fanout's edge, which is the order the fanout delivers them in; a far end wired in another order is `LANE_ORDER_MISMATCH`, with the wiring that would fit. Exits on both sides of the bundle's start in an order a stub can't keep (one round the region's corner, behind the bundle, while others face it) are `FANOUT_EXITS_CROSS`, naming the two exits.
 - **Width.** tscircuit's fanout escapes at the board's trace width (0.15 mm by default), not the bus's `pcbTraceWidth`, and may space its exits as tightly as that allows (0.25 mm in F1). A bus wider than the gap between two exits can't start there and fails with `OBSTACLE_COLLISION` against the fanout's trace. Keep the bus at the board's width, or give the fanout more room (`padding`).
-- **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is.
+- **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is. The pads at the bundle's other end keep their shapes: each lane leaves its pad along its long axis, as on any bundle.
+- **Length.** tscircuit's DRC measures a connection pin to pin, fanout trace included, so the router does too: a lane's `length` (and its `delay` under `match: "delay"`) includes the fanout trace from the pin to its exit, given on its own as `fanoutLength`. `maxLengthSkew`, the length bounds and length tuning all see that total (MIXED-4L's USB pair: the MCU's two fanout traces differ by 0.12 mm, which the pair's stub tuning takes up).
 
 ## Errors
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 
 - A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may find a trunk via row itself; a branch stays on the bundle's layer.
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
-- `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).
 - Guard lanes run on direct buses along one guide on one layer; their pads must sit in their slots at both ends. The reference-plane check sees only unbroken pours. Lanes of one bundle share a width on each layer (it may differ between layers, for [impedance](#impedance)); a lane's width follows its layer only where the bundle has an impedance target.
 - Impedance is closed form and quasi-static (no dispersion, loss or roughness); a pair's coupling to the bus's other lanes and to other bundles isn't counted, and an inner layer's neighbours are taken as planes.

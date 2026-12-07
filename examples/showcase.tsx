@@ -12,8 +12,8 @@ import { PadRow, Pads, noRouting, unusedPhase, type Fixture } from "./lib"
  *   The bus turns 90° into the connector, which leaves its inner lanes up to 5.6 mm short: more than the stubs
  *   can take, so a tuning zone (`tune: { at: "auto" }`) meanders them on the long straight.
  * - USB 2.0 from a micro-USB connector (J1) to the MCU's USB pins, also escaped by the fanout: a 90 Ω pair,
- *   its width solved from the stackup. The gap is set so the pair's pitch equals the connector's 0.65 mm pin
- *   pitch (90 Ω at 0.206 mm / 0.444 mm on top): see the note on USB below.
+ *   its width and gap both solved from the stackup (0.188 mm / 0.188 mm on top). The pair leaves the
+ *   connector's 0.65 mm pads straight and necks in to its 0.375 mm pitch with one short 45° jog per line.
  * - An ADC (U3, TSSOP-16) whose four analog inputs come from a header (J3) wired G A A G A A G: GND guard
  *   lanes at the bus's edges and between every two inputs (`guardLanes`), stitched into the inner1 plane.
  * - 3V3 from the LDO (U5) as one 0.4 mm guided lane to the ADC, the regulator's output cap, the ADC's and
@@ -21,11 +21,6 @@ import { PadRow, Pads, noRouting, unusedPhase, type Fixture } from "./lib"
  * - Everything else (VBUS, the LDO's enable, the ADC's SPI, the SWD header, the crystal and its load caps,
  *   every GND pin's via into the plane) is in the guided phase but in no bundle, so tscircuit's default
  *   autorouter routes it around the lanes (`unguided: "pass"`).
- *
- * USB note: at the solved 90 Ω coupling (gap = width) the pair's pitch is about 0.4 mm, against the
- * connector's 0.65 mm. Each line then jogs in by about 0.12 mm, a 45° segment of 0.17 mm, under the 0.28 mm
- * minimum segment, and the pair is refused (SEGMENT_TOO_SHORT). USB-ETH-4L gets round it with 1 mm pads;
- * here the pair is loosely coupled at the connector's own pitch instead, which still solves to 90 Ω.
  */
 
 /** Part positions (mm, board centre at 0, 0). */
@@ -95,7 +90,7 @@ export const showcaseBoard = (phase: ReactElement, lanes: GuidedLanesAlgorithm =
     <PadRow name="J1" n={5} pitch={0.65} padLength={1.35} padWidth={0.4} x={J1.x} y={J1.y} />
     <trace name="USB_DP" from=".J1 > .pin3" to=".U1 > .pin8" routingPhaseIndex={1} />
     <trace name="USB_DM" from=".J1 > .pin2" to=".U1 > .pin9" routingPhaseIndex={1} />
-    <GuidedPair phase={lanes} name="USB" positiveConnection="USB_DP" negativeConnection="USB_DM" targetDifferentialImpedance="90±9ohm" pcbTraceGap="0.444mm" maxLengthSkew="0.15mm" maxUncoupledLength="5mm" />
+    <GuidedPair phase={lanes} name="USB" positiveConnection="USB_DP" negativeConnection="USB_DM" targetDifferentialImpedance="90±9ohm" maxLengthSkew="0.15mm" maxUncoupledLength="5mm" />
     {gnd([".J1 > .pin5"])}
 
     {/* ADC with guarded analog inputs from J3 */}
