@@ -76,7 +76,42 @@ export function canonicalOrder(srj: SimpleRouteJsonInput, bundles: BundleConfig[
   const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i) }))
   // Costs are rounded so a float wobble can't swap two equal bundles.
   keyed.sort((a, b) => Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
-  return keyed.map((k) => k.i)
+  return afterMatched(srj, bundles, keyed.map((k) => k.i))
+}
+
+/**
+ * A bus whose lengthMatchTo names another bundle's connections (a data bus and its strobe pair) is tuned to
+ * their lengths, so it routes after that bundle: move each such bus just past the last bundle it matches.
+ */
+function afterMatched(srj: SimpleRouteJsonInput, bundles: BundleConfig[], order: number[]): number[] {
+  const owns = bundles.map((b, i) => {
+    try {
+      return new Set(resolveBundle(srj, b, i).connections.map((c) => c.name))
+    } catch {
+      return new Set<string>()
+    }
+  })
+  const label = (i: number) => bundleLabel(bundles[i]!, i)
+  const deps = bundles.map((b, i) => {
+    const bus = b.bus !== undefined ? (srj.buses ?? []).find((x) => x.busId === label(i) || x.name === label(i)) : undefined
+    const names = bus?.lengthMatchToConnectionNames ?? []
+    return owns.flatMap((set, j) => (j !== i && names.some((n) => set.has(n)) ? [j] : []))
+  })
+  const out = order.slice()
+  for (let pass = 0; pass < bundles.length; pass++) {
+    let moved = false
+    for (const i of order) {
+      const at = out.indexOf(i)
+      const last = Math.max(-1, ...deps[i]!.map((j) => out.indexOf(j)))
+      if (last > at) {
+        out.splice(at, 1)
+        out.splice(last, 0, i)
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+  return out
 }
 
 export function negotiate(input: NegotiateInput): NegotiateResult {
