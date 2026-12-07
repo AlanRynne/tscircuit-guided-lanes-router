@@ -43,6 +43,7 @@ export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
 export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { placeViaRow, layerChanges, copperLayers, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {
