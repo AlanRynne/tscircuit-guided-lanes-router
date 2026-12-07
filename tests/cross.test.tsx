@@ -34,13 +34,15 @@ const result = (key: string, g: Record<string, unknown> = {}): Result => ({
 const gate3 = (results: Result[]) => benchmark(results).gates.find((g) => g.phase === 3)!
 
 describe("gate 3", () => {
-  const bench = BENCH_BOARDS.map((k) => result(k))
+  // Every bench board but the crossing one, which each test adds as it needs.
+  const bench = BENCH_BOARDS.filter((k) => k !== "CROSS-2L").map((k) => result(k))
   const rowsReport = (layerChanges: number, viaRows: number) => ({
     report: { detourMax: 1, detourMean: 1, viaRows: [{ bundle: "H", layerChanges: 0, viaRows: 0 }, { bundle: "V", layerChanges, viaRows }] },
   })
 
   test("needs the crossing-buses board", () => {
     expect(PHASE3_BOARDS).toContain("CROSS-2L")
+    for (const k of PHASE3_BOARDS) expect(BENCH_BOARDS).toContain(k)
     expect(gate3(bench)).toMatchObject({ pass: false, failures: ["CROSS-2L: no result"] })
   })
 
