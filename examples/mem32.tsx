@@ -39,9 +39,9 @@ const U2 = { x: 42, y: JOG }
  * (Phase 4 N) on top of the balanced jog.
  */
 export const MEM32_STROBE_OFFSET = 1.5
-/** Where the guides go down to inner1 and back up to top (x, mm). */
+/** Where the guides go down to inner1 and back up to top (x, mm). The last straight (17 to 36) holds the tuning zone. */
 const DOWN_AT = -24
-const UP_AT = 20
+const UP_AT = 17
 
 /** The guide: top → inner1 → a 45° jog → top. `y0` is its height at U1. */
 const memGuide = (y0: number, jogStart: number, jogEnd: number): (Pt & { layer?: string })[] => [
@@ -63,7 +63,9 @@ export const mem32PairPath = memGuide(U1.y + PAIR_C, -6 + MITER, -6 + JOG + MITE
 export const mem32Bundles: BundleConfig[] = [
   // The strobe pair first: the bus's lengthMatchTo counts the pair's lengths once they are routed.
   { pair: "DQS", path: mem32PairPath },
-  { bus: "DQ", path: mem32BusPath, maxUncoupled: "6mm" },
+  // The 1.5 mm the strobe pins sit further out is the same for every data line: the tuning zone on the last
+  // straight (Phase 4 N) takes it as a block shift of the whole bus, so the 34-line group lands within 0.1 mm.
+  { bus: "DQ", path: mem32BusPath, maxUncoupled: "6mm", tune: { at: "auto" } },
 ]
 
 const dq = laneNames("DQ", MEM32_LINES)
