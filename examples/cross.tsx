@@ -1,0 +1,92 @@
+import type { ReactElement } from "react"
+import { PadRow, laneNames, laneTraces, type Fixture } from "./lib"
+import type { BundleConfig } from "../src"
+import type { Pt } from "../src/geometry"
+
+/**
+ * CROSS-2L, the Phase 3 gate board: two 16-line buses that must cross on a 2-layer board.
+ *
+ * - Bus H runs left to right along y = 0, on top, from J1 to J2.
+ * - Bus V runs bottom to top along x = 0, from J3 to J4. Its pads are on top, so it starts on top, drops
+ *   to the bottom layer at y = −CROSS_GAP (a via row), passes under bus H, and comes back up at
+ *   y = +CROSS_GAP (a second via row): one via row per layer change.
+ *
+ * The layer change is written on the guide's vertices (Phase 3's shared contract: a vertex's `layer` holds
+ * until a later vertex names another). Each bus has its own drawn guide; nothing is planned.
+ *
+ * Not in BENCH_BOARDS or on the site until via rows land (Phase 3 H): without them the `layer` on a
+ * vertex has no effect, both buses stay on top and cross, and the board would fail gate 1. Phase 3 M
+ * adds it to the lists and runs `bun run bench --gate 3`.
+ */
+export const CROSS_LINES = 16
+/** Where bus V changes layer, either side of bus H (mm from its centreline). Bus H is 9.6 mm wide at the default pitch. */
+export const CROSS_GAP = 14
+const HEADER_AT = 50
+const GUIDE_END = 40
+/** The headers are at 1.27 mm pitch and the buses at 0.6 mm, so each line fans in over up to ~10 mm. */
+const MAX_UNCOUPLED = "12mm"
+
+/** A path vertex with the layer it switches to (Phase 3 contract; `GuidedPt` in src/types.ts once H lands). */
+type LayerPt = Pt & { layer?: string }
+
+const hPath: Pt[] = [{ x: -GUIDE_END, y: 0 }, { x: GUIDE_END, y: 0 }]
+const vPathLayered: LayerPt[] = [
+  { x: 0, y: -GUIDE_END },
+  { x: 0, y: -CROSS_GAP, layer: "bottom" },
+  { x: 0, y: CROSS_GAP, layer: "top" },
+  { x: 0, y: GUIDE_END },
+]
+/** Bus V's guide without the layer changes: on one layer, crossing bus H (used to check each bus alone). */
+export const vPathFlat: Pt[] = vPathLayered.map(({ x, y }) => ({ x, y }))
+
+export const crossBundles: BundleConfig[] = [
+  { bus: "H", path: hPath, maxUncoupled: MAX_UNCOUPLED },
+  { bus: "V", path: vPathLayered, maxUncoupled: MAX_UNCOUPLED },
+]
+
+const crossBoard =
+  (o: { h?: boolean; v?: boolean } = {}) =>
+  (phase: ReactElement) => (
+    <board width="120mm" height="120mm" layers={2}>
+      {phase}
+      {o.h !== false && [
+        <PadRow key="j1" name="J1" n={CROSS_LINES} x={-HEADER_AT} y={0} />,
+        <PadRow key="j2" name="J2" n={CROSS_LINES} x={HEADER_AT} y={0} />,
+        ...laneTraces("H", CROSS_LINES, "J1", "J2"),
+        <bus key="h" name="H" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("H", CROSS_LINES)} />,
+      ]}
+      {o.v !== false && [
+        <PadRow key="j3" name="J3" n={CROSS_LINES} x={0} y={-HEADER_AT} rotation={90} />,
+        <PadRow key="j4" name="J4" n={CROSS_LINES} x={0} y={HEADER_AT} rotation={90} />,
+        ...laneTraces("V", CROSS_LINES, "J3", "J4"),
+        <bus key="v" name="V" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("V", CROSS_LINES)} />,
+      ]}
+    </board>
+  )
+
+export const crossFixture: Fixture = {
+  id: "CROSS-2L",
+  title: "Two 16-line buses crossing on a 2-layer board: one drops to the bottom layer under the other",
+  bundles: crossBundles,
+  board: crossBoard(),
+}
+
+/**
+ * CROSS-2L-AUTO: the same board with only straight guides, for the layer-aware search planner (Phase 3 K):
+ * `tree: "auto"` has to find the layer change itself. Not benched until K lands.
+ */
+export const crossAutoFixture: Fixture = {
+  id: "CROSS-2L-AUTO",
+  title: "Two 16-line buses crossing on a 2-layer board, layers left to the search planner",
+  bundles: [
+    { bus: "H", path: hPath, maxUncoupled: MAX_UNCOUPLED },
+    { bus: "V", tree: "auto", path: vPathFlat, maxUncoupled: MAX_UNCOUPLED },
+  ],
+  board: crossBoard(),
+}
+
+/** Each bus alone on the same board (the other's parts and lines left out): both route on top today. */
+export const crossHalves: Fixture[] = [
+  { id: "CROSS-2L-H", title: "CROSS-2L, bus H alone", bundles: [{ bus: "H", path: hPath, maxUncoupled: MAX_UNCOUPLED }], board: crossBoard({ v: false }) },
+  { id: "CROSS-2L-V", title: "CROSS-2L, bus V alone, on top", bundles: [{ bus: "V", path: vPathFlat, maxUncoupled: MAX_UNCOUPLED }], board: crossBoard({ h: false }) },
+]

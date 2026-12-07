@@ -48,6 +48,27 @@ if (kind === "fixture") {
 }
 
 let report: GuidedLanesReport | undefined
+
+type LayerPt = { layer?: string }
+/** Layer changes along a guide: vertices that name a layer other than the one in force (Phase 3 contract). */
+const changesAlong = (pts: LayerPt[] | undefined, start: string) => {
+  let cur = pts?.[0]?.layer ?? start
+  let n = 0
+  for (const p of pts?.slice(1) ?? []) if (p.layer && p.layer !== cur) (n++, (cur = p.layer))
+  return n
+}
+/**
+ * Gate 3's Vias measure, per bundle: the layer changes on its guide (the planner's tree when it found one,
+ * else the drawn path and branches) and the via rows the router reported for it (Phase 3 H's `viaRows`).
+ */
+function viaRowsOf(b: GuidedLanesReport["bundles"][number]) {
+  const cfg = bundles.find((c) => (c.bus ?? c.pair) === b.bundle) ?? (bundles.length === 1 ? bundles[0] : undefined)
+  const guide: { path?: LayerPt[]; branches?: LayerPt[][] } = b.tree ?? cfg ?? {}
+  const start = (guide.path?.[0] as LayerPt | undefined)?.layer ?? b.layer
+  const layerChanges = changesAlong(guide.path, b.layer) + (guide.branches ?? []).reduce((a, br) => a + changesAlong(br, start), 0)
+  const rows = (b as { viaRows?: unknown[] }).viaRows
+  return { bundle: b.bundle, layerChanges, viaRows: Array.isArray(rows) ? rows.length : 0 }
+}
 let srj: any
 const capture = (fn: (s: any) => Promise<any>) => async (s: any) => {
   srj ??= s
@@ -132,6 +153,7 @@ if (variant === "unrouted") {
       layer: bs[0]?.layer,
       warnings: bs.flatMap((b) => b.warnings).slice(0, 3),
       hasTree: bs.some((b) => !!b.tree),
+      viaRows: bs.map((b) => viaRowsOf(b)),
     }
   }
   writePcbSnapshot(cj, `${prefix}.svg`)
