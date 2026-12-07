@@ -87,8 +87,9 @@ const padInCorner = rect([-12.5, 2.5], 1, 1, "OTHER", "other_pad")
 const lanesOf = (traces: any[]) => traces.map((t) => t.route.map((p: any) => ({ x: p.x, y: p.y }) as Pt))
 
 describe("relax pipeline", () => {
-  test("off by default: no relax report, the same route as before", () => {
-    const off = solveGuidedLanes(board(), { bundles: [bus()] })
+  test("on by default; relax: false leaves no relax report and the same route as before", () => {
+    expect(solveGuidedLanes(board(), { bundles: [bus()] }).report.bundles[0]!.relax).toBeDefined()
+    const off = solveGuidedLanes(board(), { bundles: [bus()], relax: false })
     expect(off.report.bundles[0]!.relax).toBeUndefined()
     const on = solveGuidedLanes(board(), { bundles: [bus()], relax: true, pipeline: { relax: identityRelax } })
     // A relaxer that hands the guide back: no recheck, and stage 1's route stands.
@@ -98,7 +99,7 @@ describe("relax pipeline", () => {
   })
 
   test("a relaxed guide that rechecks cleanly is kept: shorter, no more bends", () => {
-    const off = solveGuidedLanes(board(), { bundles: [bus()] })
+    const off = solveGuidedLanes(board(), { bundles: [bus()], relax: false })
     const on = solveGuidedLanes(board(), { bundles: [bus()], relax: true, pipeline: { relax: cornerCut(3) } })
     const r = on.report.bundles[0]!
     expect(r.relax).toMatchObject({ kept: "relaxed", backedOff: false, rechecks: 1 })
@@ -110,7 +111,7 @@ describe("relax pipeline", () => {
 
   test("relaxing into a pad backs off: the corner is cut less, and the lanes keep clear of the pad", () => {
     const srj = board([padInCorner])
-    const off = solveGuidedLanes(srj, { bundles: [bus()] })
+    const off = solveGuidedLanes(srj, { bundles: [bus()], relax: false })
     // Stage 1 alone is clean here, and a 4.5 mm cut would run the lanes over the pad.
     const on = solveGuidedLanes(srj, { bundles: [bus()], relax: true, pipeline: { relax: cornerCut(8) } })
     const r = on.report.bundles[0]!
@@ -125,7 +126,7 @@ describe("relax pipeline", () => {
 
   test("a relaxer that always runs into the pad: stage 1's route is kept, with the recheck's reason", () => {
     const srj = board([padInCorner])
-    const off = solveGuidedLanes(srj, { bundles: [bus()] })
+    const off = solveGuidedLanes(srj, { bundles: [bus()], relax: false })
     // Ignores pins and stiffness: every attempt cuts the same 4.5 mm corner.
     const stubborn: RelaxFn = (input) => cornerCut(8)({ ...input, pinned: input.pinned.slice(0, 2), guide: undefined })
     const on = solveGuidedLanes(srj, { bundles: [bus()], relax: true, pipeline: { relax: stubborn } })
@@ -136,7 +137,7 @@ describe("relax pipeline", () => {
   })
 
   test("a relaxed guide that comes out longer is not kept", () => {
-    const off = solveGuidedLanes(board(), { bundles: [bus()] })
+    const off = solveGuidedLanes(board(), { bundles: [bus()], relax: false })
     // Pushes the top of the U up by 2 mm: valid, but longer.
     const longer: RelaxFn = (input) => {
       const path = input.path.map((p) => (Math.abs(p.y - 10) < 1e-9 ? { ...p, y: 12 } : p))
@@ -179,7 +180,7 @@ describe("relax pipeline", () => {
   })
 
   test("the default relaxer (relaxTree) shortens the U and keeps it clean", () => {
-    const off = solveGuidedLanes(board([padInCorner]), { bundles: [bus()] })
+    const off = solveGuidedLanes(board([padInCorner]), { bundles: [bus()], relax: false })
     const on = solveGuidedLanes(board([padInCorner]), { bundles: [bus()], relax: true })
     const r = on.report.bundles[0]!
     expect(r.relax!.kept).toBe("relaxed")
@@ -221,10 +222,11 @@ describe("relax pipeline on every fixture", () => {
     const run = FAST.includes(f.id) || SLOW
     test.skipIf(!run)(`${f.id}: length and bends never rise with relax on`, async () => {
       const { srj, declarations, circuit } = await capture(f)
-      const base = { bundles: f.bundles, circuit, unguided: "pass" as const }
+      // A fixture's own relax: false (kept for its drawn shape) is overridden: this checks relaxing itself.
+      const base = { bundles: f.bundles.map((b) => ({ ...b, relax: undefined })), circuit, unguided: "pass" as const }
       let off: GuidedLanesReport
       try {
-        off = solveGuidedLanes(srj, base, declarations).report
+        off = solveGuidedLanes(srj, { ...base, relax: false }, declarations).report
       } catch {
         return // a board stage 1 refuses on its own; relaxing doesn't change that
       }
@@ -250,7 +252,7 @@ describe("tap trees", () => {
     const { srj, declarations, circuit } = await capture(f)
     const pins: Pt[][] = []
     const spy: RelaxFn = (input) => (pins.push(input.pinned), relaxTree(input))
-    const off = solveGuidedLanes(srj, { bundles: f.bundles, circuit }, declarations).report.bundles[0]!
+    const off = solveGuidedLanes(srj, { bundles: f.bundles, circuit, relax: false }, declarations).report.bundles[0]!
     const on = solveGuidedLanes(srj, { bundles: f.bundles, circuit, relax: true, pipeline: { relax: spy } }, declarations).report.bundles[0]!
     expect(on.relax).toMatchObject({ kept: "relaxed", backedOff: false })
     expect(on.relax!.tapsHeld).toBeGreaterThan(0)
@@ -265,7 +267,8 @@ describe("relaxed routes pass tscircuit's DRC", () => {
     test(`${id} with relax on (relaxTree): relaxed, no routing errors, DRC 0`, async () => {
       const f = allFixtures.find((x) => x.id === id)!
       let report: GuidedLanesReport | undefined
-      const lanes = guidedLanes({ bundles: f.bundles, relax: true, onReport: (r) => (report = r) })
+      // A fixture's own relax: false (kept for its drawn shape) is overridden here.
+      const lanes = guidedLanes({ bundles: f.bundles.map((b) => ({ ...b, relax: true })), onReport: (r) => (report = r) })
       const c = new RootCircuit()
       c.add(f.board(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />, lanes))
       await c.renderUntilSettled()

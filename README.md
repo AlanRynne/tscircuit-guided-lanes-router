@@ -160,9 +160,9 @@ When the room is there but off to one side, the message gives the shift instead:
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
-## Relaxing the guide (Phase 2, opt-in)
+## Relaxing the guide (Phase 2)
 
-With `relax: true` (top level, or per bundle), each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
+Relaxing is on by default (`relax: false`, top level or per bundle, turns it off). Each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
 
 1. **Route.** Stage 1 routes the bundle on its guide, exactly as above. Its failures are the bundle's failures.
 2. **Relax.** `relaxTree` ([Relaxation core](docs/NOTES.md)) pulls the guide stage 1 used (the drawn path and branches, or the tree the planner found) taut and smooth on the same side of every obstacle, keeping the lanes' copper its clearance from other nets' pads, holes and traces. The path ends and branch starts stay put.
@@ -175,7 +175,7 @@ Options: `relax: { guideStiffness, geometry, maxIterations }`. `guideStiffness` 
 
 Tap bundles relax twice if they must. First the points where stage 1 joined each tap line to its lane, dropped square onto the guide, are held in place, so the straights lines tap into stay put and only what lies between taps is pulled taut (`relax.tapsHeld` counts them). If that guide doesn't route, or doesn't move, the guide is relaxed without them. Every relaxed straight is kept at least as long as stage 1's corner cut, so the innermost lane keeps its minimum segment after two 45° turns.
 
-On the fixtures, relaxing shortens bent buses and pairs (G4 228.5 → 204.6 mm, G5 278.8 → 258.8 mm with 8 fewer bends, D2 78.0 → 67.0 mm, D4 95.7 → 86.9 mm), the MATRIX keyboard (994.7 → 960.5 mm), and DIRECT-AUTO-SUGGESTED (1696.7 → 1690.3 mm) and MATRIX-AUTO (572.3 → 571.0 mm) a little. G6's U-turn collapses to the short hop between its pad rows (422.8 → 111.1 mm): relaxing pulls a guide taut, so a detour drawn on purpose needs `guideStiffness` or `relax: false`. The other keyboards still keep stage 1's route: their lines tap in at the guide's corners, so the corners can't move without leaving a tap stub too short. `guidedLanes({ pipeline: { relax, tune } })` takes your own relaxer and tune step (`RelaxInput` → `RelaxResult`, as `relaxTree`).
+On the fixtures, relaxing shortens bent buses and pairs (G4 228.5 → 204.6 mm, G5 278.8 → 258.8 mm with 8 fewer bends, D2 78.0 → 67.0 mm, D4 95.7 → 86.9 mm), the MATRIX keyboard (994.7 → 960.5 mm), and DIRECT-AUTO-SUGGESTED (1696.7 → 1690.3 mm) and MATRIX-AUTO (572.3 → 571.0 mm) a little. G6's U-turn collapses to the short hop between its pad rows (422.8 → 111.1 mm): relaxing pulls a guide taut, so a detour drawn on purpose needs `guideStiffness` or `relax: false` (the fixtures that show a drawn shape, G5, G6, G12, G14 and D4, set `relax: false`). The other keyboards still keep stage 1's route: their lines tap in at the guide's corners, so the corners can't move without leaving a tap stub too short. `guidedLanes({ pipeline: { relax, tune } })` takes your own relaxer and tune step (`RelaxInput` → `RelaxResult`, as `relaxTree`).
 
 ## Design rules
 
@@ -271,7 +271,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
-| `relax` | off | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2-opt-in)) |
+| `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.

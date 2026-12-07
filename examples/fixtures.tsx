@@ -17,6 +17,8 @@ const COS30 = Math.cos(Math.PI / 6)
 const SIN30 = 0.5
 const TAN30 = Math.tan(Math.PI / 6)
 
+// Relaxing is on by default (it pulls a drawn guide taut). Fixtures that show a drawn shape on purpose (S-bends,
+// the U-turn, the 60° turn) set relax: false, so they keep the corners their checks measure.
 export const geometryFixtures: Fixture[] = [
   { id: "G1", title: "Straight: 8 lanes, 2-point path", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8 }) },
   ...[1, 2, 3, 8].map<Fixture>((n) => ({
@@ -40,13 +42,13 @@ export const geometryFixtures: Fixture[] = [
   {
     id: "G5",
     title: "S-bend: two opposite 90° turns",
-    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 10 }, { x: 25, y: 10 }] }],
+    bundles: [{ bus: "BUS", relax: false, path: [{ x: -25, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 10 }, { x: 25, y: 10 }] }],
     board: busBoard({ n: 4, y1: 10, h: 50 }),
   },
   {
     id: "G6",
     title: "U-turn: two 90° turns the same way",
-    bundles: [{ bus: "BUS", path: [{ x: -25, y: -8 }, { x: 15, y: -8 }, { x: 15, y: 8 }, { x: -25, y: 8 }] }],
+    bundles: [{ bus: "BUS", relax: false, path: [{ x: -25, y: -8 }, { x: 15, y: -8 }, { x: 15, y: 8 }, { x: -25, y: 8 }] }],
     board: busBoard({ n: 4, y0: -8, xB: -30, y1: 8, map: (k) => 5 - k }),
   },
   {
@@ -91,7 +93,7 @@ export const geometryFixtures: Fixture[] = [
   {
     id: "G12",
     title: "Any angle: a 60° turn, cut into two 30° turns",
-    bundles: [{ bus: "BUS", geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 15 * SIN30, y: 15 * COS30 }] }],
+    bundles: [{ bus: "BUS", relax: false, geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 15 * SIN30, y: 15 * COS30 }] }],
     board: busBoard({ n: 4, xB: 20 * SIN30, y1: 20 * COS30, rotB: 60, h: 50 }),
   },
   {
@@ -103,7 +105,7 @@ export const geometryFixtures: Fixture[] = [
   {
     id: "G14",
     title: "Any angle with arc corners: a 30° S-bend",
-    bundles: [{ bus: "BUS", geometry: "any-angle", corners: "arc", path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 20 * TAN30 }, { x: 25, y: 20 * TAN30 }] }],
+    bundles: [{ bus: "BUS", relax: false, geometry: "any-angle", corners: "arc", path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 20 * TAN30 }, { x: 25, y: 20 * TAN30 }] }],
     board: busBoard({ n: 8, y1: 20 * TAN30, h: 50 }),
   },
 ]
@@ -233,7 +235,7 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
   {
     id: "D4",
     title: "Opposite bends (S-bend)",
-    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
+    bundles: [{ pair: "USB", relax: false, path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 8 } }),
   },
   {
