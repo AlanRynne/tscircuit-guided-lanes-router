@@ -32,7 +32,7 @@ import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } 
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { diagnoseNoRoute } from "./diagnose"
-import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
+import { TREE_SEEDS, planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import type {
   BundleConfig,
   Length,
@@ -266,6 +266,8 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
     if (v !== undefined && !(typeof v === "number" && Number.isFinite(v) && ok(v))) bad(`${what} must be ${need}, got ${String(v)}`)
   }
   num(t.rounds, "tree.rounds", (n) => n >= 0 && Number.isInteger(n), "a whole number, 0 or more")
+  num(t.branchRounds, "tree.branchRounds", (n) => n >= 0 && Number.isInteger(n), "a whole number, 0 or more")
+  if (t.runs !== undefined && t.runs !== "square" && t.runs !== "45") bad(`tree.runs must be "square" or "45", got ${JSON.stringify(t.runs)}`)
   num(t.merge, "tree.merge", (n) => n >= 0 && n <= 1, "between 0 and 1")
   num(t.guideWeight, "tree.guideWeight", (n) => n > 0, "greater than 0")
 }
@@ -958,15 +960,20 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       bendCost: parseLength(opts.bendCost ?? 2, "bendCost"),
       step: parseLength(opts.gridStep ?? 0.5, "gridStep"),
       rounds: opts.rounds ?? 4,
+      diagonal: opts.runs === "45",
+      branchRounds: opts.branchRounds ?? 0,
     }
-    // Which lines go first decides which takes a contested way in. Thorough: build the tree both ways
-    // (farthest lines first, then nearest first) and keep the cheaper; a failure counts only if both fail.
+    // Which lines go first decides which takes a contested way in. Thorough: build the tree from
+    // several starting orders and keep the cheapest; a failure counts only if every one fails.
     let plan: TreePlan | undefined
     let first: unknown
     const thorough = opts.thorough ?? true
-    for (const nearestFirst of thorough ? [false, true] : [false]) {
+    // With fixed pins every seed also has to be fitted to the pins, which costs far more than the plan
+    // itself; the shuffles there rarely win, so only free pins (choosing the pins) try them.
+    const seeds = !thorough ? (["farthest"] as const) : problem.endOrder ? TREE_SEEDS.filter((x) => typeof x !== "number") : TREE_SEEDS
+    for (const seed of seeds) {
       try {
-        const p = planTree({ ...problem, nearestFirst, thorough })
+        const p = planTree({ ...problem, seed, thorough })
         if (!plan || p.cost < plan.cost - 1e-6) plan = p
       } catch (err) {
         if (!(err instanceof TreePlanError)) throw err

@@ -1,3 +1,4 @@
+import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
@@ -334,7 +335,7 @@ errorFixtures.push(
   },
 )
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 

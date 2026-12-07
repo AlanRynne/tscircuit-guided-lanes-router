@@ -100,6 +100,19 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     extra: (s) => reportLine(s, "DIRECT-AUTO"),
   },
   {
+    id: "runs-45",
+    title: '45° runs for staggered layouts',
+    text: `With <code>tree: { runs: "45" }</code> the search planner may also run diagonally: turns of 45° and 90°, merges at 45° or square, pad exits and taps still square. Square runs climb a staggered layout in steps; diagonal runs cut across it. Below, one half of a column-staggered split keyboard (each column ¼ key above the last), planned square (<a href="examples.html#STAGGER-SQUARE">STAGGER-SQUARE</a>) and with 45° runs (<a href="examples.html#STAGGER-AUTO">STAGGER-AUTO</a>): less copper, fewer bends, shorter worst detour.`,
+    snippet: `{
+  bus: "KEYS", entry: "taps", maxUncoupled: "10mm",
+  tree: { planner: "search", runs: "45" },   // default runs: "square"
+  path: [{ x: -85, y: 0.5 }, { x: 25, y: 0.5 }],
+}`,
+    shots: [["STAGGER-SQUARE", ["guided"]], ["STAGGER-AUTO", ["guided"]]],
+    docs: [["tree-auto-the-router-finds-the-tree", 'tree: "auto"'], ["tree-options", "tree options"]],
+    extra: (s) => reportLine(s, "STAGGER-SQUARE") + reportLine(s, "STAGGER-AUTO"),
+  },
+  {
     id: "planner-guides",
     title: 'planner: "guides": the drawn tree is the tree',
     text: `<code>tree: { planner: "guides" }</code> searches nothing. The path and branches are the tree; each line takes the nearest guide it can reach square, arms nothing taps are dropped, and the lane order follows from the taps. It takes seconds for 32 lines and is predictable, but it only taps guides you drew: a pad with none within <code>maxUncoupled</code> gives <code>TREE_NO_ROUTE</code>. The mixer boards are the worked examples.`,

@@ -16,7 +16,7 @@ import { writePcbSnapshot } from "./fixtures/snapshot"
 import { slowDescribe, slowTest } from "./helpers/slow"
 
 /** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED"]
+const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE"]
 const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
@@ -446,7 +446,7 @@ slowDescribe("MATRIX-AUTO: the planner places the column vias", () => {
 })
 
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO", "STAGGER-AUTO", "STAGGER-SQUARE"]
   for (const id of KEYBOARDS)
     testFor(id)(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)
