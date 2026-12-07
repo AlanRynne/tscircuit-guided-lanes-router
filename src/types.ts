@@ -319,7 +319,10 @@ export interface TreeOptions {
   /**
    * Guides planner only: a connection with a `netConnectionName` also takes every other pad of that net
    * on the bundle's layer as one of its own pads, so a net with many pads (GND, power) is one lane that
-   * taps at the pad nearest a guide, with the rest joined by short same-net stubs. Default false.
+   * taps at the pad nearest a guide, with the rest joined by short same-net stubs, at the lane's width (the
+   * trace's own for a single net, `trace`). Supported since Phase 4 S. With mergeNets the guides planner never
+   * falls back to the search planner (which has no joins); `planner: "search"` or `vias: "auto"` is refused.
+   * Default false.
    */
   mergeNets?: boolean
   /**

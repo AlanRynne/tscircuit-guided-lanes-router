@@ -146,10 +146,11 @@ describe("power nets (tree.mergeNets, supported)", () => {
     expect(r.report!.bundles[0]!.width).toBe(0.4)
   })
 
-  test("mergeNets is for the guides planner: with the search planner it is refused, not ignored", () => {
-    const cfg: BundleConfig = { ...taps({ planner: "search", mergeNets: true }) }
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [cfg] }))).toBe("UNKNOWN_BUNDLE")
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [taps({ mergeNets: true })] }))).toBe("UNKNOWN_BUNDLE")
+  test("mergeNets is for the guides planner: with the search planner or vias: \"auto\" it is refused, not ignored", () => {
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [taps({ planner: "search", mergeNets: true })] }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps({ mergeNets: true }), vias: "auto" }] }))).toBe("UNKNOWN_BUNDLE")
+    // Unset, the planner is the guides planner, as for any tree.
+    expect(solveGuidedLanes(renderBoard(one), { bundles: [taps({ mergeNets: true })] }).traces.length).toBe(1)
   })
 
   test("a power net named as a trace (circuit in the config) joins the same way", async () => {

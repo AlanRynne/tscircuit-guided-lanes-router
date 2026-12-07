@@ -281,7 +281,7 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   if (typeof t !== "object" || t === null) return bad('tree must be "auto" or an options object')
   if (t.planner !== undefined && t.planner !== "search" && t.planner !== "guides") bad(`tree.planner must be "search" or "guides", got ${JSON.stringify(t.planner)}`)
   if (t.mergeNets !== undefined && typeof t.mergeNets !== "boolean") bad(`tree.mergeNets must be true or false, got ${JSON.stringify(t.mergeNets)}`)
-  if (t.mergeNets && t.planner !== "guides") bad('tree.mergeNets joins a net\'s other pads with the guides planner only; set tree.planner: "guides"')
+  if (t.mergeNets && (t.planner === "search" || cfg.vias === "auto")) bad('tree.mergeNets joins a net\'s other pads with the guides planner only (not planner: "search" or vias: "auto")')
   if (t.pins !== undefined && t.pins !== "fixed" && t.pins !== "free") bad(`tree.pins must be "fixed" or "free", got ${JSON.stringify(t.pins)}`)
   length(t.gridStep, "tree.gridStep", "positive")
   length(t.bendCost, "tree.bendCost", "nonneg")
@@ -892,7 +892,8 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
           } catch (e2) {
             if (!miss(e2)) throw e2
           }
-    if (explicit) throw e
+    // Same-net joins are the guides planner's: a power net never falls back to a search tree that would drop them.
+    if (explicit || (typeof cfg.tree === "object" && cfg.tree.mergeNets)) throw e
     return planForWith(ctx, cfg, rb, entry, index, "search")
   }
 }
