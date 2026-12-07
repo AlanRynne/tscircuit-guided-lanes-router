@@ -8,7 +8,8 @@ import { framePath, minGap, mirrorY, rotate90, renderBoard, same, type Frame, ty
  * rectangular obstacles, random end side. Every board must plan and route with clear copper, or fail
  * with one of the planner's own errors; never another exception, never slow.
  */
-const OK_CODES = ["TREE_NO_ROUTE", "LANE_ORDER_MISMATCH", "PITCH_TOO_SMALL"]
+// SWAP_NO_ROOM: pins wired against the tree's order, and no straight long enough to swap the lanes back.
+const OK_CODES = ["TREE_NO_ROUTE", "LANE_ORDER_MISMATCH", "SWAP_NO_ROOM", "PITCH_TOO_SMALL"]
 // A small sample in the quick suite; all 150 boards with SLOW=1.
 const BOARDS = SLOW ? 150 : 20
 

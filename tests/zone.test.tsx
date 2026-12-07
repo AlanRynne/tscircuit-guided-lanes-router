@@ -241,3 +241,31 @@ describe("TZ fixtures: tuning zones on routed boards", () => {
     expect(z.from.y).toBeCloseTo(tzPath[0]!.y, 6)
   })
 })
+
+describe("a zone under match: \"delay\"", () => {
+  // A plain 2-layer FR-4 stackup for the delay model (TZ1's board has no fabricatorPreset).
+  const stackup = {
+    layers: [
+      { layer_type: "copper", layer: "top", thickness: 0.035 },
+      { layer_type: "dielectric", thickness: 1.5, relative_permittivity: 4.5 },
+      { layer_type: "copper", layer: "bottom", thickness: 0.035 },
+    ],
+  }
+  // The showcase board (MIXED-4L) found tuning.window in mm while tuning.unit said ps once a zone ran.
+  test("tuning.window stays in ps (the stubs' delay window); the zone's own window is in mm", async () => {
+    const r = await renderWithLanes(tzBoard(), tzBundles({ match: "delay", maxDelaySkew: "1ps" }), { stackup } as any)
+    expect(laneError(r)).toBeUndefined()
+    expect(r.drc).toEqual([])
+    const t = r.report!.bundles[0]!.tuning!
+    expect(t.unit).toBe("ps")
+    expect(t.zone).toBeDefined()
+    // ~120 mm of lane at ~5.4 ps/mm on top: the delay window is hundreds of ps, the length window ~120 mm.
+    const [lo, hi] = t.window!
+    expect(lo).toBeGreaterThan(400)
+    expect(hi - lo).toBeCloseTo(1, 6)
+    const [zlo, zhi] = t.zone!.window!
+    expect(zlo).toBeGreaterThan(100)
+    expect(zlo).toBeLessThan(200)
+    expect(zhi - zlo).toBeCloseTo(0.1, 6)
+  })
+})

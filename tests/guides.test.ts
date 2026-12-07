@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput } from "../src"
 import { pointSegDist, segSegDist } from "../src/geometry"
 import { MAX_UNCOUPLED_LADDER } from "../src/router"
-import { checkTree } from "./helpers/plan"
+import { checkTree, minGap } from "./helpers/plan"
 import { slowDescribe } from "./helpers/slow"
 
 /**
@@ -48,13 +48,6 @@ const planAndRoute = (starts: Start[], c = cfg(), extra: P[] = []) => {
   checkTree(free)
   expect(free.slots!.length).toBe(starts.length)
   return { free, wired, routed: solve(wired, c) }
-}
-/** The closest two different lines' copper comes, edge to edge. */
-const minGap = (traces: any[]) => {
-  let best = Infinity
-  const segs = traces.flatMap((t) => (t.route as any[]).slice(1).map((b, i) => ({ n: t.connection_name, a: t.route[i], b, w: b.width ?? 0.2 })))
-  for (const s of segs) for (const o of segs) if (s.n < o.n) best = Math.min(best, segSegDist(s.a, s.b, o.a, o.b) - (s.w + o.w) / 2)
-  return best
 }
 const X: Start = { name: "x", at: [-13, -12] } // 3 mm beside the branch, 12 mm under the trunk
 const Y: Start = { name: "y", at: [5, -5] } // under the trunk, far from the branch
@@ -202,11 +195,23 @@ describe("guides planner: order", () => {
     expect(b.order).toEqual(a.order)
   })
 
-  test("pins wired in an order the tree can't deliver → LANE_ORDER_MISMATCH", () => {
+  test('pins wired in an order the tree can\'t deliver, with swaps: "off" → LANE_ORDER_MISMATCH', () => {
     const { free } = planAndRoute(six)
     const swapped = [...free.order].reverse()
     ;[swapped[0], swapped[5]] = [swapped[5]!, swapped[0]!]
-    expect(errorOf(() => solve(board(six, swapped)))?.code).toBe("LANE_ORDER_MISMATCH")
+    expect(errorOf(() => solve(board(six, swapped), cfg({ swaps: "off" })))?.code).toBe("LANE_ORDER_MISMATCH")
+  })
+
+  test("the same pins with lane swaps (the default): the lanes swap into the pins' order, on the bottom layer", () => {
+    const { free } = planAndRoute(six)
+    const swapped = [...free.order].reverse()
+    ;[swapped[0], swapped[5]] = [swapped[5]!, swapped[0]!]
+    const { traces, report } = solve(board(six, swapped))
+    expect(traces.length).toBe(6)
+    const swaps = report.bundles[0]!.swaps!
+    expect(swaps.length).toBeGreaterThan(0)
+    expect(swaps.every((x) => x.under === "bottom" && x.vias > 0)).toBe(true)
+    expect(minGap(traces)).toBeGreaterThan(0.15 - 1e-6)
   })
 })
 

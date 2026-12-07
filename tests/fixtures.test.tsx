@@ -13,10 +13,8 @@ import { drcThresholds } from "./helpers/drc-probe"
 import { add, arcCorners, dir, dist, dot, mul, perpLeft, polylineLength, segSegDist, sub, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
 import { writePcbSnapshot } from "./fixtures/snapshot"
-import { slowDescribe, slowTest } from "./helpers/slow"
+import { SLOW_FIXTURES, SLOW_FIXTURE_TIMEOUT, slowDescribe, slowTest } from "./helpers/slow"
 
-/** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE", "CROSS-2L"]
 const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
@@ -315,7 +313,54 @@ describe("router fixtures: integration", () => {
       const r = await render(f.id)
       expectClean(r)
       expect(r.report!.bundles.length).toBe(f.bundles.length)
-    }, SLOW_FIXTURES.includes(f.id) ? 120_000 : 20000)
+    }, SLOW_FIXTURES.includes(f.id) ? SLOW_FIXTURE_TIMEOUT : 20000)
+
+  test("SWAP-BEND: the DRC's skew (1.6 mm per via) is within 1 mm, tuned in an automatic zone; bends are reported again", async () => {
+    const r = await render("SWAP-BEND")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBeGreaterThan(0)
+    expect(b.tuning?.zone).toBeDefined()
+    // The DRC's measure: planar plus 1.6 mm per via. The lanes cross under 0 to 2 times.
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * 1.6)
+    expect(Math.max(...drc) - Math.min(...drc)).toBeLessThanOrEqual(1 + 1e-6)
+    expect(b.skew).toBeCloseTo(Math.max(...drc) - Math.min(...drc), 6)
+    expect(new Set(b.lanes.map((l) => l.vias?.length ?? 0)).size).toBeGreaterThan(1)
+    // Two opposite 90° bends, both after the swap blocks: each adds skew and the second cancels the first, lane for lane.
+    expect(b.bendSkew!.length).toBe(2)
+    expect(b.bendSkew![0]!.skew).toBeGreaterThan(0.5)
+    expect(b.bendSkew![1]!.cumulative).toBeCloseTo(0, 6)
+  })
+
+  test("SWAP-PAIR: P and N cross over once near the far end (2 vias on one line); the partner's bumps match the vias' DRC length", async () => {
+    const r = await render("SWAP-PAIR")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBe(1)
+    expect(b.swaps![0]!.vias).toBe(2)
+    expect(b.swaps![0]!.at.x).toBeGreaterThan(0)
+    expect(b.lanes.map((l) => l.vias?.length ?? 0).sort()).toEqual([0, 2])
+    expect(b.bumps).toBeGreaterThan(0)
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * 1.6)
+    expect(Math.abs(drc[0]! - drc[1]!)).toBeLessThanOrEqual(0.635 + 1e-6)
+    expect(b.warnings.some((w) => /invert a pair's polarity/.test(w))).toBe(true)
+  })
+
+  test("SWAP-PAIR-GND: the designer's GND vias stay as placed; the crossover moves clear of them and adds no GND via", async () => {
+    const r = await render("SWAP-PAIR-GND")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBe(1)
+    const sw = b.swaps![0]!
+    // SWAP-PAIR's spot (by the far end) is taken: the block ends before the GND vias' keep-out.
+    expect(sw.at.x + sw.length).toBeLessThan(14 - 0.3)
+    // Only the two hand-placed vias and the crossover's two: the router adds no GND vias.
+    const routeVias = r.traces.flatMap((t) => t.route.filter((p: any) => p.route_type === "via"))
+    expect(routeVias.length).toBe(2)
+    const vias = r.circuitJson.filter((e: any) => e.type === "pcb_via")
+    expect(vias.length).toBe(4)
+    for (const y of [0.75, -0.75]) expect(vias.some((v: any) => Math.abs(v.x - 14) < 1e-6 && Math.abs(v.y - y) < 1e-6)).toBe(true)
+  })
 
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")

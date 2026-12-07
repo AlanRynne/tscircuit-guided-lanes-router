@@ -2,7 +2,9 @@ import { GuidedLanesError } from "./errors"
 import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
 import { parseLength } from "./units"
-import { cleanPath, defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, routeBundle, routePlan, type ResolvedBundle, type RouteContext, type RoutedBundle } from "./router"
+import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, type ResolvedBundle, type RoutedBundle } from "./bundle"
+import { cleanPath } from "./path"
+import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { lockOf, replayLock } from "./lock"
@@ -73,7 +75,7 @@ export function relaxOptions(own: RelaxConfig | undefined, phase: RelaxConfig | 
   if (!v) return undefined
   const o = v === true ? {} : v
   const bad = (what: string) => {
-    throw new GuidedLanesError("UNKNOWN_BUNDLE", label, `relax.${what}`)
+    throw new GuidedLanesError("CONFIG_INVALID", label, `relax.${what}`)
   }
   if (typeof o !== "object") bad(`must be true, false or an options object`)
   if (o.guideStiffness !== undefined && !(Number.isFinite(o.guideStiffness) && o.guideStiffness >= 0)) bad(`guideStiffness must be a number ≥ 0`)

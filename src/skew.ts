@@ -35,8 +35,11 @@ export interface BendSkew {
  * The skew each vertex of a routed centerline adds, measured on the lanes themselves: lane `i` runs
  * `cores[i]`, the centerline offset by `offsets[i]`, vertex for vertex. Each vertex is measured between the
  * cross-sections through the midpoints of the straights either side of it.
+ *
+ * `laneAt(k)`, for a bus whose lanes swap slots along the way (src/swap.ts): which lane runs in slot `i` at
+ * vertex `k` (slots are `cores`' indices). The cumulative skew then follows each lane through its slots.
  */
-export function bendSkews(centerline: Pt[], cores: Pt[][], offsets: number[]): BendSkew[] {
+export function bendSkews(centerline: Pt[], cores: Pt[][], offsets: number[], laneAt?: (k: number) => number[]): BendSkew[] {
   const out: BendSkew[] = []
   const total = offsets.map(() => 0)
   const spread = (v: number[]) => Math.max(...v) - Math.min(...v)
@@ -55,7 +58,8 @@ export function bendSkews(centerline: Pt[], cores: Pt[][], offsets: number[]): B
       const X1 = add(M1, mul(n1, d))
       return dist(X0, core[k]!) + dist(core[k]!, X1) - centre
     })
-    gain.forEach((g, i) => (total[i]! += g))
+    const who = laneAt?.(k)
+    gain.forEach((g, i) => (total[who ? who[i]! : i]! += g))
     out.push({ at: V, turn: turnDeg(dir(A, V), dir(V, B)), skew: spread(gain), cumulative: spread(total) })
   }
   return out

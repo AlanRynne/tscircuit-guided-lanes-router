@@ -1,7 +1,9 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
-import { checkFit, guidedLanes, placeViaRow, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput, type StackupInput, type ViaRowFn } from "../src"
-import { laneLayers } from "../src/order"
+import { checkFit, DRC_VIA_LENGTH, guidedLanes, placeViaRow, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput, type StackupInput, type ViaRowFn } from "../src"
+import { laneLayers, splitChains } from "../src/order"
+import { allFixtures } from "../examples/fixtures"
+import { writePcbSnapshot } from "./fixtures/snapshot"
 import { dist, type Pt } from "../src/geometry"
 import { splitBoard, splitBundles, splitFixture, SPLIT_N } from "../examples/split"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
@@ -188,7 +190,9 @@ describe("split bundles: config, injection, stackup", () => {
     for (const l of b.lanes) expect(l.viaLength ?? 0).toBeCloseTo(l.layer === "bottom" ? 2 * barrel : 0, 9)
     const withVias = b.lanes.map((l) => l.length + (l.viaLength ?? 0))
     expect(b.skewWithVias!).toBeCloseTo(Math.max(...withVias) - Math.min(...withVias), 9)
-    expect(b.skewWithVias!).toBeGreaterThan(b.skew)
+    // `skew` is tscircuit's DRC measure: planar length plus a fixed DRC_VIA_LENGTH per via.
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * DRC_VIA_LENGTH)
+    expect(b.skew).toBeCloseTo(Math.max(...drc) - Math.min(...drc), 9)
   })
 
   test("vias sit past the stubs: every via is clear of the pads, and on its lane's full-width line", async () => {
@@ -199,5 +203,57 @@ describe("split bundles: config, injection, stackup", () => {
         for (const p of pads) expect(Math.abs(v.x - p.x)).toBeGreaterThan(p.width / 2)
         expect(dist(v, { x: Math.sign(v.x) * 26, y: v.y })).toBeLessThan(1)
       }
+  })
+})
+
+describe("lane swaps on a split bus (which lanes drop)", () => {
+  test("splitChains: two rising sets, balanced, moving least; undefined with three lanes reversed", () => {
+    // Every lane keeps its order on its layer at both ends.
+    const ok = (far: number[], blk: (0 | 1)[]) =>
+      [0, 1].every((k) => {
+        const v = far.filter((_, i) => blk[i] === k)
+        return v.every((x, j) => j === 0 || x > v[j - 1]!)
+      })
+    const riffle = [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15]
+    const r = splitChains(riffle)!
+    expect(ok(riffle, r)).toBe(true)
+    expect(r).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1])
+    const pairs = [1, 0, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 15, 14]
+    const p = splitChains(pairs)!
+    expect(ok(pairs, p)).toBe(true)
+    expect(p.filter((b) => b === 0).length).toBe(8)
+    expect(splitChains([2, 1, 0, 3])).toBeUndefined()
+    // Odd count: the larger set on layers[0].
+    expect(splitChains([1, 0, 2])!.filter((b) => b === 0).length).toBe(2)
+  })
+
+  test("laneLayers with chosen blocks: each layer counts its own lanes in order", () => {
+    const m = laneLayers(["a", "b", "c", "d"], LAYERS, "halves", [0, 1, 0, 1])
+    expect([...m.values()].map((x) => [x.layer, x.index, x.count])).toEqual([
+      ["top", 0, 2],
+      ["bottom", 0, 2],
+      ["top", 1, 2],
+      ["bottom", 1, 2],
+    ])
+  })
+
+  for (const id of ["SWAP-SPLIT", "SWAP-SPLIT-RIFFLE"])
+    test(`${id}: routes with DRC 0; no vias beyond the split's (each lane 0 or 2), no swap blocks`, async () => {
+      const f = allFixtures.find((x) => x.id === id)!
+      const r = await renderWithLanes(f.board, f.bundles)
+      writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
+      expectClean(r)
+      const b = r.report!.bundles[0]!
+      expect(b.swaps ?? []).toEqual([])
+      expect(b.lanes.every((l) => [0, 2].includes(l.vias?.length ?? 0))).toBe(true)
+      expect(b.split!.lanes.top!.length).toBe(8)
+      expect(b.split!.lanes.bottom!.length).toBe(8)
+      // Through the gap: 8 lanes on each layer at the bus pitch.
+      for (const layer of LAYERS) expect(crossings(r, 0, layer).ys.length).toBe(8)
+    })
+
+  test("a far end with three lanes reversed can't be split into two ordered layers: LANE_ORDER_MISMATCH", async () => {
+    const r = await renderWithLanes(splitBoard({ map: (k) => (k <= 3 ? 4 - k : k) }), splitBundles({ layers: LAYERS }))
+    expect(r.errors[0]?.message).toMatch(/^LANE_ORDER_MISMATCH in bundle "DATA".*no choice of lanes for top and bottom/)
   })
 })

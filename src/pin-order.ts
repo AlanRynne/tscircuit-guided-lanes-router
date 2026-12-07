@@ -1,6 +1,7 @@
 import type { ReactElement } from "react"
 import { CAPTURE, type CaptureHook } from "./capture"
-import { bundleLabel, planBundle } from "./router"
+import { bundleLabel } from "./bundle"
+import { planBundle } from "./router"
 import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
 import { applyDeclarations } from "./declared"
 import type { Declarations } from "./wrapper"

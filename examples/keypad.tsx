@@ -3,9 +3,10 @@
  * drawn trunk into an 8-pin header. Run it: `bun examples/keypad.tsx`. In your own project, import from
  * "guided-lanes" instead of "../src".
  *
- *   1. Wire the header in plain order: the router refuses (the lines would cross) and says how to wire it.
+ *   1. Wire the header in plain order: the lines would cross, so lanes swap on the bottom layer (vias). With
+ *      swaps: "off" the router refuses instead and says how to wire it.
  *   2. Ask suggestPinOrder for the order the tree delivers.
- *   3. Wire the header that way: it routes.
+ *   3. Wire the header that way: it routes with no swaps and no vias.
  */
 import React, { type ReactElement } from "react"
 import { RootCircuit } from "@tscircuit/core"
@@ -52,7 +53,7 @@ async function route(order: string[]) {
   circuit.add(keypadBoard(order, keypadPhase({ circuit })))
   await circuit.renderUntilSettled()
   const cj = circuit.getCircuitJson() as any[]
-  return { traces: cj.filter((e) => e.type === "pcb_trace").length, errors: cj.filter((e) => e.type === "pcb_autorouting_error").map((e) => e.message) }
+  return { traces: cj.filter((e) => e.type === "pcb_trace").length, vias: cj.filter((e) => e.type === "pcb_via").length, errors: cj.filter((e) => e.type === "pcb_autorouting_error").map((e) => e.message) }
 }
 
 if (import.meta.main) {

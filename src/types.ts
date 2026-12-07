@@ -116,6 +116,23 @@ export interface SimpleRouteJsonInput {
 
 /* ---- Package config ---- */
 
+/** `farRow` on a bundle: how a two-row part's far row is reached. */
+export interface FarRowConfig {
+  /**
+   * Where a far-row lane comes back up. "inside" (default): between the two rows, entering its pad from the
+   * inner end; vias stagger in columns when one column doesn't fit the pitch. "outside": behind the far row,
+   * entering its pad from the outer end; works whatever the gap between the rows, but needs board behind it.
+   */
+  escape?: "inside" | "outside"
+  /** The layer the far row's lanes dip to. Default: the board's other outer layer (bottom when the bundle is on top). */
+  layer?: string
+  /** Via-to-pad gap, edge to edge. Default the board's via-to-pad clearance; raise it for a wider solder-mask dam. */
+  viaToPad?: Length
+  /** Escape via size. Default the bundle's vias (the board's smallest unless `viaDiameter` asks for larger). */
+  viaDiameter?: Length
+  viaHoleDiameter?: Length
+}
+
 export type Length = number | string
 
 /**
@@ -125,6 +142,20 @@ export type Length = number | string
  * vertex must sit on a straight of the path.
  */
 export type GuidedPt = Pt & { layer?: string }
+
+/** Lane swaps: where the swap blocks go and which layer lanes cross under on. */
+export interface SwapOptions {
+  /**
+   * "early" (default): every line of the tree sorts its lanes as soon as they have all joined, on its first
+   * straight with room, so swaps happen near the leaves where the bundle is narrow, and a joining line only
+   * needs one merge section. A line with no room passes its lanes on unsorted and its parent sorts them. On a
+   * bus without taps, that is the first straight with room from the start.
+   * "late": one block on the trunk, as near the far end as it fits.
+   */
+  place?: "early" | "late"
+  /** The copper layer lanes cross under on. Default: the outer layer the bundle isn't on. */
+  layer?: string
+}
 
 export interface BundleConfig {
   /**
@@ -170,10 +201,26 @@ export interface BundleConfig {
    * `layers[1]`. Each half shifts as a block, so every lane keeps its exact pitch through the shift.
    */
   split?: "halves"
+  /**
+   * Buses only (direct entry, one guide, no tree): the far end is a part with two rows of pads too tight to
+   * pass a trace between (a dual-row connector). The near row's lanes go straight in. The far row's lanes run
+   * beside them on the bundle's layer until just before the part, drop to `layer` in a via row, slide under
+   * the near row and come back up through a via next to their own pad. See src/dualrow.ts.
+   * `true` takes every default.
+   */
+  farRow?: true | FarRowConfig
   /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. Left unset, the guides planner retries wider (14, 20, 30 mm) on TREE_NO_ROUTE before falling back to search; set explicitly, it is never widened. */
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
   order?: "auto" | string[]
+  /**
+   * Lane swaps (custom pin mappings): when the far end is wired in another order than the lanes arrive in,
+   * the lanes swap places on the way, crossing under on another layer in swap blocks (src/swap.ts). On by
+   * default (`"auto"`); `"off"` refuses the order with LANE_ORDER_MISMATCH, as before. A pair whose P and N
+   * land the other way round crosses over once (two vias, nearest the far end unless `place: "early"`; `"off"`
+   * gives PAIR_POLARITY_SWAP). Not for split bundles or guard lanes yet. See SwapOptions.
+   */
+  swaps?: "auto" | "off" | SwapOptions
   /**
    * Length of the centerline's cut at each corner over 45° (a 90° bend becomes two 45° turns; with
    * `geometry: "any-angle"`, a turn of θ becomes two of θ/2). Default 0.83·d_max + L_min.
@@ -230,7 +277,10 @@ export interface BundleConfig {
   /**
    * Taps only: more paths, making the guide a tree. Each branch ends on the trunk or on another
    * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
-   * and a branch's lanes merge into its parent as one group, at exact pitch.
+   * and a branch's lanes merge into its parent as one group, at exact pitch. A branch point may carry
+   * `layer` (as on `path`): the branch's lanes change layer there through a via row. A branch starts on its
+   * first point's layer (or, naming none, on its parent's layer at the merge) and must arrive on its parent's
+   * layer. Taps join on the layer their line runs on where they join; rows may sit before taps.
    */
   branches?: GuidedPt[][]
   /**
@@ -526,7 +576,10 @@ export interface GuidedLanesConfig {
 
 export interface LaneReport {
   connection: string
+  /** Pin to pin, planar: a fanout's trace before the lane is in it (`fanoutLength`). tscircuit's DRC adds 1.6 mm (DRC_VIA_LENGTH) per via in `vias` on top; length rules count that too. */
   length: number
+  /** The fanout trace from the pin to the exit this lane starts (or ends) at, mm; included in `length`. */
+  fanoutLength?: number
   uncoupledStart: number
   uncoupledEnd: number
   /** Routed length / shortest obstacle-free path length, first point to last (see src/metrics.ts). 1 is a straight run. */
@@ -598,7 +651,7 @@ export interface BundleReport {
   /** With `corners: "arc"`: the centerline radius used at every corner (mm). */
   cornerRadius?: number
   lanes: LaneReport[]
-  /** Longest minus shortest lane, pad to pad (stubs included). */
+  /** Longest minus shortest lane, pad to pad (stubs included), as tscircuit's DRC measures it: planar length plus 1.6 mm (DRC_VIA_LENGTH) per via. */
   skew: number
   /** Longest minus shortest lane along the guide path alone, from bends; stubs excluded. */
   pathSkew: number
@@ -624,7 +677,15 @@ export interface BundleReport {
     lanes: { connection: string; added: number; delayAdded?: number }[]
     shortfall?: { connection: string; need: number; reason: string }[]
     /** The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there. */
-    zone?: { from: Pt; to: Pt; length: number; width: number; lanes: { connection: string; added: number; meanders: number; amplitude: number }[] }
+    zone?: {
+      from: Pt
+      to: Pt
+      length: number
+      width: number
+      /** The planar length window (mm) the zone tuned into: always mm, whatever `unit` says of `window` above. */
+      window?: [number, number]
+      lanes: { connection: string; added: number; meanders: number; amplitude: number }[]
+    }
   }
   /** The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none. */
   lengthRules?: { maxLengthSkew?: number; minLength?: number; maxLength?: number; lengthMatchTo?: string[] }
@@ -659,7 +720,9 @@ export interface BundleReport {
   negotiation?: NegotiationReport
   /** Where the bundle changes layer: one via row per change, in order along the path. */
   viaRows?: ViaRowReport[]
-  /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
+  /** Lane swaps (custom pin mappings): one entry per swap block, in the order they were placed (leaves first). */
+  swaps?: SwapReport[]
+  /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` counts each via as the DRC does (a fixed 1.6 mm). */
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
@@ -679,6 +742,22 @@ export interface BundleReport {
   locked?: LockedBundle
   /** True when this route is a replayed `lock` (no planning, relaxing or tuning ran). */
   fromLock?: boolean
+}
+
+/** One swap block: where it starts, which line of the tree it sorts, and what it costs. */
+export interface SwapReport {
+  /** Where the block starts on its line's guide, and its length along it. */
+  at: Pt
+  length: number
+  /** 0 = the trunk, i + 1 = branch i. */
+  line: number
+  /** Sections (each lets one set of lanes cross under another) and vias. */
+  sections: number
+  vias: number
+  /** The layer the lanes cross under on. */
+  under: string
+  /** The lanes that change place, by connection name. */
+  lanes: string[]
 }
 
 /** A pad a locked route ends on or touches, as it was when the route was stored. */
@@ -771,7 +850,7 @@ export interface MatchGroupReport {
   /** The bundle the group belongs to. */
   bundle: string
   kind: BundleReport["kind"]
-  /** Every connection in the group, with its length (mm); lengthMatchTo connections not routed yet are in `unmeasured`. */
+  /** Every connection in the group, with its length as tscircuit's DRC measures it (mm, each via counting DRC_VIA_LENGTH); lengthMatchTo connections not routed yet are in `unmeasured`. */
   members: { connection: string; length: number }[]
   unmeasured?: string[]
   /** Length bounds each member must meet (min/max length, or targetLength ± lengthTolerance). */

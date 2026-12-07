@@ -1,11 +1,14 @@
 import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
-import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
+import { phase4Fixtures } from "./phase4"
+import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture, directTreeSwapFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 import { fanoutFixtures } from "./fanout"
-import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
+import { dualRowFixtures } from "./dualrow"
+import { splitDetourFixture, splitFixture, splitOneLayerFixture, splitRiffleFixture, splitSwapFixture } from "./split"
 import { layerFixtures } from "./layers"
+import { layerTreeFixtures } from "./layers-anywhere"
 import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
 import { guardFixtures } from "./guard"
@@ -142,9 +145,9 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
   },
   {
     id: "E2",
-    title: "Far header mirrored, so pad order reverses",
+    title: "Far header mirrored, so pad order reverses, with lane swaps turned off (swaps: \"off\")",
     expect: "LANE_ORDER_MISMATCH",
-    bundles: [{ bus: "BUS", path: straight }],
+    bundles: [{ bus: "BUS", path: straight, swaps: "off" }],
     board: busBoard({ n: 8, map: (k) => 9 - k }),
   },
   {
@@ -220,6 +223,13 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     bundles: [{ bus: "BUS", corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
     board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
   },
+  {
+    id: "E12",
+    title: "Far header mirrored on a bus too short to swap its lanes",
+    expect: "SWAP_NO_ROOM",
+    bundles: [{ bus: "BUS", path: [{ x: -4, y: 0 }, { x: 4, y: 0 }] }],
+    board: busBoard({ n: 8, dx: 6, w: 30, map: (k) => 9 - k }),
+  },
 ]
 
 const pairStraight = [{ x: -15, y: 0 }, { x: 15, y: 0 }]
@@ -264,10 +274,26 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
   },
   {
     id: "D6",
-    title: "Swapped ends",
+    title: 'Swapped ends with swaps: "off"',
     expect: "PAIR_POLARITY_SWAP",
-    bundles: [{ pair: "USB", path: pairStraight }],
+    bundles: [{ pair: "USB", path: pairStraight, swaps: "off" }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
+  // The designer's own GND vias beside the pair where SWAP-PAIR crosses over: the router adds none, and its
+  // crossover moves along the pair to keep clear of them.
+  {
+    id: "SWAP-PAIR-GND",
+    title: "Pair polarity with hand-placed GND vias where the crossover would go: it moves clear of them",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({
+      a: { x: -20, y: 0 },
+      b: { x: 20, y: 0 },
+      swap: true,
+      extra: [
+        <net key="gnd" name="GND" />,
+        ...[0.75, -0.75].map((y) => <via key={y} pcbX={14} pcbY={y} fromLayer="top" toLayer="bottom" holeDiameter="0.3mm" outerDiameter="0.6mm" connectsTo="net.GND" />),
+      ],
+    }),
   },
 ]
 
@@ -422,11 +448,36 @@ export const tuneBundles = (extra: Partial<BundleConfig> = {}): BundleConfig[] =
 ]
 integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought within its maxLengthSkew", bundles: tuneBundles(), board: tuneBoard() })
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
+// Lane swaps (swaps: "auto", the default): the far header is wired in another order, so lanes cross under on the
+// other layer in a swap block (src/swap.ts). SWAP-FAR exchanges the two edge lanes; SWAP-LATE does the same with
+// the block placed nearest the far end (swaps: { place: "late" }).
+const swapFar = (k: number) => (k === 1 ? 8 : k === 8 ? 1 : k)
+integrationFixtures.push(
+  { id: "SWAP-REV", title: "Lane swaps: far header mirrored, all 8 lanes reversed in swap blocks", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: (k) => 9 - k }) },
+  { id: "SWAP-FAR", title: "Lane swaps: the two edge lanes exchanged (lanes 1 and 8)", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: swapFar }) },
+  { id: "SWAP-LATE", title: 'Lane swaps placed near the far end (swaps: { place: "late" })', bundles: [{ bus: "BUS", path: straight, swaps: { place: "late" } }], board: busBoard({ n: 8, map: swapFar }) },
+  // A pair whose P and N land on the far part's pins the other way round (D6's board): one crossover near the far
+  // end, two vias, and bumps right beside it give back the vias' length.
+  {
+    id: "SWAP-PAIR",
+    title: "Pair polarity: P and N reversed at the far part, crossed over once near it",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
+  // A reversed bus with two bends and a 1 mm maxLengthSkew. The lanes cross under 0 to 2 times (each crossing is
+  // two vias, which tscircuit's DRC counts as 1.6 mm each), so the router tunes them in a zone on the long straight.
+  {
+    id: "SWAP-BEND",
+    title: "Lane swaps with bends and a 1 mm skew limit: the swap vias' length is tuned out in a zone",
+    bundles: [{ bus: "BUS", path: [{ x: -26, y: -6 }, { x: -6, y: -6 }, { x: -6, y: 6 }, { x: 26, y: 6 }] }],
+    board: busBoard({ n: 8, y0: -6, y1: 6, map: (k) => 9 - k, maxLengthSkew: "1mm" }),
+  },
+)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directTreeSwapFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 
-integrationFixtures.push(splitFixture, splitDetourFixture)
+integrationFixtures.push(splitFixture, splitDetourFixture, splitSwapFixture, splitRiffleFixture)
 errorFixtures.push(splitOneLayerFixture)
 
 integrationFixtures.push(crossFixture)
@@ -439,4 +490,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...layerTreeFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures]

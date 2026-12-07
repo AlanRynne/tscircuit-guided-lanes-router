@@ -161,7 +161,7 @@ guidedLanes({ bundles: [{ bus: "DATA", path, tune: { at: "auto" } }] })`,
   {
     id: "pins",
     title: "Fixed vs free pins, and suggestPinOrder",
-    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix wired in a plain order and as suggested: the planner finds the same tree for both, so there the fixed pins cost nothing.`,
+    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, so lanes swap: they cross under on the other layer in swap blocks, nearest the leaves first (<code>swaps: "auto"</code>, the default; see <a href="#swaps">Lane swaps</a>). With <code>swaps: "off"</code> you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin, and that wiring needs no swaps and no vias. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order its lanes swap on the bottom layer; wired as suggested it routes on one layer. Further down, the 4 × 4 key matrix wired in a plain order and as suggested: the planner finds the same tree for both, so there the fixed pins cost nothing.`,
     snippet: `import { guidedLanes, suggestPinOrder } from "guided-lanes"
 
 // 1. Ask for the order the tree delivers (your board, with its guidedLanes() phase).
@@ -176,12 +176,24 @@ guidedLanes({ bundles, circuit })
 
 // In this repo, for a fixture:
 // bun run pin-order DIRECT-AUTO     # prints U1.pin1 L_K8, U1.pin2 L_K12, ...`,
-    shots: [["KEYPAD-PLAIN", ["ref", "default"]], ["KEYPAD", ["ref", "guided", "default"]], ["DIRECT-AUTO", ["guided"]], ["DIRECT-AUTO-SUGGESTED", ["guided"]]],
+    shots: [["KEYPAD-PLAIN", ["ref", "guided"]], ["KEYPAD", ["ref", "guided", "default"]], ["DIRECT-AUTO", ["guided"]], ["DIRECT-AUTO-SUGGESTED", ["guided"]]],
     docs: [["getting-the-pin-order", "Getting the pin order"], ["tree-auto-the-router-finds-the-tree", "Pins"]],
     extra: (site) => {
-      const msg = errorLine(site.get("KEYPAD-PLAIN").guided?.data)
-      return msg ? `<p class="note">What the router says for the plain wiring (<a href="examples.html#KEYPAD-PLAIN">KEYPAD-PLAIN</a>):</p><p class="errmsg">${esc(msg)}</p>` : ""
+      const msg = errorLine(site.get("E2").guided?.data)
+      return msg ? `<p class="note">What the router says with <code>swaps: "off"</code> (<a href="examples.html#E2">E2</a>, a mirrored header):</p><p class="errmsg">${esc(msg)}</p>` : ""
     },
+  },
+  {
+    id: "swaps",
+    title: "Lane swaps: any pin mapping",
+    text: `When the far end is wired in another order than the lanes arrive in, lanes swap (<code>swaps: "auto"</code>, the default). A swap block splits the lanes into two sets that each keep their order; one set crosses under the other on the bottom layer and rises again past it. Any order takes at most ⌈log₂ r⌉ such sections (r = rising runs), and a run that rises and drops again between sections stays under instead of taking two vias. On a tree the swaps happen nearest the leaves: taps join each line as usual, the line is sorted right after its last tap, and each join merges two sorted runs in one section, so the trunk never carries a big exchange. Exchanging two edge lanes takes a bypass of those two lanes only. A line with no straight long enough defers to the next one towards the trunk; if the trunk has none either you get <code>SWAP_NO_ROOM</code>. <code>swaps: { place: "late" }</code> puts blocks nearest the far end instead, <code>layer</code> picks the layer that crosses under, and <code>"off"</code> gives the old refusal. A lane that crosses under gains two vias, and tscircuit's DRC counts each via as 1.6 mm of length, so the router measures skew the same way; when the stubs can't take up the difference, a swapped bus is tuned in a zone on its longest straight. A differential pair whose P and N land the other way round crosses over once, in a symmetric X with two vias nearest the far end, and its partner takes the vias' length back in bumps beside it. The router adds no ground vias at a swap: place your own, and the swap keeps clear of them. On a bus with guard lanes, each group between guards swaps on its own and the guards stay straight; a signal wired across a guard is refused (SWAP_ACROSS_GUARD). A split bus swaps by choosing which lanes drop: each layer keeps its lanes' order at both ends and fans them out to their own pins, with no extra vias. One-layer boards don't swap.`,
+    snippet: `{ bus: "KEYS", entry: "taps", tree: "auto", path: [...] }                       // swaps: "auto" (default)
+{ bus: "BUS", path, swaps: { place: "late", layer: "bottom" } }                // blocks near the far end
+{ bus: "BUS", path, swaps: "off" }                                             // LANE_ORDER_MISMATCH instead
+// report.bundles[i].swaps: [{ at, line, sections, vias, under, lanes, length }]`,
+    shots: [["DIRECT-TREE-SWAP", ["guided"]], ["SWAP-FAR", ["guided"]], ["SWAP-REV", ["guided"]], ["SWAP-BEND", ["guided"]], ["SWAP-PAIR", ["guided"]], ["SWAP-GUARD", ["guided"]], ["SWAP-SPLIT-RIFFLE", ["guided"]]],
+    docs: [["lane-swaps", "Lane swaps"]],
+    extra: () => `<p class="note">The swap-free wiring of the same tree: <a href="examples.html#DIRECT-TREE">DIRECT-TREE</a>. A bus too short to swap: <a href="examples.html#E12">E12</a>. A signal wired across a guard: <a href="examples.html#E13">E13</a>.</p>`,
   },
   {
     id: "vias",
@@ -220,9 +232,9 @@ export const groundPour = (pins: string[]) => [
   {
     id: "via-rows",
     title: "Changing layer: via rows",
-    text: `A path vertex may name a layer. Every lane drops through its own via in a row centred on that vertex, and the pitch stays exact on both layers. When the pitch is tighter than a via, the lanes fan out with 45° jogs, pass their vias in two or three staggered rows, and fan back in (<a href="examples.html#L2">L2</a>). A pair keeps its gap and skew through the row (<a href="examples.html#L3">L3</a>). Via sizes and clearances come from the board's rules.`,
+    text: `A path vertex may name a layer. Every lane drops through its own via in a row centred on that vertex, and the pitch stays exact on both layers. When the pitch is tighter than a via, the lanes fan out with 45° jogs, pass their vias in two or three staggered rows, and fan back in (<a href="examples.html#L2">L2</a>). A pair keeps its gap and skew through the row (<a href="examples.html#L3">L3</a>). In a tap tree a row may sit before taps or on a branch: the lanes already there take a via, later taps join on the new layer (<a href="examples.html#LA1">LA1</a>, <a href="examples.html#LA2">LA2</a>). Via sizes and clearances come from the board's rules.`,
     snippet: `{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0, layer: "bottom" }, { x: 25, y: 0 }] }`,
-    shots: [["L2", ["guided", "default"]], ["CROSS-2L", ["guided", "default"]]],
+    shots: [["L2", ["guided", "default"]], ["LA2", ["guided"]], ["CROSS-2L", ["guided", "default"]]],
     docs: [["changing-layer-via-rows", "Changing layer: via rows"]],
     extra: () => `<p class="note"><a href="examples.html#CROSS-2L">CROSS-2L</a>: two 16-line buses crossing on a 2-layer board. One drops to the bottom under the other: one via row per layer change.</p>`,
   },
@@ -332,7 +344,7 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", layer: "bottom", path }] 
   {
     id: "tree-layers",
     title: "Planning on two layers",
-    text: `With <code>tree: { layers: "all" }</code> the search planner plans on both layers: the trunk may change layer through a via row, charged <code>viaCost</code> per line, and obstacles block only the layers they are on. The guides planner takes guides whose vertices name layers. A bundle that uses one layer is planned exactly as without the option.`,
+    text: `With <code>tree: { layers: "all" }</code> the search planner plans on both layers: any run (trunk or branch, before or after taps) may change layer through a via row, charged <code>viaCost</code> per line, lines leave their pads on the pad's layer, and obstacles block only the layers they are on (<a href="examples.html#LA3">LA3</a>). The guides planner takes guides whose vertices name layers. A bundle that uses one layer is planned exactly as without the option.`,
     snippet: `{ bus: "KEYS", entry: "taps", path, tree: { planner: "search", layers: "all", viaCost: "2mm" } }`,
     shots: [],
     docs: [["treelayers-planning-on-two-layers-phase-3", "tree.layers"]],
@@ -374,7 +386,7 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", layer: "bottom", path }] 
     shots: [["E2", ["ref", "guided"]]],
     docs: [["errors", "Errors"]],
     extra: (s) => {
-      const rows = ["E1", "E2", "E3", "E6", "FIT1", "E7", "E9", "D5"]
+      const rows = ["E1", "E2", "E12", "E3", "E6", "FIT1", "E7", "E9", "D5"]
         .map((k) => s.get(k))
         .filter((r) => r && !r.error)
         .map((r) => `<tr><th scope="row"><a href="examples.html#${r.entry.key}">${r.entry.key}</a></th><td>${esc(r.entry.title)}</td><td class="errmsg">${esc(errorLine(r.guided?.data) ?? outcome(r.guided).label)}</td></tr>`)

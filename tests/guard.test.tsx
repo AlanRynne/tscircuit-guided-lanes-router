@@ -13,10 +13,10 @@ setDefaultTimeout(60_000)
 
 const results = new Map<string, RenderResult>()
 beforeAll(async () => {
-  for (const id of ["GUARD1", "GUARD2", "GUARD3", "I2"]) {
+  for (const id of ["GUARD1", "GUARD2", "GUARD3", "SWAP-GUARD", "E13", "I2"]) {
     const f = allFixtures.find((x) => x.id === id)!
     const r = await renderWithLanes(f.board, f.bundles, f.options)
-    if (id.startsWith("GUARD")) writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
+    if (id.startsWith("GUARD") || id === "SWAP-GUARD") writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
     results.set(id, r)
   }
 })
@@ -42,8 +42,8 @@ const expectClean = (r: RenderResult) => {
   expect(r.drc.map((e: any) => e.message)).toEqual([])
 }
 
-describe("guard lanes: fixtures GUARD1–GUARD3 route with DRC 0", () => {
-  for (const f of guardFixtures) test(`${f.id}: ${f.title}`, () => expectClean(get(f.id)))
+describe("guard lanes: fixtures GUARD1–GUARD3 and SWAP-GUARD route with DRC 0", () => {
+  for (const f of guardFixtures.filter((x) => !x.expect)) test(`${f.id}: ${f.title}`, () => expectClean(get(f.id)))
 })
 
 describe("guard lanes", () => {
@@ -96,6 +96,31 @@ describe("guard lanes", () => {
     expect([0, 5, 10].map((k) => hits[k]!.name)).toEqual(Array(3).fill(b.guards![0]!.net))
   })
 
+  test("SWAP-GUARD: each group between guards swaps on its own; the guards stay straight on top, without vias", () => {
+    const r = get("SWAP-GUARD")
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBe(1)
+    // Each group of 4 reversed: two sections, the middle pair of each group runs straight.
+    expect(b.swaps![0]!.sections).toBe(2)
+    expect(b.lanes.map((l) => l.vias?.length ?? 0).filter((v) => v === 0).length).toBe(2)
+    const guardTraces = r.traces.filter((t) => /~guard|_guard/.test(String(t.connection_name)) || String(t.pcb_trace_id).includes("guard"))
+    expect(guardTraces.length).toBeGreaterThan(0)
+    for (const t of guardTraces) expect(t.route.every((p: any) => p.route_type === "wire" ? p.layer === "top" : true)).toBe(true)
+    // At the far end, each J2 pin carries the trace wired to it: the order across the bus reversed within each group.
+    // Signals before the block (it starts at x -24.2) and after it: reversed within each group of 4.
+    const sig = (x: number) => crossings(r, x).map((h) => h.name).filter((n) => n.startsWith("source_trace"))
+    const near = sig(-24.6)
+    const far = sig(-10)
+    expect(near.length).toBe(8)
+    expect(far).toEqual([...near.slice(0, 4).reverse(), ...near.slice(4).reverse()])
+  })
+
+  test("E13: a signal wired into the group across a guard is SWAP_ACROSS_GUARD, naming the lanes", () => {
+    const msg = get("E13").errors.map((e) => e.message).find((m) => m.startsWith("SWAP_ACROSS_GUARD in bundle"))
+    expect(msg).toBeDefined()
+    expect(msg!).toMatch(/source_trace_3, source_trace_4 would have to cross under a guard lane/)
+  })
+
   test("reference plane: an unbroken bottom pour is the bus's plane; GUARD3's notch is reported, not refused", () => {
     expect(get("GUARD1").report!.bundles[0]!.referencePlane).toEqual({ checked: true, planes: ["bottom"], gaps: [] })
     const plane = get("GUARD3").report!.bundles[0]!.referencePlane!
@@ -145,13 +170,13 @@ describe("guard lanes: refusals", () => {
     expect(code({ guardLanes: { net: "GND", every: 3 } })).toBe("GUARD_NOT_CONNECTED")
   })
 
-  test("bad options and shapes it doesn't run on yet are UNKNOWN_BUNDLE", () => {
-    expect(code({ guardLanes: true as any })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", edges: false } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", every: 0 } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", stitch: 0 } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ tree: "auto" })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ entry: "taps" })).toBe("UNKNOWN_BUNDLE")
+  test("bad options and shapes it doesn't run on yet are CONFIG_INVALID", () => {
+    expect(code({ guardLanes: true as any })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", edges: false } })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", every: 0 } })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", stitch: 0 } })).toBe("CONFIG_INVALID")
+    expect(code({ tree: "auto" })).toBe("CONFIG_INVALID")
+    expect(code({ entry: "taps" })).toBe("CONFIG_INVALID")
   })
 
   test("without stitch, no vias", () => {

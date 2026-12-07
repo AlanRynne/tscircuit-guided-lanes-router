@@ -181,3 +181,26 @@ export const directSketchFixture: Fixture = {
     </board>
   ),
 }
+
+/**
+ * Lane swaps (custom pin mappings): the hand-drawn tree of DIRECT-TREE, with U1 wired in key order (pin 1 =
+ * K1, pin 2 = K2, ...) instead of the order the tree delivers. Each branch sorts its lanes on its straight
+ * after its last tap, and the trunk merges each branch as it joins (src/swap.ts). No order is refused.
+ */
+export const KEY_ORDER = Array.from({ length: ROWS * COLS }, (_, i) => `K${i + 1}`)
+const keyOrderSignals = KEY_ORDER.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)
+export const directTreeSwapFixture: Fixture = {
+  id: "DIRECT-TREE-SWAP",
+  title: "The drawn tree with U1 wired in key order: lanes swap into place, near the leaves first",
+  bundles: [{ bus: "KEYS", entry: "taps", path: [{ x: -75, y: GAP_Y }, { x: 30, y: GAP_Y }], branches, maxUncoupled: "10mm" }],
+  board: (phase) => (
+    <board width="170mm" height="110mm">
+      {phase}
+      {keys}
+      {ground}
+      <PadRow name="U1" n={16} pitch={1.27} x={40} y={GAP_Y} />
+      {keyOrderSignals}
+      <bus name="KEYS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={KEY_ORDER.map((n) => `L_${n}`)} />
+    </board>
+  ),
+}

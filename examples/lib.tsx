@@ -107,7 +107,7 @@ export const busBoard =
 
 /** A differential pair between two 2-pad parts. */
 export const pairBoard =
-  (o: { a: { x: number; y: number; rotation?: number }; b: { x: number; y: number; rotation?: number }; skew?: string; swap?: boolean; w?: number; h?: number }) =>
+  (o: { a: { x: number; y: number; rotation?: number }; b: { x: number; y: number; rotation?: number }; skew?: string; swap?: boolean; w?: number; h?: number; extra?: ReactElement[] }) =>
   (phase: ReactElement) => (
     <board width={`${o.w ?? 60}mm`} height={`${o.h ?? 40}mm`}>
       {phase}
@@ -116,6 +116,7 @@ export const pairBoard =
       <trace name="DP" from=".U1 > .pin1" to={o.swap ? ".U2 > .pin2" : ".U2 > .pin1"} routingPhaseIndex={1} />
       <trace name="DM" from=".U1 > .pin2" to={o.swap ? ".U2 > .pin1" : ".U2 > .pin2"} routingPhaseIndex={1} />
       <differentialpair name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm" maxLengthSkew={o.skew ?? "0.635mm"} maxUncoupledLength="4mm" />
+      {o.extra}
     </board>
   )
 

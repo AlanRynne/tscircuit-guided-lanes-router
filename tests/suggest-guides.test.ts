@@ -44,7 +44,7 @@ describe("suggestGuides", () => {
   }, 30_000)
 
   test('vias: "auto" is refused: the guides planner places no vias', () => {
-    expect(codeOf(() => suggestGuides(renderBoard(spec), { ...cfg, vias: "auto" }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => suggestGuides(renderBoard(spec), { ...cfg, vias: "auto" }))).toBe("CONFIG_INVALID")
   })
 })
 

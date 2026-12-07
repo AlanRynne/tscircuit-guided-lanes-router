@@ -13,7 +13,6 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import { allFixtures } from "../../examples/fixtures"
 import { extraFixtures } from "./extra"
-import { phase4Fixtures } from "../../examples/phase4"
 import { noRouting } from "../../examples/lib"
 import { guidedLanes } from "../../src"
 import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport } from "../../src"
@@ -36,7 +35,7 @@ let makeBoard: (phases: any) => any
 let phasesFor: (algo: (i: number, bundles: BundleConfig[]) => any) => any
 
 if (kind === "fixture") {
-  const f = [...allFixtures, ...extraFixtures, ...phase4Fixtures].find((x) => x.id === id)!
+  const f = [...allFixtures, ...extraFixtures].find((x) => x.id === id)!
   bundles = f.bundles
   options = f.options ?? {}
   makeBoard = (phases) => f.board(phases, guided)
@@ -129,7 +128,11 @@ async function impedanceOf(r: GuidedLanesReport, cj: any[], s: any) {
         let solved: any
         if (solve && target && r.stackup && rules) {
           try {
-            const x = solve({ target: target.nominal, kind, layer, stackup: r.stackup }, rules)
+            let x = solve({ target: target.nominal, kind, layer, stackup: r.stackup }, rules)
+            // The board's minimum trace width binds the solve too: a pair whose width at gap = width comes out
+            // under it takes the minimum width and the gap that gives the target there (as src/router.ts does).
+            const minW = s?.minTraceWidth
+            if (kind === "differential" && minW !== undefined && x.width < minW - 1e-9) x = solve({ target: target.nominal, kind, layer, stackup: r.stackup, width: minW }, rules)
             solved = { width: x.width, gap: x.gap, z0: x.z0, zdiff: x.zdiff, model: x.model, accuracy: x.accuracy }
           } catch (e: any) {
             solved = { error: String(e?.message ?? e).slice(0, 200) }
@@ -163,9 +166,20 @@ function parseImpedance(v: number | string): { nominal: number; min: number; max
 }
 
 let srj: any
+/** Time inside our routing phases alone (start to complete), apart from the rest of tscircuit's render. */
+let routerMs = 0
 const capture = (fn: (s: any) => Promise<any>) => async (s: any) => {
   srj ??= s
-  return fn(s)
+  const r: any = await fn(s)
+  if (r && typeof r.start === "function" && typeof r.on === "function") {
+    let t0 = 0
+    const start = r.start.bind(r)
+    r.start = () => ((t0 = performance.now()), start())
+    const stop = () => (routerMs += performance.now() - t0)
+    r.on("complete", stop)
+    r.on("error", stop)
+  }
+  return r
 }
 const phase = (i: number, b: BundleConfig[]) => {
   if (kind === "mixer") bundles = b
@@ -183,7 +197,7 @@ await c.renderUntilSettled().catch((e: any) => (crashed = String(e?.message ?? e
 const ms = Math.round(performance.now() - t0)
 const cj = c.getCircuitJson() as any[]
 
-const out: any = { id, variant, ms }
+const out: any = { id, variant, ms, ...(variant === "guided" ? { routerMs: Math.round(routerMs) } : {}) }
 if (variant === "unrouted") {
   out.lines = (srj?.connections ?? []).map((x: any) => x.source_trace_id ?? x.name)
   // The reference tree: the drawn path (trunk) and branches, as the designer gave them.

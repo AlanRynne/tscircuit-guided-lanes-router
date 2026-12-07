@@ -16,7 +16,7 @@ import {
 import { DECLARATIONS } from "../src/wrapper"
 import { dir, dist, segShapeDist, turnDeg, type Pt } from "../src/geometry"
 import { allFixtures, errorFixtures } from "../examples/fixtures"
-import { SLOW } from "./helpers/slow"
+import { SLOW, SLOW_FIXTURES, SLOW_FIXTURE_TIMEOUT } from "./helpers/slow"
 
 setDefaultTimeout(60_000)
 
@@ -242,7 +242,7 @@ describe("relax pipeline on every fixture", () => {
           expect(b.relax!.lengthBefore).toBeCloseTo(was.totalLength, 9)
         })
       }
-    })
+    }, SLOW_FIXTURES.includes(f.id) ? SLOW_FIXTURE_TIMEOUT : undefined)
   }
 })
 
