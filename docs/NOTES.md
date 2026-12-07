@@ -78,9 +78,10 @@ The router reads each exit's layer from its point. An exit on another layer than
 
 ## Gate 3 and the crossing-buses board (Phase 3, brief L)
 
-- `CROSS-2L` (examples/cross.tsx): 1.27 mm headers 100 mm apart, buses at the default 0.6 mm pitch, so `maxUncoupled` is 12 mm for the fan-in. Each bus alone routes on top with DRC 0 (tests/cross.test.tsx). Before via rows land, a vertex's `layer` is ignored and the full board fails with OBSTACLE_COLLISION where the buses cross; that is why it isn't in BENCH_BOARDS or on the site yet.
+- `CROSS-2L` (examples/cross.tsx): 1.27 mm headers 100 mm apart, buses at the default 0.6 mm pitch, so `maxUncoupled` is 12 mm for the fan-in. Each bus alone routes on top with DRC 0 (tests/cross.test.tsx). Before via rows landed, a vertex's `layer` was ignored and the full board failed with OBSTACLE_COLLISION where the buses cross. Since Phase 3 M it is in BENCH_BOARDS and on the site (group "Layers: crossing buses"): 32/32 lines, DRC 0, bus V 2 via rows for 2 layer changes, 32 vias, about 25 s to render.
 - Gate 3's Vias measure counts layer changes on the guide the bundle routed: the planner's tree when it reports one, else the drawn path and branches. A vertex counts when it names a layer other than the one in force. Via rows come from the bundle report's `viaRows` array (one entry per row, whatever its stagger); a bundle fails when it has more rows than layer changes. Tap vias (`entry: "taps"`) are not via rows and don't count.
-- `CROSS-2L-AUTO` (straight guides, `tree: "auto"` on bus V) is defined for the layer-aware search planner but not benched.
+- `CROSS-2L-AUTO` (straight guides, `tree: "auto"` on bus V) is defined for the layer-aware search planner but not benched (it needs a direct-entry planner; see below).
+- Gate 3 result (Phase 3 M, 7 Dec 2026, at the merge of PR 19): PASS. Gate 1 passes; gate 2 still fails on the same tap-topology gap (tracked, not a blocker). `PHASE3_BOARDS` (CROSS-2L, FANOUT-QFN) are in BENCH_BOARDS; gate 3 still names them so dropping one fails loudly.
 
 ## Via rows (Phase 3, brief H)
 

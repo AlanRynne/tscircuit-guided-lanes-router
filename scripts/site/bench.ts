@@ -11,7 +11,7 @@ import type { Result } from "./collect"
  * baseline, with the tscircuit versions it was measured on.
  */
 
-/** Benchmark boards: the mixer boards, the keyboards, the fanout boards and the hand-off board. Later phases add theirs. */
+/** Benchmark boards: the mixer boards, the keyboards, the fanout boards, the hand-off board and the crossing-buses board. Later phases add theirs. */
 export const BENCH_BOARDS = [
   "p1",
   "p5",
@@ -33,13 +33,11 @@ export const BENCH_BOARDS = [
   "FANOUT-QFN",
   "HANDOFF",
   "STAGGER-AUTO",
+  "CROSS-2L",
 ]
 
-/**
- * Boards gate 3 needs on top of BENCH_BOARDS: the crossing-buses board. Phase 3 M moves it into
- * BENCH_BOARDS (and the site) once via rows land; until then gate 3 reports it as "no result".
- */
-export const PHASE3_BOARDS = ["CROSS-2L"]
+/** Phase 3 boards. They are in BENCH_BOARDS too (Phase 3 M); gate 3 still names them so it fails loudly if one is dropped. */
+export const PHASE3_BOARDS = ["CROSS-2L", "FANOUT-QFN"]
 
 /** Targets from the plan's Measures table. */
 export const TARGETS = {
