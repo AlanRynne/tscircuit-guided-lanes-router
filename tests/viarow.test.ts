@@ -53,9 +53,16 @@ describe("placeViaRow", () => {
     checkRow(r, { pad: 0.3, w: 0.15, gap: 0.1 })
   })
 
-  test("a pitch tighter than the via staggers and widens, keeping lane order", () => {
+  test("a pitch tighter than the via spreads the lanes; one row once the spread holds the vias side by side", () => {
     const r = row(8, 0.3)
-    expect(r.rows).toBeGreaterThan(1)
+    expect(r.rows).toBe(1)
+    expect(r.rowPitch).toBeGreaterThanOrEqual(0.4)
+    checkRow(r, { pad: 0.3, w: 0.15, gap: 0.1 })
+  })
+
+  test("a via wider than the spread staggers, keeping lane order", () => {
+    const r = row(8, 0.3, { via: { pad: 0.8, hole: 0.4 } })
+    expect(r.rows).toBe(2)
     expect(r.rowPitch).toBeGreaterThan(0.3)
     const ys = r.vias.map((v) => v.at.y)
     expect([...ys].sort((a, b) => a - b)).toEqual(ys)
@@ -64,7 +71,7 @@ describe("placeViaRow", () => {
       expect(l.pts[0]!.y).toBeCloseTo(5 + laneOffset(i, 8, 0.3))
       expect(l.pts[l.pts.length - 1]!.y).toBeCloseTo(5 + laneOffset(i, 8, 0.3))
     })
-    checkRow(r, { pad: 0.3, w: 0.15, gap: 0.1 })
+    checkRow(r, { pad: 0.8, w: 0.15, gap: 0.1 })
   })
 
   test("a big via at a tight pitch takes two rows; a wide via-to-via gap three", () => {
@@ -78,11 +85,11 @@ describe("placeViaRow", () => {
   })
 
   test("a pair keeps symmetric offsets through a staggered row", () => {
-    const r = row(2, 0.25)
+    const r = row(2, 0.25, { via: { pad: 0.8, hole: 0.4 } })
     expect(r.rows).toBe(2)
     const len = r.lanes.map((l) => l.pts.slice(1).reduce((s, q, i) => s + dist(l.pts[i]!, q), 0))
     expect(Math.abs(len[0]! - len[1]!)).toBeLessThan(1e-9)
-    checkRow(r, { pad: 0.3, w: 0.15, gap: 0.1 })
+    checkRow(r, { pad: 0.8, w: 0.15, gap: 0.1 })
   })
 
   test("any direction", () => {

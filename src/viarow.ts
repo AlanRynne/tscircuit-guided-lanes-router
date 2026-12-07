@@ -1,5 +1,6 @@
 import { type Pt, add, dist, mul, norm, perpLeft, pointSegDist, segSegDist } from "./geometry"
-import type { GuidedPt } from "./types"
+import type { GuidedLanesReport, GuidedPt } from "./types"
+import { type Stackup, viaBarrelLength } from "./stackup"
 
 /**
  * Via rows: where a bundle changes copper layer, every lane drops through its own via, in one row across
@@ -121,13 +122,15 @@ export function placeViaRow(input: ViaRowInput): ViaRow {
       // Spread lanes jog at 45°: side by side they are P/√2 apart, and the shortest jog must be a whole segment.
       P = Math.max(P, Math.SQRT2 * (w + traceGap), p + (N % 2 === 0 ? Math.SQRT2 * lmin : lmin / Math.SQRT2))
     }
+    // Spreading for the jogs can leave room for the vias side by side: then one row is shortest.
+    if (P >= viaGap - EPS) rows = 1
   }
   const spread = P > p + EPS
   const D = input.lanes.map((_, i) => centre + (i - (N - 1) / 2) * P)
   const d = input.lanes.map((l) => l.offset)
   const fan = spread ? Math.max(...D.map((x, i) => Math.abs(x - d[i]!))) : 0
   // Rows along u: neighbouring lanes sit in neighbouring rows, P apart across, s apart along.
-  let s = rows > 1 ? Math.sqrt(Math.max(0, viaGap * viaGap - P * P)) + 1e-6 : 0
+  let s = rows > 1 ? Math.sqrt(Math.max(0, viaGap * viaGap - P * P)) : 0
   let m = spread ? lmin : Math.max(lmin, pad / 2 + viaToTrace)
 
   const build = () => {
@@ -188,5 +191,19 @@ export function placeViaRow(input: ViaRowInput): ViaRow {
     halfWidth,
     rowPitch: P,
     lanes: out.lanes,
+  }
+}
+
+/**
+ * With a stackup: each lane's via barrels (`LaneReport.viaLength`), and the bundle's skew with them added
+ * (`BundleReport.skewWithVias`). `length` and `skew` stay planar, as tscircuit's DRC measures them.
+ */
+export function addViaLengths(report: GuidedLanesReport, stackup: Stackup | undefined): void {
+  if (!stackup) return
+  for (const b of report.bundles) {
+    if (!b.lanes.some((l) => l.vias?.length)) continue
+    for (const l of b.lanes) l.viaLength = (l.vias ?? []).reduce((s, v) => s + viaBarrelLength(stackup, v.from, v.to), 0)
+    const total = b.lanes.map((l) => l.length + (l.viaLength ?? 0))
+    b.skewWithVias = Math.max(...total) - Math.min(...total)
   }
 }

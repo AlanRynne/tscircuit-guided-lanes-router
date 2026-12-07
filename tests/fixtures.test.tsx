@@ -26,7 +26,7 @@ const render = (id: string) => {
     const f = byId(id)
     cache.set(
       id,
-      renderWithLanes(f.board, f.bundles).then((r) => {
+      renderWithLanes(f.board, f.bundles, f.options).then((r) => {
         writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
         return r
       }),
