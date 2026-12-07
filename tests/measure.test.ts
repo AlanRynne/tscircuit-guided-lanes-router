@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { earlierLengths, GuidedLanesSolver, phaseOptions, routedLengths, traceLength } from "../src"
+import { DRC_VIA_LENGTH, earlierLengths, GuidedLanesSolver, phaseOptions, routedLengths, traceLength } from "../src"
 import type { SimpleRouteJsonInput, SrjTrace } from "../src"
 
 const wire = (x: number, y: number) => ({ route_type: "wire", x, y, width: 0.15, layer: "top" })
@@ -22,6 +22,15 @@ const srj = (traces: SrjTrace[]): SimpleRouteJsonInput => ({
 describe("measure", () => {
   test("a trace's length is its wires', planar; vias add nothing", () => {
     expect(traceLength(trace("t", "a", [[0, 0], [3, 0], [3, 4]]))).toBeCloseTo(7, 12)
+  })
+
+  test("with vias, each via counts DRC_VIA_LENGTH, on earlier traces and on lanes", () => {
+    const t = trace("t", "a", [[0, 0], [3, 0], [3, 4]])
+    expect(traceLength(t, true)).toBeCloseTo(7 + DRC_VIA_LENGTH, 12)
+    const m = routedLengths(srj([t]), [{ lanes: [{ connection: "b", length: 4, vias: [{}, {}] } as any] }], true)
+    expect(m.get("a")).toBeCloseTo(7 + DRC_VIA_LENGTH, 12)
+    expect(m.get("b")).toBeCloseTo(4 + 2 * DRC_VIA_LENGTH, 12)
+    expect(routedLengths(srj([t]), [{ lanes: [{ connection: "b", length: 4, vias: [{}, {}] } as any] }]).get("b")).toBe(4)
   })
 
   test("earlier phases' traces sum per connection; a trace without a name goes by its id", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
-import { checkFit, guidedLanes, placeViaRow, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput, type StackupInput, type ViaRowFn } from "../src"
+import { checkFit, DRC_VIA_LENGTH, guidedLanes, placeViaRow, solveGuidedLanes, type BundleConfig, type SimpleRouteJsonInput, type StackupInput, type ViaRowFn } from "../src"
 import { laneLayers } from "../src/order"
 import { dist, type Pt } from "../src/geometry"
 import { splitBoard, splitBundles, splitFixture, SPLIT_N } from "../examples/split"
@@ -188,7 +188,9 @@ describe("split bundles: config, injection, stackup", () => {
     for (const l of b.lanes) expect(l.viaLength ?? 0).toBeCloseTo(l.layer === "bottom" ? 2 * barrel : 0, 9)
     const withVias = b.lanes.map((l) => l.length + (l.viaLength ?? 0))
     expect(b.skewWithVias!).toBeCloseTo(Math.max(...withVias) - Math.min(...withVias), 9)
-    expect(b.skewWithVias!).toBeGreaterThan(b.skew)
+    // `skew` is tscircuit's DRC measure: planar length plus a fixed DRC_VIA_LENGTH per via.
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * DRC_VIA_LENGTH)
+    expect(b.skew).toBeCloseTo(Math.max(...drc) - Math.min(...drc), 9)
   })
 
   test("vias sit past the stubs: every via is clear of the pads, and on its lane's full-width line", async () => {

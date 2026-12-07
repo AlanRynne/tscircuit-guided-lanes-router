@@ -179,7 +179,8 @@ export class GuidedLanesSolver extends BaseSolver {
    * routed after this phase can't be measured yet, and is noted in the report.
    */
   private checkLengthMatch() {
-    const lengths = routedLengths(this.srj, this.routed.map((r) => r.report))
+    // As tscircuit's DRC measures: each via counts DRC_VIA_LENGTH.
+    const lengths = routedLengths(this.srj, this.routed.map((r) => r.report), true)
     for (const r of this.routed) {
       if (r.report.kind !== "bus") continue
       const bus = (this.srj.buses ?? []).find((b) => b.busId === r.report.bundle || b.name === r.report.bundle)

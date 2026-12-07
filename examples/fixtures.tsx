@@ -440,6 +440,14 @@ integrationFixtures.push(
   { id: "SWAP-REV", title: "Lane swaps: far header mirrored, all 8 lanes reversed in swap blocks", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: (k) => 9 - k }) },
   { id: "SWAP-FAR", title: "Lane swaps: the two edge lanes exchanged (lanes 1 and 8)", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: swapFar }) },
   { id: "SWAP-LATE", title: 'Lane swaps placed near the far end (swaps: { place: "late" })', bundles: [{ bus: "BUS", path: straight, swaps: { place: "late" } }], board: busBoard({ n: 8, map: swapFar }) },
+  // A reversed bus with two bends and a 1 mm maxLengthSkew. The lanes cross under 0 to 2 times (each crossing is
+  // two vias, which tscircuit's DRC counts as 1.6 mm each), so the router tunes them in a zone on the long straight.
+  {
+    id: "SWAP-BEND",
+    title: "Lane swaps with bends and a 1 mm skew limit: the swap vias' length is tuned out in a zone",
+    bundles: [{ bus: "BUS", path: [{ x: -26, y: -6 }, { x: -6, y: -6 }, { x: -6, y: 6 }, { x: 26, y: 6 }] }],
+    board: busBoard({ n: 8, y0: -6, y1: 6, map: (k) => 9 - k, maxLengthSkew: "1mm" }),
+  },
 )
 integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directTreeSwapFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 

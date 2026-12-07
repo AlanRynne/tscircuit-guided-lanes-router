@@ -35,6 +35,7 @@ export {
   defaultCornerLength,
   planBumps,
   BUMP_GAIN,
+  DRC_VIA_LENGTH,
   routePlan,
 } from "./router"
 export {
