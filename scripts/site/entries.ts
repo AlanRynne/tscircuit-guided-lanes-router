@@ -1,4 +1,4 @@
-import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../../examples/fixtures"
+import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures, showcaseFixtures } from "../../examples/fixtures"
 import { layerFixtures } from "../../examples/layers"
 import { guardFixtures } from "../../examples/guard"
 import { singleFixtures } from "../../examples/single"
@@ -138,18 +138,19 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Length tuning: zones (TZ)", blurb: "Skew no stub can absorb, taken by a tuning zone on a straight of the guide: the bus fans out to a wider pitch, the short lanes meander, and the bus closes back to its exact pitch. Each board shows its match groups pass or fail.", entries: fixtureEntries("Length tuning: zones (TZ)", [...integrationFixtures, ...errorFixtures].filter(isZone).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
+  { name: "Showcase (MIXED)", blurb: "A mixed-signal MCU board on JLCPCB's 4-layer stackup with the Phase 4 features together: a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 power lane with mergeNets, and the rest left to the default router.", entries: fixtureEntries("Showcase (MIXED)", showcaseFixtures) },
   { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
 ]
 
 /** The realistic boards the gallery opens with. p7 is a mixer board (mixer.html has its notes). */
-export const SHOWCASE = ["CROSS-2L", "FANOUT-QFN", "p7", "STAGGER-AUTO", "DIRECT-AUTO-SUGGESTED"]
+export const SHOWCASE = ["MIXED-4L", "CROSS-2L", "FANOUT-QFN", "p7", "STAGGER-AUTO", "DIRECT-AUTO-SUGGESTED"]
 
 /**
  * The gallery (examples.html): the showcase, then one or two boards per feature, then the errors. Every other
  * fixture is unlisted: rendered for gate 1 and shown as a row of the "All test fixtures" table.
  */
 const gallery: { name: string; blurb: string; keys: string[] }[] = [
-  { name: "Showcase", blurb: "Realistic boards, each using several features at once: two 16-line buses crossing on two layers through via rows, a 0.4 mm QFN escaped through a <fanout> to a connector on the bottom layer, a mixer's 32 lines collected by a hand-drawn tree, a split keyboard half collected with 45° runs, and a 4 × 4 key grid whose tree the planner finds from one guide line.", keys: SHOWCASE },
+  { name: "Showcase", blurb: "Realistic boards, each using several features at once: a mixed-signal MCU board (a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, 90 Ω USB, GND-guarded ADC inputs, a 3V3 power lane, the rest by the default router), two 16-line buses crossing on two layers through via rows, a 0.4 mm QFN escaped through a <fanout> to a connector on the bottom layer, a mixer's 32 lines collected by a hand-drawn tree, a split keyboard half collected with 45° runs, and a 4 × 4 key grid whose tree the planner finds from one guide line.", keys: SHOWCASE },
   { name: "Getting started", blurb: "The smallest working setup (a four-line bus between two headers), and a keypad whose header pin order comes from suggestPinOrder.", keys: ["MINIMAL", "KEYPAD"] },
   { name: "Buses and corners", blurb: "N lanes at an exact pitch: an S-bend, a two-row header at one end, and any-angle runs with arc corners.", keys: ["G5", "G8", "G14"] },
   { name: "Differential pairs", blurb: "Pairs with a skew limit: bumps on the shorter trace after a bend, and after an arc corner.", keys: ["D3", "D7"] },
