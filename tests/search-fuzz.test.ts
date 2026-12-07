@@ -49,17 +49,19 @@ const board = (seed: number) => {
   return { spec, frame: frames[int(0, frames.length - 1)]! }
 }
 
-test(`search planner fuzz: ${BOARDS} seeded boards plan and route clear, or fail with a planner error`, () => {
+// Square runs, and 45° runs (diagonal steps, merges at 45°) on the same boards.
+for (const runs of ["square", "45"] as const)
+test(`search planner fuzz (${runs} runs): ${BOARDS} seeded boards plan and route clear, or fail with a planner error`, () => {
   const outcome: Record<string, number> = {}
   const slow: string[] = []
   for (let seed = 1; seed <= BOARDS; seed++) {
     const { spec, frame } = board(seed)
     const t0 = performance.now()
-    const cfg: BundleConfig = { bus: "BUS", path: framePath(trunk, frame), entry: "taps", maxUncoupled: "20mm", tree: { planner: "search", thorough: false, gridStep: 1 } as any }
+    const cfg: BundleConfig = { bus: "BUS", path: framePath(trunk, frame), entry: "taps", maxUncoupled: "20mm", tree: { planner: "search", thorough: false, gridStep: 1, runs } as any }
     let result = "ok"
     try {
       // The free plan's order, wired onto the end pins, then plan and route with those pins.
-      const free = planBundle(renderBoard(spec, frame), { ...cfg, tree: { planner: "search", pins: "free", thorough: false, gridStep: 1 } as any })
+      const free = planBundle(renderBoard(spec, frame), { ...cfg, tree: { planner: "search", pins: "free", thorough: false, gridStep: 1, runs } as any })
       const wired: Spec = { ...spec, endOrder: { BUS: [...free.order].reverse() } }
       const srj = renderBoard(wired, frame)
       const { traces } = solveGuidedLanes(srj, { bundles: [cfg] })
@@ -74,6 +76,6 @@ test(`search planner fuzz: ${BOARDS} seeded boards plan and route clear, or fail
     const ms = performance.now() - t0
     if (ms >= 5000) slow.push(`seed ${seed}: ${ms.toFixed(0)} ms`)
   }
-  console.log("fuzz outcomes", JSON.stringify(outcome))
+  console.log(`fuzz outcomes (${runs})`, JSON.stringify(outcome))
   expect(slow).toEqual([])
 }, 120_000)

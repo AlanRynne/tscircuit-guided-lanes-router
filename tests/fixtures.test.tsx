@@ -10,13 +10,13 @@ import { PLAIN_ORDER, SKETCH_ORDER, SUGGESTED_ORDER, directAutoFixture } from ".
 import { suggestPinOrder } from "../tools/pin-order"
 import { boardRules, minSegmentLength } from "../src"
 import { drcThresholds } from "./helpers/drc-probe"
-import { dir, dist, polylineLength, segSegDist, turnDeg, type Pt } from "../src/geometry"
+import { add, arcCorners, dir, dist, dot, mul, perpLeft, polylineLength, segSegDist, sub, turnDeg, type Pt } from "../src/geometry"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
 import { writePcbSnapshot } from "./fixtures/snapshot"
 import { slowDescribe, slowTest } from "./helpers/slow"
 
 /** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED"]
+const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE"]
 const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
@@ -59,21 +59,68 @@ const maxTurn = (lanes: Pt[][]) => {
   return worst
 }
 
-const expectClean = (r: RenderResult) => {
+/**
+ * tscircuit's routing checks warn (pcb_trace_style_warning, not an error) about runs over 5 mm off the
+ * 45° grid. geometry: "any-angle" asks for exactly that, so its fixtures accept those warnings only.
+ */
+const expectClean = (r: RenderResult, anyAngle = false) => {
   expect(r.errors.map((e) => e.message)).toEqual([])
-  expect(drcErrors(r).map((e: any) => e.message)).toEqual([])
+  expect(drcErrors(r).filter((e: any) => !(anyAngle && e.type === "pcb_trace_style_warning")).map((e: any) => e.message)).toEqual([])
   expect(r.report).toBeDefined()
 }
+
+/** Where the lanes cross the line through P square to u, as distances along perpLeft(u), sorted; and their gaps. */
+const pitchesAcross = (lanes: Pt[][], P: Pt, u: Pt) => {
+  const n = perpLeft(u)
+  const ts: number[] = []
+  for (const l of lanes)
+    for (let i = 0; i < l.length - 1; i++) {
+      const a = l[i]!
+      const b = l[i + 1]!
+      const sa = dot(sub(a, P), u)
+      const sb = dot(sub(b, P), u)
+      if (sa * sb > 0 || sa === sb) continue
+      const q = add(a, mul(sub(b, a), sa / (sa - sb)))
+      ts.push(dot(sub(q, P), n))
+    }
+  ts.sort((p, q) => p - q)
+  return { ts, gaps: ts.slice(1).map((t, i) => t - ts[i]!) }
+}
+
+/** Each lane crosses every radius through the middle of one of the arc's chords once, a pitch apart: concentric arcs. */
+const expectArcPitch = (lanes: Pt[][], path: Pt[], corner: number, radius: number, dMax: number, pitch: number, n: number) => {
+  const { arcs } = arcCorners(path, radius, radius + dMax, 0.01)
+  const arc = arcs[corner]!
+  for (let k = 0; k < arc.n; k++) {
+    const a = arc.start + (arc.sweep * (k + 0.5)) / arc.n
+    const ray = { x: Math.cos(a), y: Math.sin(a) }
+    // Square to the ray, through a point on it inside the bundle.
+    const P = add(arc.center, mul(ray, radius))
+    const { ts, gaps } = pitchesAcross(lanes.map((l) => l.filter((q) => dist(q, arc.center) < radius + dMax + 1)), P, perpLeft(ray))
+    expect(ts.length).toBe(n)
+    for (const g of gaps) expect(g).toBeCloseTo(pitch, 9)
+  }
+  return arc
+}
+
+const isAnyAngle = (id: string) => byId(id).bundles.some((b) => b.geometry === "any-angle")
+const hasArcs = (id: string) => byId(id).bundles.some((b) => b.corners === "arc")
 
 describe("router fixtures: geometry", () => {
   for (const f of geometryFixtures)
     test(`${f.id} ${f.title}: routes with no errors and passes DRC; corners are 45°, never 90° or acute`, async () => {
       const r = await render(f.id)
-      expectClean(r)
+      expectClean(r, isAnyAngle(f.id))
       expect(maxTurn(lanesOf(r))).toBeLessThanOrEqual(45 + 1e-6)
       const b = r.report!.bundles[0]!
+      // Arc chords are exempt from the minimum: a short segment there turns the same small way at both ends.
+      const isChord = (l: Pt[], i: number) => {
+        const t1 = turnDeg(dir(l[i - 1]!, l[i]!), dir(l[i]!, l[i + 1]!))
+        const t2 = turnDeg(dir(l[i]!, l[i + 1]!), dir(l[i + 1]!, l[i + 2]!))
+        return hasArcs(f.id) && t1 * t2 > 0 && Math.abs(t1) < 20 && Math.abs(t2) < 20
+      }
       for (const l of lanesOf(r))
-        for (let i = 1; i < l.length - 2; i++) expect(dist(l[i]!, l[i + 1]!)).toBeGreaterThanOrEqual(minSegmentLength(b.width) - 1e-9)
+        for (let i = 1; i < l.length - 2; i++) if (!isChord(l, i)) expect(dist(l[i]!, l[i + 1]!)).toBeGreaterThanOrEqual(minSegmentLength(b.width) - 1e-9)
     })
 
   test("G1 constant pitch, zero skew along the path", async () => {
@@ -126,6 +173,64 @@ describe("router fixtures: geometry", () => {
             expect(segSegDist(lanes[i]![a]!, lanes[i]![a + 1]!, lanes[k]![z]!, lanes[k]![z + 1]!)).toBeGreaterThan(0.2)
   })
 
+  const C30 = Math.cos(Math.PI / 6)
+  const S30 = 0.5
+  test("G11 any angle, 30° bend: pitch exact on the 30° run; a sharp 30° corner adds 2·tan(15°)·d", async () => {
+    const r = await render("G11")
+    const b = r.report!.bundles[0]!
+    for (const g of pitchesAtX(lanesOf(r), -15).gaps) expect(g).toBeCloseTo(0.6, 9)
+    const { ts, gaps } = pitchesAcross(lanesOf(r), { x: 10 * C30, y: 10 * S30 }, { x: C30, y: S30 })
+    expect(ts.length).toBe(4)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    expect(b.pathSkew).toBeCloseTo(2 * Math.tan(Math.PI / 12) * 1.8, 9)
+  })
+
+  test("G12 any angle, 60° turn: cut into two 30° turns, pitch exact after it", async () => {
+    const r = await render("G12")
+    const b = r.report!.bundles[0]!
+    const { ts, gaps } = pitchesAcross(lanesOf(r), { x: 10 * S30, y: 10 * C30 }, { x: S30, y: C30 })
+    expect(ts.length).toBe(4)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    expect(b.pathSkew).toBeCloseTo(2 * 2 * Math.tan(Math.PI / 12) * 1.8, 9)
+    // The 60° corner is gone: every lane turns by at most 30° anywhere along the path.
+    for (const l of lanesOf(r)) {
+      const along = l.filter((q) => q.x > -20 && q.y < 8)
+      expect(maxTurn([along])).toBeLessThanOrEqual(30 + 1e-6)
+    }
+  })
+
+  test("G13 arc corners, 90° bend: concentric arcs at exact pitch; skew is the polygon's, near π/2·d", async () => {
+    const r = await render("G13")
+    const b = r.report!.bundles[0]!
+    expect(b.cornerRadius).toBeCloseTo(0.9 + Math.max(3 * 0.2, minSegmentLength(0.2)), 9)
+    const arc = expectArcPitch(lanesOf(r), byId("G13").bundles[0]!.path!, 0, b.cornerRadius!, 0.9, 0.6, 4)
+    const d = Math.abs(arc.sweep) / arc.n
+    // Mitred offsets of the chords: turns of δ/2, δ, …, δ, δ/2, each adding 2·tan(turn/2)·offset.
+    expect(b.pathSkew).toBeCloseTo(1.8 * (2 * 2 * Math.tan(d / 4) + (arc.n - 1) * 2 * Math.tan(d / 2)), 9)
+    expect(Math.abs(b.pathSkew - (Math.PI / 2) * 1.8)).toBeLessThan(0.02)
+    // Each lane's chords stay within maxChordError (0.01 mm) of its true arc.
+    for (const l of lanesOf(r))
+      for (const q of l) {
+        const rr = dist(q, arc.center)
+        const a = Math.atan2(q.y - arc.center.y, q.x - arc.center.x)
+        if (rr < b.cornerRadius! + 1 && a > -Math.PI / 2 + 1e-6 && a < -1e-6)
+          expect(Math.min(...[-0.9, -0.3, 0.3, 0.9].map((o) => Math.abs(rr - (b.cornerRadius! + o))))).toBeLessThan(0.01)
+      }
+    // An arc counts as one bend: 4 lanes × (the arc + 2 stub jogs of 2 bends each).
+    expect(b.bends).toBe(4 * 5)
+  })
+
+  test("G14 any angle with arcs, 30° S-bend: pitch exact on the run and through both arcs, zero path skew", async () => {
+    const r = await render("G14")
+    const b = r.report!.bundles[0]!
+    const path = byId("G14").bundles[0]!.path!
+    const { ts, gaps } = pitchesAcross(lanesOf(r), { x: 0, y: 10 * Math.tan(Math.PI / 6) }, { x: C30, y: S30 })
+    expect(ts.length).toBe(8)
+    for (const g of gaps) expect(g).toBeCloseTo(0.6, 9)
+    for (const corner of [0, 1]) expectArcPitch(lanesOf(r), path, corner, b.cornerRadius!, 2.1, 0.6, 8)
+    expect(b.pathSkew).toBeCloseTo(0, 9)
+  })
+
   test("G10 default path: straight centerline between the pad groups", async () => {
     const { ys, gaps } = pitchesAtX(lanesOf(await render("G10")), 0)
     expect(ys.reduce((s, y) => s + y, 0) / ys.length).toBeCloseTo(0, 9)
@@ -152,6 +257,15 @@ describe("router fixtures: pairs", () => {
       expect(routingErrors(r)[0]?.message.startsWith(`${f.expect} in bundle`)).toBe(true)
       expect(r.traces.length).toBe(0)
     })
+
+  test("D7 arc corner, tight limit: the arc keeps the gap; bumps go on the straight after it", async () => {
+    const r = await render("D7")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.bumps).toBeGreaterThan(0)
+    expect(b.skew).toBeLessThanOrEqual(0.1)
+    expectArcPitch(lanesOf(r), byId("D7").bundles[0]!.path!, 0, b.cornerRadius!, b.pitch / 2, b.pitch, 2)
+  })
 
   test("D1 straight pair: constant gap, zero skew, no bumps", async () => {
     const r = await render("D1")
@@ -201,7 +315,7 @@ describe("router fixtures: integration", () => {
       const r = await render(f.id)
       expectClean(r)
       expect(r.report!.bundles.length).toBe(f.bundles.length)
-    }, 20000)
+    }, SLOW_FIXTURES.includes(f.id) ? 120_000 : 20000)
 
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")
@@ -446,7 +560,7 @@ slowDescribe("MATRIX-AUTO: the planner places the column vias", () => {
 })
 
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO", "STAGGER-AUTO", "STAGGER-SQUARE"]
   for (const id of KEYBOARDS)
     testFor(id)(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)

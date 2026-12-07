@@ -6,11 +6,28 @@ on:
 jobs:
   test-all:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
+      # Scheduled runs always start on the default branch (main), but work lands on dev first:
+      # test dev on schedule, and the chosen branch on a manual run.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       # Every test, the slow ones included (fuzz, the mixer board, the auto-planned keyboards).
       - run: bun run test:all
+      # The plan's benchmark: every board against the default router. Fails if the Phase 1 gate regresses
+      # (a fixture stops routing completely with DRC 0, or stops raising its named error).
+      - uses: actions/cache/restore@v4
+        with:
+          path: site/.cache
+          key: site-cache-${{ github.sha }}
+          restore-keys: site-cache-
+      - run: bun run bench --gate 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-latest
+          path: bench/latest.json

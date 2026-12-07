@@ -326,7 +326,7 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
   let path: Pt[]
   let centerline: Pt[]
   try {
-    path = cleanPath(cfg.path, rb)
+    path = cleanPath(cfg.path, rb, cfg.geometry)
     const dMax = ((N - 1) * p) / 2
     const c0 = cfg.cornerLength !== undefined ? parseLength(cfg.cornerLength, "cornerLength") : defaultCornerLength(dMax, w)
     centerline = chamferPath(path, c0, rb)
@@ -345,7 +345,7 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
   } else {
     let branches: Pt[][]
     try {
-      branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
+      branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry))
     } catch {
       return skip("a branch is refused; stage 1 says why")
     }

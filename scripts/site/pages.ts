@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ROOT } from "./jobs"
 import { esc, markdown } from "./markdown"
@@ -7,6 +7,7 @@ import { errorCodes, interfaceDocs } from "./docsgen"
 import { fixtureGroups, mixerEntries } from "./entries"
 import { charts } from "./charts"
 import { featuresPage } from "./features"
+import { BENCH_BOARDS, TARGETS, benchmark, type Bench } from "./bench"
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8")
 
@@ -17,6 +18,7 @@ export function buildPages(site: Site) {
   gallery(site)
   mixer(site)
   compare(site)
+  bench(site)
 }
 
 /* ---------------- Home ---------------- */
@@ -234,6 +236,44 @@ function summaryStats(site: Site) {
 <li>Error fixtures that raise the expected code: <strong>${expectedOk.length} of ${expectedFail.length}</strong>.</li>
 </ul>`,
   }
+}
+
+/* ---------------- Benchmark ---------------- */
+
+function bench(site: Site) {
+  const b = benchmark(site.results)
+  const basePath = join(ROOT, "bench/baseline.json")
+  const base: Bench | undefined = existsSync(basePath) ? JSON.parse(readFileSync(basePath, "utf8")) : undefined
+  const baseRow = new Map((base?.boards ?? []).map((r) => [r.board, r]))
+  const mark = (v: boolean | undefined) => (v === undefined ? "–" : v ? `<span class="badge ok">met</span>` : `<span class="badge warn">not yet</span>`)
+  const was = (now: number | undefined, then: number | undefined, d = 2) => (then === undefined || now === undefined || Math.abs(now - then) < 10 ** -d ? "" : ` <span class="muted">(was ${then.toFixed(d)})</span>`)
+  const rows = b.boards
+    .map((r) => {
+      const o = baseRow.get(r.board)
+      const page = mixerEntries.some((e) => e.key === r.board) ? "mixer" : "examples"
+      return `<tr><th scope="row"><a href="${page}.html#${r.board}">${esc(r.board)}</a></th>
+<td class="num">${r.routed}/${r.lines}</td><td class="num">${r.drc}</td>
+<td class="num">${fmt(r.length, 0)}</td><td class="num">${r.default.finished ? fmt(r.default.length, 0) : `<span class="fail">${esc(r.default.outcome ?? "–")}</span>`}</td>
+<td class="num">${r.lengthRatio === undefined ? "–" : `${r.lengthRatio.toFixed(2)}×`}${was(r.lengthRatio, o?.lengthRatio)} ${mark(r.checks.lengthRatio)}</td>
+<td class="num">${fmt(r.detourMax, 2)}${was(r.detourMax, o?.detourMax)} ${mark(r.checks.detour)}</td>
+<td class="num">${r.bends} / ${r.default.bends ?? "–"}${r.checks.bends === undefined ? "" : ` ${mark(r.checks.bends)}`}</td>
+<td class="num">${r.ms} ${mark(r.checks.runtime)}</td></tr>`
+    })
+    .join("")
+  const gates = b.gates
+    .map((g) => `<li><strong>Phase ${g.phase} gate</strong> (${esc(g.name)}): ${g.pass ? `<span class="badge ok">pass</span>` : `<span class="badge warn">not yet</span> ${g.failures.length} item(s) short`}</li>`)
+    .join("")
+  const body = `
+<h1>Benchmark</h1>
+<p class="lede">The plan's benchmark: ${BENCH_BOARDS.length} boards (the mixer boards, the keyboards, the fanout boards and the hand-off board), measured against tscircuit's default router on the same lines. Each phase of the plan starts when the gate before it passes.</p>
+<ul>${gates}</ul>
+<p>Targets: every line routed (or a named error), DRC 0, total length within ${Math.round((TARGETS.lengthRatio - 1) * 100)}% of the default router where it routes every line, detour at most ${TARGETS.detour} on the worst line, no more bends than the default router, and 32 lines in under 10 s (90 lines under 60 s). Phase 1's gate is completion and DRC on every board on this site; Phase 2's is the length and detour targets.</p>
+<p>Measured at ${esc(b.commit)} with ${Object.entries(b.versions).map(([k, v]) => `<code>${esc(k)}</code> ${esc(v)}`).join(", ")}. The default router's numbers move when tscircuit's router changes, so the versions are stored with every result. ${base ? `The committed baseline (<a href="${blob("bench/baseline.json")}"><code>bench/baseline.json</code></a>) is from ${esc(base.commit)}; where a number moved since, the baseline is shown in brackets.` : ""} Rerun with <code>bun run bench</code>.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Board</th><th>Routed</th><th>DRC</th><th>Length (mm)</th><th>Default (mm)</th><th>Ratio ≤ ${TARGETS.lengthRatio}</th><th>Detour ≤ ${TARGETS.detour}</th><th>Bends / default</th><th>Time (ms)</th></tr></thead>
+<tbody>${rows}</tbody></table></div>
+${b.gates.filter((g) => !g.pass).map((g) => `<h2 id="gate-${g.phase}">What the phase ${g.phase} gate still needs</h2><ul>${g.failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`).join("\n")}`
+  site.write("benchmark.html", layout({ file: "benchmark.html", title: "Benchmark", body }))
 }
 
 export { SITE_URL, REPO, figures }

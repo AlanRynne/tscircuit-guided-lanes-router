@@ -12,7 +12,8 @@ import {
   parseSpacing,
   planBumps,
 } from "../src"
-import { TAN_22_5, dist, polylineLength, removeSlivers } from "../src/geometry"
+import { TAN_22_5, arcCorners, dir, dist, isArcChord, isMultipleOf45, polylineLength, removeSlivers, turnDeg } from "../src/geometry"
+import { buildStub, innerCutFactor } from "../src/router"
 
 const b = { label: "test" }
 const close = (a: number, e: number, tol = 1e-9) => expect(Math.abs(a - e)).toBeLessThan(tol)
@@ -92,6 +93,71 @@ describe("path cleanup", () => {
   })
   test("a 135° turn is refused", () => {
     expect(() => cleanPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }], b)).toThrow(/UNSUPPORTED_ANGLE/)
+  })
+})
+
+describe("any-angle and arc corners", () => {
+  const deg = (a: number) => ({ x: Math.cos((a * Math.PI) / 180), y: Math.sin((a * Math.PI) / 180) })
+  const at = (p: { x: number; y: number }, d: { x: number; y: number }, k: number) => ({ x: p.x + d.x * k, y: p.y + d.y * k })
+  test("any-angle accepts a 30° segment and still refuses a turn over 90°", () => {
+    expect(cleanPath([{ x: 0, y: 0 }, at({ x: 0, y: 0 }, deg(30), 10)], b, "any-angle").length).toBe(2)
+    expect(() => cleanPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, at({ x: 10, y: 0 }, deg(120), 10)], b, "any-angle")).toThrow(/UNSUPPORTED_ANGLE/)
+  })
+  test("a 60° turn is cut into two 30° turns; the cut at offset d is c0 − 2·d·tan(15°)", () => {
+    const c = chamferPath(cleanPath([{ x: 0, y: 0 }, { x: 20, y: 0 }, at({ x: 20, y: 0 }, deg(60), 20)], b, "any-angle"), 3, b)
+    expect(c.length).toBe(4)
+    close(turnDeg(dir(c[0]!, c[1]!), dir(c[1]!, c[2]!)), 30)
+    close(innerCutFactor(60), 2 * Math.tan(Math.PI / 12))
+    for (const d of [-1, 0, 0.5, 1]) close(dist(offsetPolyline(c, d)[1]!, offsetPolyline(c, d)[2]!), 3 - d * innerCutFactor(60))
+  })
+  test("turns of 45° or less stay sharp, on any angle", () => {
+    const p = cleanPath([{ x: 0, y: 0 }, { x: 20, y: 0 }, at({ x: 20, y: 0 }, deg(40), 20)], b, "any-angle")
+    expect(chamferPath(p, 3, b)).toEqual(p)
+  })
+  test("arc corners: chords within the chord error of every lane's arc, tangent at both ends", () => {
+    const path = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }]
+    const R = 2
+    const dMax = 1
+    const { pts, arcs, used } = arcCorners(path, R, R + dMax, 0.01)
+    expect(arcs.length).toBe(1)
+    const arc = arcs[0]!
+    close(arc.center.x, 18)
+    close(arc.center.y, 2)
+    close(used[0]!, R)
+    close(used[1]!, R)
+    const delta = Math.abs(arc.sweep) / arc.n
+    expect((R + dMax) * (1 - Math.cos(delta / 2))).toBeLessThanOrEqual(0.01 + 1e-12)
+    expect(pts.length).toBe(arc.n + 3)
+    for (const d of [-1, 0, 1]) {
+      const lane = offsetPolyline(pts, d)
+      // Every chord of every lane is recognised; the straights are not.
+      for (let i = 1; i < lane.length - 2; i++) expect(isArcChord(lane[i]!, lane[i + 1]!, arcs, dMax)).toBe(true)
+      expect(isArcChord(lane[0]!, lane[1]!, arcs, dMax)).toBe(false)
+      expect(isArcChord(lane[lane.length - 2]!, lane[lane.length - 1]!, arcs, dMax)).toBe(false)
+      // Each chord sits square to its radius at R·cos(δ/2) − d: lanes stay exactly |d| apart.
+      for (let i = 1; i < lane.length - 2; i++) {
+        const u = dir(lane[i]!, lane[i + 1]!)
+        const rel = { x: lane[i]!.x - arc.center.x, y: lane[i]!.y - arc.center.y }
+        close(Math.abs(rel.x * u.y - rel.y * u.x), R * Math.cos(delta / 2) - d, 1e-9)
+      }
+    }
+  })
+  test("any-angle stubs: leave along the pad's axis, then one 45° jog onto the lane", () => {
+    const u = deg(30)
+    const S = { x: 0, y: 0 }
+    // A pad below the lane line, left square to the path (a tap) and along the 45° grid (a header).
+    for (const e of [deg(120), { x: 1, y: 0 }, deg(30)]) {
+      const Q = { x: -3, y: -2 }
+      const st = buildStub(Q, e, S, u, 0.5, b, "test")
+      const J = st.pts[st.pts.length - 1]!
+      close(J.x * u.y - J.y * u.x, 0, 1e-9) // J is on the lane line
+      const last = dir(st.pts[st.pts.length - 2]!, J)
+      const t = Math.abs(turnDeg(last, u))
+      expect(t < 1e-6 || Math.abs(t - 45) < 1e-6 || st.pts.length === 2).toBe(true)
+    }
+    // 45° paths are unchanged: an exit square to a 45° lane jogs exactly as before.
+    const st = buildStub({ x: 0, y: -2 }, { x: 0, y: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, 0.5, b, "test")
+    expect(isMultipleOf45(dir(st.pts[1]!, st.pts[2]!))).toBe(true)
   })
 })
 

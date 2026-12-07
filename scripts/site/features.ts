@@ -41,7 +41,7 @@ const features: Feature[] = [
   {
     id: "pairs",
     title: "Differential pairs: skew, uncoupled length, bumps",
-    text: `A pair is routed as two lanes at the pair gap. When a bend leaves one trace longer, the shorter one gets 45° bumps, pushed away from its partner, on the first straight after the bend, aiming for half of <code>maxLengthSkew</code>. A tight limit with no straight to put bumps on fails with <code>SKEW_UNCORRECTABLE</code> (<a href="examples.html#D5">D5</a>). Buses are never length-tuned.`,
+    text: `A pair is routed as two lanes at the pair gap. When a bend leaves one trace longer, the shorter one gets 45° bumps, pushed away from its partner, on the first straight after the bend, aiming for half of <code>maxLengthSkew</code>. A tight limit with no straight to put bumps on fails with <code>SKEW_UNCORRECTABLE</code> (<a href="examples.html#D5">D5</a>). Buses (and pairs short of a minimum length) are tuned in their stubs instead: see <a href="#tuning">length tuning</a>.`,
     snippet: `// the pair's traces carry routingPhaseIndex; the pair is picked by index
 guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 12 }] }] })
 
@@ -50,6 +50,27 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     shots: [["D3", ["ref", "guided", "default"]]],
     docs: [["how-a-bundle-is-routed", "How a bundle is routed"]],
     extra: (s) => reportLine(s, "D3"),
+  },
+  {
+    id: "corners",
+    title: "Any angle and arc corners",
+    text: `<code>geometry: "any-angle"</code> lets the path run in any direction (a turn is still at most 90°; a turn over 45° is cut into two halves). <code>corners: "arc"</code> rounds every corner into concentric arcs, one per lane, so the pitch stays exact through the bend; Circuit JSON has no arcs, so each is drawn as short chords within <code>maxChordError</code> (0.01 mm) of the true arc. tscircuit warns about long runs off the 45° grid (a style warning, not a DRC error).`,
+    snippet: `{ bus: "BUS", geometry: "any-angle", corners: "arc",
+  path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 11.55 }, { x: 25, y: 11.55 }] }`,
+    shots: [["G14", ["guided", "default"]], ["G13", ["guided", "default"]]],
+    docs: [["corners-and-angles", "Corners and angles"]],
+    extra: (s) => reportLine(s, "G14"),
+  },
+  {
+    id: "tuning",
+    title: "Length tuning: bus skew and length bounds",
+    text: `When the lanes as routed break a length rule as tscircuit's DRC checks it (<code>maxLengthSkew</code>, <code>lengthMatchTo</code>, <code>minLength</code>/<code>maxLength</code>/<code>targetLength</code>), the short lanes get 45° meanders in their stubs, within <code>maxUncoupled</code>, until every lane lands in the window. A route that already meets the rules is never touched. <a href="examples.html#T1">T1</a>: a tapped bus at 1.32 mm skew brought under its 0.5 mm limit. A skew no stub can absorb still fails with <code>SKEW_EXCEEDED</code> and says which lane fell short (<a href="examples.html#E9">E9</a>); opposite bends cancel, and the report's <code>bendSkew</code> shows what each bend adds.`,
+    snippet: `<bus name="BUS" maxLengthSkew="0.5mm" connections={["T1", "T2", "T3", "T4"]} />
+
+guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" /* tune: false to turn it off */ }] })`,
+    shots: [["T1", ["guided", "default"]]],
+    docs: [["length-tuning", "Length tuning"]],
+    extra: (s) => reportLine(s, "T1"),
   },
   {
     id: "uncoupled",
@@ -100,6 +121,19 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
     extra: (s) => reportLine(s, "DIRECT-AUTO"),
   },
   {
+    id: "runs-45",
+    title: '45° runs for staggered layouts',
+    text: `With <code>tree: { runs: "45" }</code> the search planner may also run diagonally: turns of 45° and 90°, merges at 45° or square, pad exits and taps still square. Square runs climb a staggered layout in steps; diagonal runs cut across it. Below, one half of a column-staggered split keyboard (each column ¼ key above the last), planned square (<a href="examples.html#STAGGER-SQUARE">STAGGER-SQUARE</a>) and with 45° runs (<a href="examples.html#STAGGER-AUTO">STAGGER-AUTO</a>): less copper, fewer bends, shorter worst detour.`,
+    snippet: `{
+  bus: "KEYS", entry: "taps", maxUncoupled: "10mm",
+  tree: { planner: "search", runs: "45" },   // default runs: "square"
+  path: [{ x: -85, y: 0.5 }, { x: 25, y: 0.5 }],
+}`,
+    shots: [["STAGGER-SQUARE", ["guided"]], ["STAGGER-AUTO", ["guided"]]],
+    docs: [["tree-auto-the-router-finds-the-tree", 'tree: "auto"'], ["tree-options", "tree options"]],
+    extra: (s) => reportLine(s, "STAGGER-SQUARE") + reportLine(s, "STAGGER-AUTO"),
+  },
+  {
     id: "planner-guides",
     title: 'planner: "guides": the drawn tree is the tree',
     text: `<code>tree: { planner: "guides" }</code> searches nothing. The path and branches are the tree; each line takes the nearest guide it can reach square, arms nothing taps are dropped, and the lane order follows from the taps. It takes seconds for 32 lines and is predictable, but it only taps guides you drew: a pad with none within <code>maxUncoupled</code> gives <code>TREE_NO_ROUTE</code>. The mixer boards are the worked examples.`,
@@ -116,7 +150,7 @@ guidedLanes({ bundles: [{ pair: 0, path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x
   {
     id: "pins",
     title: "Fixed vs free pins, and suggestPinOrder",
-    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix shows what fixed pins cost: the two trees differ only in the first column.`,
+    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix wired in a plain order and as suggested: the planner finds the same tree for both, so there the fixed pins cost nothing.`,
     snippet: `import { guidedLanes, suggestPinOrder } from "guided-lanes"
 
 // 1. Ask for the order the tree delivers (your board, with its guidedLanes() phase).

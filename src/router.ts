@@ -25,6 +25,10 @@ import {
   snap45,
   sub,
   turnDeg,
+  arcCorners,
+  norm,
+  isArcChord,
+  type CornerArc,
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
@@ -33,7 +37,9 @@ import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } 
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { diagnoseNoRoute } from "./diagnose"
-import { planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
+import { TREE_SEEDS, planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
+import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
+import { bendSkews, estimateLine } from "./skew"
 import type {
   BundleConfig,
   Length,
@@ -65,6 +71,8 @@ const SKEW_AIM = 0.5
 
 export const minSegmentLength = (width: number) => Math.max(1.5 * width, 0.2)
 export const laneOffset = (i: number, n: number, pitch: number) => (i - (n - 1) / 2) * pitch
+/** `corners: "arc"`: the default most a lane's chords may stray from its true arc, in mm. */
+export const DEFAULT_MAX_CHORD_ERROR = 0.01
 export const defaultCornerLength = (dMax: number, width: number) =>
   2 * TAN_22_5 * dMax + minSegmentLength(width)
 
@@ -166,6 +174,8 @@ interface Stub {
   pts: Pt[]
   /** Distance of J along the lane line from the lane's end point, positive into the bundle. */
   j: number
+  /** The same stub with its straight exit `extra` mm longer (stub tuning's room for meanders). */
+  grow?: (extra: number) => Stub
 }
 
 /* ------------------------------------------------------------------ */
@@ -228,6 +238,10 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   length(cfg.clearance, "clearance", "nonneg")
   length(cfg.maxLengthSkew, "maxLengthSkew", "nonneg")
   length(cfg.cornerLength, "cornerLength", "positive")
+  length(cfg.cornerRadius, "cornerRadius", "positive")
+  length(cfg.maxChordError, "maxChordError", "positive")
+  if (cfg.geometry !== undefined && cfg.geometry !== "45" && cfg.geometry !== "any-angle") bad(`geometry must be "45" or "any-angle", got ${JSON.stringify(cfg.geometry)}`)
+  if (cfg.corners !== undefined && cfg.corners !== "chamfer" && cfg.corners !== "arc") bad(`corners must be "chamfer" or "arc", got ${JSON.stringify(cfg.corners)}`)
   // Spacing is a length or a multiple of the trace width ("3w"); check it against a unit width.
   if (cfg.pcbTraceSpacing !== undefined) {
     const sp = cfg.pcbTraceSpacing
@@ -261,6 +275,8 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
     if (v !== undefined && !(typeof v === "number" && Number.isFinite(v) && ok(v))) bad(`${what} must be ${need}, got ${String(v)}`)
   }
   num(t.rounds, "tree.rounds", (n) => n >= 0 && Number.isInteger(n), "a whole number, 0 or more")
+  num(t.branchRounds, "tree.branchRounds", (n) => n >= 0 && Number.isInteger(n), "a whole number, 0 or more")
+  if (t.runs !== undefined && t.runs !== "square" && t.runs !== "45") bad(`tree.runs must be "square" or "45", got ${JSON.stringify(t.runs)}`)
   num(t.merge, "tree.merge", (n) => n >= 0 && n <= 1, "between 0 and 1")
   num(t.guideWeight, "tree.guideWeight", (n) => n > 0, "greater than 0")
 }
@@ -476,10 +492,10 @@ function pinLabel(srj: SimpleRouteJsonInput, pad: Pad): string {
 /* Step 2: clean the path                                              */
 /* ------------------------------------------------------------------ */
 
-export function cleanPath(path: Pt[], b: { label: string }): Pt[] {
+export function cleanPath(path: Pt[], b: { label: string }, geometry: "45" | "any-angle" = "45"): Pt[] {
   const pts = removeCollinear(path)
   if (pts.length < 2) fail("UNSUPPORTED_ANGLE", b, "the path needs two distinct points")
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = 0; geometry === "45" && i < pts.length - 1; i++) {
     const d = dir(pts[i]!, pts[i + 1]!)
     if (!isMultipleOf45(d))
       fail("UNSUPPORTED_ANGLE", b, `segment runs at ${angleDeg(d).toFixed(2)}°, not a multiple of 45°`, `path segment ${i}`)
@@ -518,15 +534,20 @@ export function orderAtEnd(pads: { key: string; pos: Pt }[], S: Pt, u: Pt, tieTo
 /* Step 5: cut the corners                                             */
 /* ------------------------------------------------------------------ */
 
-/** Replace every 90° turn with two 45° turns joined by a cut of length `c0`. */
+/**
+ * Replace every turn over 45° with two turns of half the angle joined by a cut of length `c0`: a 90°
+ * turn becomes two 45° turns. On a 45° path that is every 90° turn; turns of 45° or less stay sharp.
+ */
 export function chamferPath(pts: Pt[], c0: number, b: { label: string }): Pt[] {
-  const a = c0 / Math.SQRT2
   const out: Pt[] = [pts[0]!]
   const used: number[] = new Array(pts.length - 1).fill(0)
   for (let i = 1; i < pts.length - 1; i++) {
     const din = dir(pts[i - 1]!, pts[i]!)
     const dout = dir(pts[i]!, pts[i + 1]!)
-    if (Math.abs(Math.abs(turnDeg(din, dout)) - 90) < 1e-6) {
+    const turn = Math.abs(turnDeg(din, dout))
+    if (turn > 45 + 1e-6) {
+      // The cut joins two points a back and a on: |din + dout| = 2·cos(θ/2), so a = c0 / (2·cos(θ/2)).
+      const a = Math.abs(turn - 90) < 1e-6 ? c0 / Math.SQRT2 : c0 / (2 * Math.cos((turn * Math.PI) / 360))
       used[i - 1]! += a
       used[i]! += a
       out.push(sub(pts[i]!, mul(din, a)), add(pts[i]!, mul(dout, a)))
@@ -568,7 +589,7 @@ export function offsetPolyline(pts: Pt[], d: number): Pt[] {
  * Direction a pad is left by: its long axis, else the normal of its pad row. The sign points along
  * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
  */
-export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }): Pt {
+export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false): Pt {
   const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
   let e: Pt | undefined
   const s = pad.shape
@@ -610,11 +631,17 @@ export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: 
   }
   if (!e) {
     const tw = sub(towards, pad.pos)
-    e = len(tw) < 1e-3 ? u : snap45(tw)
+    e = len(tw) < 1e-3 ? u : anyAngle ? norm(tw) : snap45(tw)
   }
+  // With geometry: "any-angle", a pad turned off the 45° grid is left along its own axis.
+  if (anyAngle && !isMultipleOf45(e, 1)) return e
   if (!isMultipleOf45(e, 1)) ambiguous(`the pad exits at ${angleDeg(e).toFixed(1)}°, not a multiple of 45°`)
   return snap45(e)
 }
+
+/** Corner cuts of the lanes: a cut of c on the centerline is c - 2·tan(θ/4)·d on a lane d inside a turn of θ. */
+export const innerCutFactor = (turnDeg: number) =>
+  Math.abs(Math.abs(turnDeg) - 90) < 1e-6 ? 2 * TAN_22_5 : 2 * Math.tan((Math.abs(turnDeg) * Math.PI) / 720)
 
 /**
  * Leave the pad along `e`, then one 45° jog onto the lane line through S along u.
@@ -627,7 +654,22 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
   const toward = -Math.sign(qLat)
   const eLat = Math.sign(Math.round(dot(e, n) * 1e6))
   let pts: Pt[]
-  if (c > 0.99) {
+  if (!isMultipleOf45(u) || !isMultipleOf45(e)) {
+    // Any-angle lane or pad: leave along e, stopping at the lane line
+    // if e reaches it first, then one jog at 45° to the lane onto it.
+    if (c < -0.01) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad faces away from the path", at)
+    const rate = dot(e, n)
+    let a = exitLen
+    if (Math.abs(qLat) > 1e-4 && rate * qLat < -1e-9) a = Math.min(a, Math.abs(qLat / rate))
+    const A = add(Q, mul(e, a))
+    const lat = qLat + a * rate
+    if (Math.abs(lat) < 1e-6) pts = [Q, A]
+    else {
+      const g = norm(add(u, mul(n, -Math.sign(lat))))
+      if (Math.abs(turnDeg(e, g)) > 90 + 1e-6) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits sideways, away from its lane", at)
+      pts = [Q, A, add(A, mul(g, Math.abs(lat) * Math.SQRT2))]
+    }
+  } else if (c > 0.99) {
     const A = add(Q, mul(u, exitLen))
     pts = Math.abs(qLat) < 1e-4 ? [Q, A] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
   } else if (c > 0.7) {
@@ -869,7 +911,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     let result: TreePlan
     for (;;) {
       try {
-        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots }, validate)
+        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined }, validate)
         break
       } catch (err) {
         // A merged net whose tap pad no straight can take: tap at its next pad.
@@ -953,15 +995,20 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       bendCost: parseLength(opts.bendCost ?? 2, "bendCost"),
       step: parseLength(opts.gridStep ?? 0.5, "gridStep"),
       rounds: opts.rounds ?? 4,
+      diagonal: opts.runs === "45",
+      branchRounds: opts.branchRounds ?? 0,
     }
-    // Which lines go first decides which takes a contested way in. Thorough: build the tree both ways
-    // (farthest lines first, then nearest first) and keep the cheaper; a failure counts only if both fail.
+    // Which lines go first decides which takes a contested way in. Thorough: build the tree from
+    // several starting orders and keep the cheapest; a failure counts only if every one fails.
     let plan: TreePlan | undefined
     let first: unknown
     const thorough = opts.thorough ?? true
-    for (const nearestFirst of thorough ? [false, true] : [false]) {
+    // With fixed pins every seed also has to be fitted to the pins, which costs far more than the plan
+    // itself; the shuffles there rarely win, so only free pins (choosing the pins) try them.
+    const seeds = !thorough ? (["farthest"] as const) : problem.endOrder ? TREE_SEEDS.filter((x) => typeof x !== "number") : TREE_SEEDS
+    for (const seed of seeds) {
       try {
-        const p = planTree({ ...problem, nearestFirst, thorough })
+        const p = planTree({ ...problem, seed, thorough })
         if (!plan || p.cost < plan.cost - 1e-6) plan = p
       } catch (err) {
         if (!(err instanceof TreePlanError)) throw err
@@ -987,7 +1034,7 @@ function guidesPlan(
   lines: Pt[][],
   starts: TreeStart[],
   shapes: RectShape[],
-  k: { cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[] },
+  k: { cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[]; skewLimit?: number },
   validate?: (plan: TreePlan) => { names: string[]; message: string; error?: GuidedLanesError } | undefined,
   fixed: { key: string; a: Pt; b: Pt }[] = [],
 ): TreePlan {
@@ -1032,6 +1079,14 @@ function guidesPlan(
   // A bend costs this much more than its length; the out-run is tried in these steps.
   const bendCost = 2
   const outs = [0, ...Array.from({ length: 16 }, (_, j) => (j + 1) * 0.5).flatMap((a) => [a, -a])]
+  /**
+   * Skew term (buses with maxLengthSkew): the longest line's estimated length from the last round. A way in
+   * that leaves its line more than the limit short of it costs the shortfall, so a short line prefers a
+   * spot that evens the lengths (a farther straight, or an out-run back along it) where one is free.
+   */
+  let longest: number | undefined
+  const skewCost = (node: number, F: Pt, wayIn: number) =>
+    k.skewLimit === undefined || longest === undefined ? 0 : Math.max(0, longest - k.skewLimit - estimateLine(lines, parents, node, F, wayIn))
   const pick = (s: TreeStart, carry: number[]): Pick | undefined => {
     let best: Pick | undefined
     for (const st of straights) {
@@ -1055,9 +1110,9 @@ function guidesPlan(
       if (Math.abs(lat) > rb.maxUncoupled) continue
       for (const a of outs) {
         const t = t0 + a
-        const cost = Math.abs(lat) + Math.abs(a) + (a ? bendCost : 0)
-        if (t < lo || t > hi || (best && cost >= best.cost) || banned.has(spotOf(s.key, node, i, t))) continue
         const F = add(C, mul(u, t))
+        const cost = Math.abs(lat) + Math.abs(a) + (a ? bendCost : 0) + skewCost(node, F, Math.abs(lat) + Math.abs(a))
+        if (t < lo || t > hi || (best && cost >= best.cost) || banned.has(spotOf(s.key, node, i, t))) continue
         if (!a) {
           if (Math.abs(lat) < s.half(e) + band || !clearOf(s, s.pos, F, st)) continue
           best = { node, i, F, lat, cost }
@@ -1144,7 +1199,12 @@ function guidesPlan(
       picks[si] = q
     }
       const next = counts(picks)
-      if (next.every((c, n) => c === carry[n])) break
+      // With a skew limit, rebuild once more when the longest line's estimate moved (the picks' skew term uses it).
+      const prev = longest
+      if (k.skewLimit !== undefined)
+        longest = Math.max(0, ...picks.flatMap((q, si) => (q ? [estimateLine(lines, parents, q.node, q.F, Math.abs(q.lat) + (q.B ? dist(starts[si]!.pos, q.B) : 0))] : [])))
+      const settled = k.skewLimit === undefined || (prev !== undefined && Math.abs(prev - longest!) < 1e-6)
+      if (next.every((c, n) => c === carry[n]) && settled) break
       carry = next
     }
     const lost = starts.find((_, si) => !picks[si])
@@ -1228,19 +1288,27 @@ export interface RouteContext {
   routed: CopperSeg[]
 }
 
+/**
+ * Stage 1 on a tree a planner found (or a relaxed copy of one): the plan's path, branches, taps, vias and
+ * same-net joins become the bundle's, and the bundle is routed as drawn. `tweak` may change the bundle config
+ * stage 1 gets (the pipeline's tune step).
+ */
+export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, index: number, tweak: (c: BundleConfig) => BundleConfig = (c) => c): RoutedBundle {
+  const { srj } = ctx
+  const rb = resolveBundle(srj, cfg, index)
+  const joins = plan.joins ?? {}
+  const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
+  const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
+  const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }), index)
+  const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
+  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
+}
+
 export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
-  if (cfg.tree) {
-    const plan = planFor(ctx, cfg, rb, entry, index)
-    const joins = plan.joins ?? {}
-    const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
-    const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-    const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, { ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }, index)
-    const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-    return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
-  }
+  if (cfg.tree) return routePlan(ctx, cfg, planFor(ctx, cfg, rb, entry, index), index)
   const N = rb.connections.length
   const w = rb.width
   const p = rb.pitch
@@ -1272,7 +1340,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
     rawPath = [centroid(starts), centroid(ends)]
   }
-  const path = cleanPath(rawPath, rb)
+  const geometry = cfg.geometry ?? "45"
+  const path = cleanPath(rawPath, rb, geometry)
   const P0 = path[0]!
   const Pn = path[path.length - 1]!
 
@@ -1319,21 +1388,46 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])
-    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb))
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle"))
   }
 
   // Step 4–5 (centerline only): corner cuts. Lane offsets follow the order below.
   const dMax = ((N - 1) * p) / 2
   const c0 = cfg.cornerLength !== undefined ? parseLength(cfg.cornerLength, "cornerLength") : defaultCornerLength(dMax, w)
-  const hasRightAngle = path.some((_, i) => i > 0 && i < path.length - 1 && Math.abs(Math.abs(turnDeg(dir(path[i - 1]!, path[i]!), dir(path[i]!, path[i + 1]!))) - 90) < 1e-6)
-  if (hasRightAngle && c0 - 2 * TAN_22_5 * dMax < lmin - 1e-9)
-    fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - 2 * TAN_22_5 * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
-  const centerline = chamferPath(path, c0, rb)
+  // With corners: "arc", every corner is an arc instead (src/geometry.ts arcCorners); its chords are exempt
+  // from the minimum segment length, so the checks below skip any segment arcChord recognises.
+  let centerline: Pt[]
+  let arcs: CornerArc[] = []
+  let cornerRadius: number | undefined
+  if (cfg.corners === "arc") {
+    cornerRadius = cfg.cornerRadius !== undefined ? parseLength(cfg.cornerRadius, "cornerRadius") : dMax + Math.max(3 * w, lmin)
+    const chordError = cfg.maxChordError !== undefined ? parseLength(cfg.maxChordError, "maxChordError") : DEFAULT_MAX_CHORD_ERROR
+    if (path.length > 2 && cornerRadius - dMax < w - 1e-9)
+      fail("SEGMENT_TOO_SHORT", rb, `a ${cornerRadius.toFixed(3)} mm corner radius leaves the innermost lane a ${(cornerRadius - dMax).toFixed(3)} mm radius, under its ${w} mm width`, "corner arc")
+    const r = arcCorners(path, cornerRadius, cornerRadius + dMax, chordError)
+    r.used.forEach((u, i) => {
+      if (u > dist(path[i]!, path[i + 1]!) + 1e-9)
+        fail("SEGMENT_TOO_SHORT", rb, `path segment is ${dist(path[i]!, path[i + 1]!).toFixed(3)} mm, too short for its corner arcs (${u.toFixed(3)} mm)`, `path segment ${i}`)
+    })
+    centerline = r.pts
+    arcs = r.arcs
+  } else {
+    // Each corner over 45° is cut; the innermost lane's cut is shortest.
+    let sharpest = 0
+    for (let i = 1; i < path.length - 1; i++) {
+      const t = Math.abs(turnDeg(dir(path[i - 1]!, path[i]!), dir(path[i]!, path[i + 1]!)))
+      if (t > 45 + 1e-6) sharpest = Math.max(sharpest, t)
+    }
+    if (sharpest && c0 - innerCutFactor(sharpest) * dMax < lmin - 1e-9)
+      fail("SEGMENT_TOO_SHORT", rb, `the innermost lane's corner cut would be ${(c0 - innerCutFactor(sharpest) * dMax).toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, "corner cut")
+    centerline = chamferPath(path, c0, rb)
+  }
+  const arcChord = (a: Pt, b: Pt) => arcs.length > 0 && isArcChord(a, b, arcs, dMax + p)
 
   // A tree of paths (taps only): each branch ends on the trunk or on another branch, and its lanes
   // carry on into its parent. nodeLines[0] is the trunk's centerline, nodeLines[i + 1] branch i as drawn.
   if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
-  const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb))
+  const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb, geometry))
   const nodeLines: Pt[][] = [centerline, ...branchPaths]
   const tree = treeParents(nodeLines)
   if ("error" in tree) {
@@ -1508,7 +1602,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   cores.forEach((core, li) => {
     for (let s = 1; s < core.length - 2; s++) {
       const L = dist(core[s]!, core[s + 1]!)
-      if (L < lmin - 1e-9)
+      if (L < lmin - 1e-9 && !arcChord(core[s]!, core[s + 1]!))
         shorts.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`))
     }
   })
@@ -1538,11 +1632,12 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         const pts = reach > st.j ? [...st.pts, add(S, mul(u, reach))] : st.pts
         return pts.every((q, k) => k === 0 || (k === pts.length - 1 && q === J) || others.every((g) => segShapeDist(pts[k - 1]!, q, g.shape!) - w / 2 >= rb.clearance - 1e-6))
       }
-      const first = buildStub(pad.pos, e, S, u, a0, rb, at)
+      const tag = (st: Stub, a: number): Stub => Object.assign(st, { grow: (extra: number) => buildStub(pad.pos, e, S, u, a + extra, rb, at) })
+      const first = tag(buildStub(pad.pos, e, S, u, a0, rb, at), a0)
       if (clear(first)) return first
       for (let a = a0 + 0.25; a <= a0 + 8; a += 0.25) {
         const st = buildStub(pad.pos, e, S, u, a, rb, at)
-        if (clear(st)) return st
+        if (clear(st)) return tag(st, a)
       }
       return first
     }
@@ -1702,6 +1797,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     localSkew = Math.max(localSkew, spread(pathCum.map((c, li) => c[k]! + dist(cores[li]![k]!, add(M, mul(nK, offsets[li]!))))))
   }
 
+  // The skew each bend of the centerline adds, measured on the lanes (src/skew.ts); a later opposite bend cancels it.
+  const bendSkew = branchPaths.length ? [] : bendSkews(centerline, cores, offsets)
+
   // Pair skew correction.
   let bumps = 0
   if (rb.kind === "pair" && rb.skewLimit !== undefined) {
@@ -1723,8 +1821,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const core = built[si]!.core
       // The first straight after that bend: skip the short corner cut if we landed on one.
       let seg = Math.min(kStar, core.length - 2)
-      const isCut = (s: number) => s > 0 && s < core.length - 2 && Math.abs(Math.abs(turnDeg(dir(core[s - 1]!, core[s]!), dir(core[s]!, core[s + 1]!))) - 45) < 1e-6 && Math.abs(Math.abs(turnDeg(dir(core[s]!, core[s + 1]!), dir(core[s + 1]!, core[s + 2]!))) - 45) < 1e-6 && dist(core[s]!, core[s + 1]!) < c0 + 1e-6
+      // A cut turns half the corner at each end (45° on a 45° path).
+      const isCut = (s: number) => {
+        if (!(s > 0 && s < core.length - 2)) return false
+        const t1 = turnDeg(dir(core[s - 1]!, core[s]!), dir(core[s]!, core[s + 1]!))
+        const t2 = turnDeg(dir(core[s]!, core[s + 1]!), dir(core[s + 1]!, core[s + 2]!))
+        return Math.abs(t1 - t2) < 1e-6 && Math.abs(t1) > 1e-6 && Math.abs(t1) <= 45 + 1e-6 && dist(core[s]!, core[s + 1]!) < c0 + 1e-6
+      }
       if (isCut(seg)) seg++
+      // Nor on an arc: bumps go on the straight after it.
+      while (seg < core.length - 2 && arcChord(core[seg]!, core[seg + 1]!)) seg++
       const A = core[seg]!
       const B = core[seg + 1]!
       const usable = Math.min(dist(A, B) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
@@ -1736,73 +1842,176 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
   }
 
-  // Full lane polylines: raw (stub and lane pieces kept apart, for copper roles) and cleaned (for output).
-  const rawPts = built.map((x) => [...x.sStub.pts, ...x.core.slice(1, -1), ...x.eStub.pts.slice().reverse()])
-  // A via is a vertex of its own: the run to it and the run from it are on different layers.
-  const lanesPts = rawPts.map((pts, li) => {
-    const m = built[li]!.tap?.vias.length ?? 0
-    return [...pts.slice(0, m), ...removeSlivers(pts.slice(m))]
-  })
+  // Full lane polylines, their copper and the checks on them, for the lanes as built (and, when tuning, as tuned).
+  type Built = (typeof built)[number]
+  const assemble = (bs: Built[]) => {
+    // Raw (stub and lane pieces kept apart, for copper roles) and cleaned (for output).
+    const rawPts = bs.map((x) => [...x.sStub.pts, ...x.core.slice(1, -1), ...x.eStub.pts.slice().reverse()])
+    // A via is a vertex of its own: the run to it and the run from it are on different layers.
+    const lanesPts = rawPts.map((pts, li) => {
+      const m = bs[li]!.tap?.vias.length ?? 0
+      return [...pts.slice(0, m), ...removeSlivers(pts.slice(m))]
+    })
 
-  // Final segment-length check (skip segments that lie inside the lane's own pads).
-  const tooShort: GuidedLanesError[] = []
-  lanesPts.forEach((pts, li) => {
-    const own = [...built[li]!.lane.startPads, ...built[li]!.lane.endPads].filter((x) => x.shape)
-    // A fanout exit's jog onto its lane is as long as the exit is off the lane line: tscircuit places the
-    // exits, so a jog shorter than the minimum is allowed there (and only there).
-    const { lane } = built[li]!
-    const exitJog = entry === "fanout" ? [lane.start, lane.end].flatMap((pad, k) => (isFanoutExit(pad) ? [k ? built[li]!.eStub.pts : built[li]!.sStub.pts] : [])) : []
-    const onExitJog = (a: Pt, b: Pt) => exitJog.some((st) => st.some((q) => dist(q, a) < 1e-9) && st.some((q) => dist(q, b) < 1e-9))
-    for (let s = 0; s < pts.length - 1; s++) {
-      const L = dist(pts[s]!, pts[s + 1]!)
-      const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
-      if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!))
-        tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${built[li]!.name}, near ${fmt(pts[s]!)}`))
-    }
-  })
-  if (tooShort.length) throw Object.assign(tooShort[0]!, { also: tooShort })
+    // Final segment-length check (skip segments that lie inside the lane's own pads).
+    const tooShort: GuidedLanesError[] = []
+    lanesPts.forEach((pts, li) => {
+      const own = [...bs[li]!.lane.startPads, ...bs[li]!.lane.endPads].filter((x) => x.shape)
+      // A fanout exit's jog onto its lane is as long as the exit is off the lane line: tscircuit places the
+      // exits, so a jog shorter than the minimum is allowed there (and only there).
+      const { lane } = bs[li]!
+      const exitJog = entry === "fanout" ? [lane.start, lane.end].flatMap((pad, k) => (isFanoutExit(pad) ? [k ? bs[li]!.eStub.pts : bs[li]!.sStub.pts] : [])) : []
+      const onExitJog = (a: Pt, b: Pt) => exitJog.some((st) => st.some((q) => dist(q, a) < 1e-9) && st.some((q) => dist(q, b) < 1e-9))
+      for (let s = 0; s < pts.length - 1; s++) {
+        const L = dist(pts[s]!, pts[s + 1]!)
+        const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
+        if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!) && !arcChord(pts[s]!, pts[s + 1]!))
+          tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${bs[li]!.name}, near ${fmt(pts[s]!)}`))
+      }
+    })
+    if (tooShort.length) throw Object.assign(tooShort[0]!, { also: tooShort })
 
-  // Copper, including links to extra pads at a lane's end (e.g. a USB-C receptacle's doubled pads).
-  const copper: CopperSeg[] = []
-  const extraTraces: { name: string; pts: Pt[] }[] = []
-  rawPts.forEach((raw, li) => {
-    const pts = raw.filter((q, k) => k === 0 || dist(q, raw[k - 1]!) > 1e-9)
-    const x = built[li]!
-    const nS = x.sStub.pts.length
-    const nE = x.eStub.pts.length
-    let s0 = 0
-    for (let s = 0; s < pts.length - 1; s++) {
-      const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
-      const layer = x.tap?.runLayers[s] ?? rb.layer
-      copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
-      s0 += dist(pts[s]!, pts[s + 1]!)
-    }
-    for (const v of x.tap?.vias ?? [])
-      for (const layer of ["top", "bottom"])
-        copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
-    for (const [group, term] of [[x.lane.startPads, x.lane.start], [x.lane.endPads, x.lane.end]] as const)
-      for (const extra of group)
-        if (extra !== term) {
-          extraTraces.push({ name: x.name, pts: [term.pos, extra.pos] })
-          copper.push({ a: term.pos, b: extra.pos, width: w, layer: rb.layer, connection: x.name, bundle: rb.label, role: "extra" })
+    // Copper, including links to extra pads at a lane's end (e.g. a USB-C receptacle's doubled pads).
+    const copper: CopperSeg[] = []
+    const extraTraces: { name: string; pts: Pt[] }[] = []
+    rawPts.forEach((raw, li) => {
+      const pts = raw.filter((q, k) => k === 0 || dist(q, raw[k - 1]!) > 1e-9)
+      const x = bs[li]!
+      const nS = x.sStub.pts.length
+      const nE = x.eStub.pts.length
+      let s0 = 0
+      for (let s = 0; s < pts.length - 1; s++) {
+        const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
+        const layer = x.tap?.runLayers[s] ?? rb.layer
+        copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
+        s0 += dist(pts[s]!, pts[s + 1]!)
+      }
+      for (const v of x.tap?.vias ?? [])
+        for (const layer of ["top", "bottom"])
+          copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
+      for (const [group, term] of [[x.lane.startPads, x.lane.start], [x.lane.endPads, x.lane.end]] as const)
+        for (const extra of group)
+          if (extra !== term) {
+            extraTraces.push({ name: x.name, pts: [term.pos, extra.pos] })
+            copper.push({ a: term.pos, b: extra.pos, width: w, layer: rb.layer, connection: x.name, bundle: rb.label, role: "extra" })
+          }
+    })
+
+    // Step 8: clearance.
+    checkClearance(ctx, rb, copper, ordered, !!free)
+    return { lanesPts, copper, extraTraces }
+  }
+  let { lanesPts, copper, extraTraces } = assemble(built)
+
+  // Length rules, as tscircuit's DRC checks them (pad to pad, planar): maxLengthSkew over the lanes and
+  // the lengthMatchTo connections routed in earlier phases, and min/max length (targetLength ± tolerance).
+  let lengths = lanesPts.map((pts) => polylineLength(pts))
+  const busData = rb.kind === "bus" ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
+  const matchNames = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
+  const earlier = earlierLengths(srj)
+  const fixed = matchNames.flatMap((n) => (earlier.has(n) ? [earlier.get(n)!] : []))
+  const rules = { skewLimit: rb.skewLimit, minLength: rb.minLength, maxLength: rb.maxLength, fixed }
+  const broken = (ls: number[]) => {
+    const all = [...ls, ...fixed]
+    return (
+      (rb.skewLimit !== undefined && Math.max(...all) - Math.min(...all) > rb.skewLimit + 1e-8) ||
+      ls.some((l) => (rb.minLength !== undefined && l < rb.minLength - 1e-8) || (rb.maxLength !== undefined && l > rb.maxLength + 1e-8))
+    )
+  }
+  // Stub tuning: only when a rule is broken, so a valid route is never touched (src/tune.ts).
+  let tuning: BundleReport["tuning"]
+  let tuneShortfall: TuneResult["shortfall"] = []
+  if (broken(lengths) && cfg.tune !== false) {
+    const tuneEnd = (x: Built, which: "start" | "end"): TuneEnd => {
+      const st = which === "start" ? x.sStub : x.eStub
+      const pad = which === "start" ? x.lane.start : x.lane.end
+      const from = which === "start" ? (x.tap?.vias.length ?? 0) : 0
+      const variants = [st.pts]
+      // Longer straight exits leave room for meanders; each one's join point stays on the lane's first straight.
+      if (st.grow && !x.tap)
+        for (let a = 0.25; a <= rb.maxUncoupled; a += 0.25) {
+          let v: Stub
+          try {
+            v = st.grow(a)
+          } catch {
+            break
+          }
+          if (polylineLength(v.pts) > rb.maxUncoupled - lmin) break
+          if (Math.abs(polylineLength(v.pts) - polylineLength(variants[variants.length - 1]!)) > 1e-6) variants.push(v.pts)
         }
-  })
-
-  // Step 8: clearance.
-  checkClearance(ctx, rb, copper, ordered, !!free)
-
-  // Bus skew limit (buses are not length-tuned in v1).
-  const lengths = lanesPts.map((pts) => polylineLength(pts))
+      const p0 = st.pts[from]!
+      const p1 = st.pts[from + 1]
+      return { variants, from, keepOut: from === 0 && p1 ? padHalfExtent(pad, dir(p0, p1)) + lmin : lmin }
+    }
+    const lanesIn: TuneLane[] = built.map((x) => ({ name: x.name, start: tuneEnd(x, "start"), end: tuneEnd(x, "end"), inner: x.core.slice(1, -1) }))
+    /** The lanes with these stubs, their join points moved along the lane's first and last straights. */
+    const withStubs = (stubs: { start: Pt[]; end: Pt[] }[]): Built[] | undefined => {
+      const out: Built[] = []
+      for (let i = 0; i < built.length; i++) {
+        const x = built[i]!
+        const { start, end } = stubs[i]!
+        if (start === x.sStub.pts && end === x.eStub.pts) {
+          out.push(x)
+          continue
+        }
+        const core = x.core.slice()
+        const Js = start[start.length - 1]!
+        const Je = end[end.length - 1]!
+        // A join point may not pass the lane's next vertex (or the other end's join point).
+        const room = (J: Pt, old: Pt, next: Pt) => dot(sub(next, J), dir(old, next)) >= lmin - 1e-9
+        if (!room(Js, core[0]!, core.length === 2 ? Je : core[1]!) || !room(Je, core[core.length - 1]!, core.length === 2 ? Js : core[core.length - 2]!)) return undefined
+        core[0] = Js
+        core[core.length - 1] = Je
+        out.push({ ...x, core, sStub: { pts: start, j: x.sStub.j }, eStub: { pts: end, j: x.eStub.j } })
+      }
+      return out
+    }
+    const result = tuneStubs({
+      lanes: lanesIn,
+      width: w,
+      clearance: rb.clearance,
+      minSegment: lmin,
+      maxUncoupled: rb.maxUncoupled,
+      ...rules,
+      accept: (stubs) => {
+        const bs = withStubs(stubs)
+        if (!bs) return false
+        try {
+          assemble(bs)
+          return true
+        } catch (err) {
+          if (err instanceof GuidedLanesError) return false
+          throw err
+        }
+      },
+    })
+    tuneShortfall = result.shortfall
+    if (result.lanes.some((l) => l.added > 0)) {
+      const bs = withStubs(result.lanes)!
+      ;({ lanesPts, copper, extraTraces } = assemble(bs))
+      built.splice(0, built.length, ...bs)
+      lengths = lanesPts.map((pts) => polylineLength(pts))
+      uncoupled.splice(0, uncoupled.length, ...bs.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) })))
+    }
+    tuning = {
+      ...(result.window ? { window: result.window } : {}),
+      lanes: result.lanes.filter((l) => l.added > 0).map((l) => ({ connection: l.name, added: l.added })),
+      ...(result.shortfall.length ? { shortfall: result.shortfall.map((s) => ({ connection: s.name, need: s.need, reason: s.reason })) } : {}),
+    }
+  }
+  const why = (name?: string) => {
+    const s = tuneShortfall.find((x) => name === undefined || x.name === name)
+    return s ? `; stub tuning couldn't fix lane ${s.name}: ${s.reason}` : cfg.tune === false ? "; stub tuning is off (tune: false)" : ""
+  }
   const skew = Math.max(...lengths) - Math.min(...lengths)
-  if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-9)
-    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew; buses are not length-tuned in v1`)
-  // Length bounds, as tscircuit's DRC checks them (pad to pad, planar).
+  if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-8)
+    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${why()}`)
   lengths.forEach((len, li) => {
     const name = built[li]!.name
     if (rb.minLength !== undefined && len < rb.minLength - 1e-8)
-      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, under the ${+rb.minLength.toFixed(4)} mm minimum length`, name)
+      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, under the ${+rb.minLength.toFixed(4)} mm minimum length${why(name)}`, name)
     if (rb.maxLength !== undefined && len > rb.maxLength + 1e-8)
-      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, over the ${+rb.maxLength.toFixed(4)} mm maximum length`, name)
+      fail("LENGTH_OUT_OF_BOUNDS", rb, `lane ${name} is ${len.toFixed(3)} mm, over the ${+rb.maxLength.toFixed(4)} mm maximum length; tuning only adds length, so shorten the path`, name)
   })
 
   // Step 9: emit and report.
@@ -1858,13 +2067,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       width: w,
       pitch: p,
       cornerLength: c0,
+      ...(cornerRadius !== undefined ? { cornerRadius } : {}),
       lanes: lanesReport,
       skew,
       pathSkew,
       localSkew,
       bumps,
+      ...(tuning ? { tuning } : {}),
+      ...(bendSkew.length ? { bendSkew } : {}),
       totalLength: lengths.reduce((a, b) => a + b, 0),
-      bends: lanesPts.reduce((a, pts) => a + countBends(pts), 0),
+      bends: lanesPts.reduce((a, pts) => a + countBends(pts, 1, arcs.length ? arcChord : undefined), 0),
       longestLine: Math.max(...lengths),
       rules: {
         clearance: rb.clearance,
@@ -1881,6 +2093,19 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
 
 const sameNetOf = netMatcher
+
+/** Planar length of every connection earlier phases routed, summed over its traces (as the solver's lengthMatchTo check measures it). */
+function earlierLengths(srj: SimpleRouteJsonInput): Map<string, number> {
+  const lengths = new Map<string, number>()
+  for (const t of srj.traces ?? []) {
+    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
+    let L = 0
+    for (let i = 1; i < wires.length; i++) L += Math.hypot(wires[i]!.x - wires[i - 1]!.x, wires[i]!.y - wires[i - 1]!.y)
+    const name = t.connection_name ?? t.pcb_trace_id
+    lengths.set(name, (lengths.get(name) ?? 0) + L)
+  }
+  return lengths
+}
 
 /** Stage 1 sees a merged net as its tap pad and end pads only: each net's points are replaced by `points`. */
 function withTaps(srj: SimpleRouteJsonInput, points: Record<string, SrjPoint[]>): SimpleRouteJsonInput {

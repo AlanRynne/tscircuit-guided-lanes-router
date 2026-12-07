@@ -134,8 +134,27 @@ export interface BundleConfig {
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
   order?: "auto" | string[]
-  /** Length of the centerline's 45° cut at each 90° bend. Default 0.83·d_max + L_min. */
+  /**
+   * Length of the centerline's cut at each corner over 45° (a 90° bend becomes two 45° turns; with
+   * `geometry: "any-angle"`, a turn of θ becomes two of θ/2). Default 0.83·d_max + L_min.
+   */
   cornerLength?: Length
+  /**
+   * Directions the path may run in. "45" (default): multiples of 45°. "any-angle": any direction; a
+   * turn may still be at most 90°. Lanes are exact offsets either way, so pitch stays exact.
+   */
+  geometry?: "45" | "any-angle"
+  /**
+   * How corners are drawn. "chamfer" (default): cut, as `cornerLength` says. "arc": every corner of the
+   * path becomes concentric arcs (one per lane), emitted as short straight chords, since Circuit JSON
+   * traces have no arcs. Arc chords are exempt from the minimum segment length. Branch corners and the
+   * corners where a branch merges stay cut.
+   */
+  corners?: "chamfer" | "arc"
+  /** `corners: "arc"`: the centerline's radius. Default d_max + max(3·width, L_min), so the innermost lane's radius is max(3·width, L_min). */
+  cornerRadius?: Length
+  /** `corners: "arc"`: the most any lane's chords may stray from its true arc. Default 0.01 mm. */
+  maxChordError?: Length
   /** Not implemented in v1: setting it to true is rejected. */
   guardLanes?: boolean
   /**
@@ -200,7 +219,20 @@ export interface BundleConfig {
   pcbTraceGap?: Length
   maxLengthSkew?: Length
   maxUncoupledLength?: Length
+  /**
+   * Stub tuning (default on): when the lanes as routed break a length rule (maxLengthSkew, lengthMatchTo,
+   * min/max/target length), lengthen the short ones with meanders in their stubs, within maxUncoupled.
+   * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
+   */
+  tune?: boolean
 
+  /**
+   * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
+   * again on the relaxed guide, and keep that only if it routes cleanly and its total length and bends
+   * don't rise; otherwise back off towards stage 1's route, and in the end keep stage 1's. Overrides the
+   * phase's `relax`. Default on (see GuidedLanesConfig.relax); `false` keeps the drawn guide's shape.
+   */
+  relax?: RelaxConfig
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
@@ -229,6 +261,18 @@ export interface DeclaredRules {
   negativeConnection?: string
 }
 
+/** `true` relaxes with the defaults; `false` (or unset) leaves stage 1's route as it is. */
+export type RelaxConfig = boolean | RelaxOptions
+
+export interface RelaxOptions {
+  /** How hard the relaxed guide is pulled back to the drawn one: 0 is free (taut), higher stays nearer. Default 0. */
+  guideStiffness?: number
+  /** "45" snaps the relaxed guide back to 45° runs; "any-angle" keeps its angles, and the recheck routes it with `geometry: "any-angle"`. Default: the bundle's own `geometry` ("45" unless set). */
+  geometry?: "45" | "any-angle"
+  /** Iteration cap for the relaxer. Default 200. */
+  maxIterations?: number
+}
+
 export interface TreeOptions {
   /**
    * Guides planner only: a connection with a `netConnectionName` also takes every other pad of that net
@@ -244,9 +288,10 @@ export interface TreeOptions {
   /** Cost of a run along a guide, per mm, relative to anywhere else. Default 0.5. */
   guideWeight?: number
   /**
-   * Try harder for short, direct connections: build the tree twice (farthest lines first, then nearest
-   * first) and keep the cheaper, and reroute each in the reverse order it was built. About twice the time.
-   * Default true; false for the quicker single build.
+   * Try harder for short, direct connections: build the tree from several starting orders (farthest
+   * lines first, nearest first, nearest a guide first, and, with free pins, two seeded shuffles) and
+   * keep the cheapest, and reroute each in the reverse order it was built. The result is still deterministic. Default
+   * true; false for the quicker single build (farthest first).
    */
   thorough?: boolean
   /** Cost of a bend, in mm of run. Default 2 mm. */
@@ -270,6 +315,20 @@ export interface TreeOptions {
    * joining as one block), and corners are sized by the lanes each part carries. No search.
    */
   planner?: "search" | "guides"
+  /**
+   * Search planner: "45" lets runs go diagonally as well as horizontally and vertically (turns of 45°
+   * and 90°, merges at 45° or square), which shortens the staircases staggered layouts otherwise get.
+   * Pad exits and taps stay square. "square" (default): horizontal and vertical runs only. "45" plans
+   * the same trees on square-grid boards (DIRECT, MATRIX) but takes 2–3× as long, so it is opt-in.
+   */
+  runs?: "square" | "45"
+  /**
+   * Search planner: branch rip-up rounds. Each takes out every line of one branch (with the branches
+   * on it) and reroutes them together, farthest first, and keeps the result only if the tree is
+   * cheaper: that moves a shared climb as a whole, which rerouting one line at a time can't. Default 0: it costs about three times the planning time
+   * and, on the boards measured so far, the extra starting orders (`thorough`) found trees as cheap.
+   */
+  branchRounds?: number
 }
 
 export interface GuidedLanesConfig {
@@ -282,6 +341,16 @@ export interface GuidedLanesConfig {
    * core runs its default router straight after its own fanout phase.
    */
   unguided?: "error" | "pass"
+  /**
+   * Relax every bundle's guide after stage 1 (see BundleConfig.relax); a bundle's own `relax` wins.
+   * Default on (`true`): relaxing never makes a route longer, bendier or invalid. `false` turns it off.
+   */
+  relax?: RelaxConfig
+  /**
+   * The relaxer and tuner the relax pipeline runs (src/pipeline.ts). Defaults: the built-in ones. For
+   * experiments and tests; the relaxer's interface is `relaxTree`'s.
+   */
+  pipeline?: import("./pipeline").PipelineOptions
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
@@ -322,6 +391,8 @@ export interface BundleReport {
   width: number
   pitch: number
   cornerLength: number
+  /** With `corners: "arc"`: the centerline radius used at every corner (mm). */
+  cornerRadius?: number
   lanes: LaneReport[]
   /** Longest minus shortest lane, pad to pad (stubs included). */
   skew: number
@@ -330,9 +401,21 @@ export interface BundleReport {
   /** Worst length difference between lanes at any vertex of the guide path (stubs excluded). */
   localSkew: number
   bumps: number
+  /**
+   * Stub tuning, when the lanes as routed broke a length rule (maxLengthSkew, lengthMatchTo, min/max/target
+   * length): `window` is the length range [lo, hi] in mm every lane had to land in, `lanes` the length each
+   * tuned lane gained in meanders on its stubs, and `shortfall` the lanes tuning couldn't bring into it, and why.
+   */
+  /**
+   * The skew each vertex of the guide path adds (mm), measured on the lanes, and the running total from the
+   * path start: a left turn makes the left lanes shorter, a right turn the right ones, so opposite bends cancel.
+   * Absent for trees and straight paths.
+   */
+  bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
+  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
-  /** Corners (turns over 1°) summed over all lines. */
+  /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */
   bends: number
   /** Length of the longest single line. */
   longestLine: number
@@ -346,6 +429,28 @@ export interface BundleReport {
    * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
    */
   fit?: { slack?: number; at?: string; skipped?: string }
+  /** With `relax` on: what relaxing did (see RelaxReport). */
+  relax?: RelaxReport
+}
+
+export interface RelaxReport {
+  /** Total copper of all lines (as `totalLength`) from stage 1, and as kept. */
+  lengthBefore: number
+  lengthAfter: number
+  bendsBefore: number
+  bendsAfter: number
+  /** Relaxer iterations, summed over every attempt. */
+  iterations: number
+  /** Rechecks run on a relaxed guide (stage 1 again). */
+  rechecks: number
+  /** True when the first relaxed guide failed its recheck (or came out longer) and the pipeline backed off. */
+  backedOff: boolean
+  /** Tap bundles: how many tap points were held in place on the guide that was kept (0: relaxed without them). */
+  tapsHeld?: number
+  /** "relaxed": a relaxed guide routed and was kept; "stage1": stage 1's route was kept. */
+  kept: "relaxed" | "stage1"
+  /** Why stage 1's route was kept: nothing to relax, or why the last recheck failed. */
+  reason?: string
 }
 
 export interface BundleRules {

@@ -119,16 +119,29 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 ## How a bundle is routed
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
-2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45°, and turns sharper than 90° are refused.
+2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45° (any direction with `geometry: "any-angle"`), and turns sharper than 90° are refused.
 3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
-5. **Cut corners.** Each 90° bend becomes two 45° turns. The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm).
-6. **Check segment lengths.** Every lane segment must be at least L_min.
+5. **Cut corners.** Each 90° bend becomes two 45° turns (any turn θ over 45° becomes two of θ/2). The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm). With `corners: "arc"` each corner is a set of concentric arcs instead ([Corners and angles](#corners-and-angles)).
+6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
 8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
-9. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, uncoupled length per end, and the number of correction bumps.
+9. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
+10. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, and what tuning added (`tuning`).
 
-Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit. Buses are never length-tuned: a bus with `maxLengthSkew` that is exceeded fails with `SKEW_EXCEEDED`.
+Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit.
+
+## Length tuning
+
+When the lanes as routed break a length rule, as tscircuit's DRC checks it (pad to pad, planar), the router lengthens the short lanes in their stubs before giving up. The rules are a bus's `maxLengthSkew`, the `lengthMatchTo` connections routed in earlier phases, and `minLength`/`maxLength` (`targetLength` ± `lengthTolerance` arrives as both), for buses and pairs alike.
+
+- Every lane must land in one window: no lower than the longest lane (or matched connection) less `maxLengthSkew`, nor than `minLength`; no higher than `maxLength`. A lane short of it is tuned to the window's middle, so a lane already in it is never touched, and a route that met the rules is never changed.
+- The length goes in as meanders on a straight of the lane's stub (the stretch from the pad to where it joins the bundle), 45° corners only, every segment at least the minimum segment. Fewest meanders first, then the lowest; the start stub, the end stub, then half on each. A longer straight exit can make room for them.
+- Each stub, meanders included, stays within the bundle's `maxUncoupled`, and every candidate passes the same clearance checks as the route itself.
+
+Tuning only adds length, so a lane over `maxLength` still fails with `LENGTH_OUT_OF_BOUNDS`, and a skew no stub has room to absorb with `SKEW_EXCEEDED`; the message names the lane tuning couldn't fix and why. Stubs into a header at its own pin pitch rarely have room (the neighbours' jogs sit beside them); tap stubs usually do. [T1](examples/T1.circuit.tsx) is a tapped bus at 1.32 mm skew brought to 0.25 mm under a 0.5 mm limit; [E9](examples/E9.circuit.tsx) is a bend's skew no stub can absorb. `tune: false` on a bundle turns tuning off. `report.bundles[i].tuning` gives the window, the length added per lane, and any shortfall.
+
+**Bend skew.** A lane left of the centerline gets shorter at a left turn and longer at a right one, so opposite bends cancel. `report.bundles[i].bendSkew` gives the skew each vertex of the path adds and the running total, measured on the lanes; `bendSkew(turn, offsets)` and `pathBendSkew(path, width)` estimate it before routing. With `tree: { planner: "guides" }` and a `maxLengthSkew`, the planner prefers, for a line that would end more than the limit short of the longest, a way in that evens the lengths.
 
 ## Fit check
 
@@ -147,6 +160,23 @@ When the room is there but off to one side, the message gives the shift instead:
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
+## Relaxing the guide (Phase 2)
+
+Relaxing is on by default (`relax: false`, top level or per bundle, turns it off). Each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
+
+1. **Route.** Stage 1 routes the bundle on its guide, exactly as above. Its failures are the bundle's failures.
+2. **Relax.** `relaxTree` ([Relaxation core](docs/NOTES.md)) pulls the guide stage 1 used (the drawn path and branches, or the tree the planner found) taut and smooth on the same side of every obstacle, keeping the lanes' copper its clearance from other nets' pads, holes and traces. The path ends and branch starts stay put.
+3. **Tune.** A hook between relax and recheck that may change the config the recheck routes with (nothing by default).
+4. **Recheck.** Stage 1 again, on the relaxed guide, so a kept route passes every check stage 1's did.
+
+A relaxed route is kept only if it rechecks cleanly and neither its total length nor its bends rise. Otherwise the pipeline backs off: it pins the guide's stage-1 corners nearest the failure, then pulls the whole guide back towards stage 1's (stiffness 1, 4, 16), and in the end keeps stage 1's route. Relaxing never makes a routed bundle fail, longer or bendier. `report.bundles[i].relax` says what happened: `lengthBefore`/`lengthAfter`, `bendsBefore`/`bendsAfter`, `iterations`, `rechecks`, `backedOff`, `kept` (`"relaxed"` or `"stage1"`) and, when stage 1's route was kept, the `reason`.
+
+Options: `relax: { guideStiffness, geometry, maxIterations }`. `guideStiffness` (default 0) pulls the relaxed guide towards the drawn one; `geometry: "45"` snaps it back to 45° runs; `"any-angle"` keeps its angles, and the recheck routes it with `geometry: "any-angle"` ([Corners and angles](#corners-and-angles)); unset, it follows the bundle's own `geometry`; `maxIterations` caps the relaxer (default 200). A bundle's own `relax` wins over the phase's, so `relax: false` on one bundle opts it out.
+
+Tap bundles relax twice if they must. First the points where stage 1 joined each tap line to its lane, dropped square onto the guide, are held in place, so the straights lines tap into stay put and only what lies between taps is pulled taut (`relax.tapsHeld` counts them). If that guide doesn't route, or doesn't move, the guide is relaxed without them. Every relaxed straight is kept at least as long as stage 1's corner cut, so the innermost lane keeps its minimum segment after two 45° turns.
+
+On the fixtures, relaxing shortens bent buses and pairs (G4 228.5 → 204.6 mm, G5 278.8 → 258.8 mm with 8 fewer bends, D2 78.0 → 67.0 mm, D4 95.7 → 86.9 mm), the MATRIX keyboard (994.7 → 960.5 mm), and DIRECT-AUTO-SUGGESTED (1696.7 → 1690.3 mm) and MATRIX-AUTO (572.3 → 571.0 mm) a little. G6's U-turn collapses to the short hop between its pad rows (422.8 → 111.1 mm): relaxing pulls a guide taut, so a detour drawn on purpose needs `guideStiffness` or `relax: false` (the fixtures that show a drawn shape, G5, G6, G12, G14 and D4, set `relax: false`). The other keyboards still keep stage 1's route: their lines tap in at the guide's corners, so the corners can't move without leaving a tap stub too short. `guidedLanes({ pipeline: { relax, tune } })` takes your own relaxer and tune step (`RelaxInput` → `RelaxResult`, as `relaxTree`).
+
 ## Design rules
 
 The router routes by tscircuit's rules, never its own: wherever tscircuit has a value (including its defaults when the board leaves one unset), the router uses exactly that value, so a route it accepts passes tscircuit's DRC.
@@ -158,7 +188,7 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
 | Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
-| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Bundles aren't length-tuned yet, so a lane out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked) |
+| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning); a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
 | Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
@@ -224,11 +254,13 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
-| `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° |
+| `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
 | `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | One layer per bundle; one outside the bus's `pcbAllowedLayers` is refused |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
-| `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend |
+| `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
+| `geometry` | `"45"` | `"any-angle"`: the path may run in any direction ([Corners and angles](#corners-and-angles)) |
+| `corners`, `cornerRadius`, `maxChordError` | `"chamfer"`, d_max + max(3w, L_min), 0.01 mm | `"arc"`: corners become concentric arcs of that centerline radius, drawn as chords within `maxChordError` of the true arc |
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given: the exits of a tscircuit `<fanout>` region (see [Starting from a fanout](#starting-from-a-fanout)). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
@@ -239,9 +271,30 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
+| `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
+
+### Corners and angles
+
+By default the path runs at multiples of 45° and every 90° bend is cut into two 45° turns. Two options loosen that:
+
+```ts
+guidedLanes({
+  bundles: [{
+    bus: "BUS",
+    geometry: "any-angle",   // the path may run at 30°, 60°, any direction
+    corners: "arc",          // round every corner instead of cutting it
+    path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 11.55 }, { x: 25, y: 11.55 }],
+  }],
+})
+```
+
+- **`geometry: "any-angle"`.** Any segment direction is accepted; a turn may still be at most 90° (`UNSUPPORTED_ANGLE`). A turn θ over 45° is cut into two turns of θ/2 by the same `cornerLength` (the innermost lane's cut is c₀ − 2·tan(θ/4)·d_max); turns of 45° or less stay sharp, as on a 45° path. Lanes are offsets of straight segments, so the pitch stays exact. A pad turned off the 45° grid is left along its own axis, and stubs join their lane with one jog at 45° to it. tscircuit's routing checks warn about runs over 5 mm that aren't on the 45° grid (`pcb_trace_style_warning`, a warning, not a DRC error); with any-angle that is what you asked for.
+- **`corners: "arc"`.** Every corner of the path becomes an arc of radius `cornerRadius` (default d_max + max(3w, L_min), so the innermost lane's radius is max(3w, L_min)), tangent to both straights. Each lane's arc is concentric with it, so the pitch is exact through the bend, and the length difference between two lanes d apart is about θ·d (π/2·d ≈ 1.57·d at a 90° bend, against 1.66·d for a cut one). Circuit JSON traces have no arcs, so each arc is drawn as equal chords, as many as keep every lane within `maxChordError` (default 0.01 mm) of its true arc. Chords are exempt from the minimum segment length L_min; every straight still has to meet it. A radius that leaves the innermost lane a radius under its own width, or an arc that doesn't fit its straights, is `SEGMENT_TOO_SHORT`. Works with either `geometry`; the report gives `cornerRadius` and counts each arc corner as one bend. Branch corners, and the corner where a branch merges, stay cut. Pair bumps go on the first straight after the arc.
+
+Fixtures: G11 (30° bend), G12 (60° turn, cut into two 30° turns), G13 (90° bend with arcs), G14 (30° S-bend with arcs), D7 (a pair with an arc corner and bumps), E11 (radius too tight).
 
 ### Taps: collecting lines along the way
 
@@ -286,18 +339,20 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 | `viaCost` | 3 mm | With `vias: "auto"`: what a via costs |
 | `gridStep` | 0.5 mm | Planning grid spacing (must be above 0) |
 | `rounds` | 4 | Rip-up-and-reroute rounds (0 or more) |
-| `thorough` | `true` | Build the tree twice (farthest first, nearest first), keep the cheaper, and reroute in reverse build order: about twice the time. `false` for one build |
+| `thorough` | `true` | Build the tree from several starting orders (farthest first, nearest first, nearest a guide first, and with free pins two seeded shuffles), keep the cheapest, and reroute in reverse build order. Deterministic. `false` for one build, farthest first |
+| `runs` | `"square"` | Search planner: `"45"` adds diagonal runs (turns of 45° and 90°, merges at 45° or square); `"square"` keeps runs horizontal and vertical |
+| `branchRounds` | 0 | Search planner: rounds of branch rip-up (reroute every line of a branch together, keep it if the tree is cheaper) |
 | `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
 
 ### `tree: "auto"`: the router finds the tree
 
 With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle still ends at the path's last point, arriving along its last straight (which must be horizontal or vertical); everything else is up to the planner (`src/tree.ts`), which hands its trunk and branches to the exact routing above:
 
-- It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm).
+- It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm). With `runs: "45"` it also steps diagonally, where a grid node lies exactly on the 45° line (see below).
 - A line leaves its pad square, then either lands on the tree there or starts a new run that meets the tree square, away from its bends. From there it follows the tree to the end.
 - A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm).
 - A run's width grows with the lines it carries and must clear every obstacle (holes at the hole clearance). A new run may cross the band beside the tree only heading straight for it, and never crosses another line's exit.
-- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
+- Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). With `thorough` (the default) the tree is also built nearest first, nearest a guide first and, with free pins, from two seeded shuffles; the cheapest wins, so the result doesn't depend on luck and is the same every run. `branchRounds` adds branch rip-up: every line through one branch (and the branches on it) is taken out and rerouted together, farthest first, and kept only if the tree gets cheaper; that moves a shared climb as a whole. A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
 - Before a line is accepted, the planner works out the lane order the tree would give, with the same ordering code as stage 1 (`src/order.ts`). From that order it checks the line's exit and stub at its exact lane offset (`maxUncoupled` included), and that the lines it pushes aside still fit.
 - The finished tree is handed to stage 1 as a check. A line stage 1 can't route is moved off its join and the tree settles again, so a plan is only returned once stage 1 accepts it.
 
@@ -324,10 +379,12 @@ The report's `tree` field gives the trunk and branches found. A pad that can't r
 
 The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
 
-`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. The two trees differ only in the first column; that difference is what the fixed pins cost.
+`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. Since the planner tries several starting orders, it finds the same tree for both wirings (1666 mm of copper, 88 bends): here the plain order costs nothing. With a single build it didn't (the plain order's tree was 1694 mm).
+
+**45° runs.** `tree: { runs: "45" }` lets runs go diagonally. Runs turn by 45° or 90° (never sharper), and a run may merge into another at 45° heading on with it, as well as square. Pad exits and taps stay square, and diagonal runs keep away from pads (a diagonal band over a pad would leave it no square tap). A diagonal step must not cross the tree or another line's exit between grid nodes. If a starting order finds no tree with diagonals, that order is planned square. It pays on staggered layouts, where square runs climb in steps: on `STAGGER-AUTO` (`examples/stagger.tsx`, one half of a column-staggered split keyboard, each column ¼ key above the last) total copper drops from 1524 mm to 1376 mm, bends from 154 to 122 and the worst detour from 3.25 to 1.41, against the same board planned square (`STAGGER-SQUARE`). On the square key grids (`DIRECT-AUTO`, `MATRIX-AUTO`) it finds the same trees and takes two to three times as long, so `"square"` stays the default.
 
 Limits:
-- Runs are horizontal and vertical only; corners are cut to 45° as usual.
+- Square runs by default (above); corners are cut to 45° as usual.
 - Some routes still detour (the first column's lines in both examples). Route quality is the next step; see `docs/PLAN-tree-v2.md`.
 
 A single path (without branches) collects lines only along itself heading towards its end; it can't merge two arms that meet at a corner. Use branches, or one bundle per direction.
@@ -404,6 +461,8 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ## Development
 
+**Branches.** Work lands on `dev`: open pull requests against `dev`, not `main`. A release is a pull request from `dev` into `main`, opened when the maintainer decides to release; `main` (the default branch) only changes that way, and the documentation site deploys from it. CI runs on every pull request and on pushes to `main` and `dev`; the nightly run tests `dev`.
+
 ```bash
 bun install
 bun run test         # the quick suite, about 25 s (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
@@ -413,9 +472,14 @@ bun run render       # renders every fixture to snapshots/*.svg and screenshots/
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
 bun run build
 bun run site         # the documentation site (site/dist); slow the first time
+bun run bench        # the benchmark: every board against tscircuit's default router, with each phase's gate
 ```
 
-CI runs typecheck, build and the quick suite on every push; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
+### Benchmark
+
+`bun run bench` renders the same boards as the site (cached in `site/.cache`, so a second run is quick), measures the benchmark boards (mixer p1–p7, the DIRECT and MATRIX keyboards, F1, F2 and the hand-off board) against tscircuit's default router, and prints each phase's gate: completion, DRC, length ratio to the default router, worst-line detour, bends and runtime. It writes `bench/latest.json`; `--baseline` also writes [`bench/baseline.json`](bench/baseline.json), the committed baseline with the tscircuit versions it was measured on, and `--gate <phase>` exits 1 unless that phase's gate passes. The nightly run uses `--gate 1`; the site's Benchmark page shows the latest numbers next to the baseline.
+
+CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
 `examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1 and F2 (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), and FIT1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 

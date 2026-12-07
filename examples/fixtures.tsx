@@ -1,3 +1,4 @@
+import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
@@ -12,7 +13,12 @@ import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, 
  */
 
 const straight = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
+const COS30 = Math.cos(Math.PI / 6)
+const SIN30 = 0.5
+const TAN30 = Math.tan(Math.PI / 6)
 
+// Relaxing is on by default (it pulls a drawn guide taut). Fixtures that show a drawn shape on purpose (S-bends,
+// the U-turn, the 60° turn) set relax: false, so they keep the corners their checks measure.
 export const geometryFixtures: Fixture[] = [
   { id: "G1", title: "Straight: 8 lanes, 2-point path", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8 }) },
   ...[1, 2, 3, 8].map<Fixture>((n) => ({
@@ -36,13 +42,13 @@ export const geometryFixtures: Fixture[] = [
   {
     id: "G5",
     title: "S-bend: two opposite 90° turns",
-    bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 10 }, { x: 25, y: 10 }] }],
+    bundles: [{ bus: "BUS", relax: false, path: [{ x: -25, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 10 }, { x: 25, y: 10 }] }],
     board: busBoard({ n: 4, y1: 10, h: 50 }),
   },
   {
     id: "G6",
     title: "U-turn: two 90° turns the same way",
-    bundles: [{ bus: "BUS", path: [{ x: -25, y: -8 }, { x: 15, y: -8 }, { x: 15, y: 8 }, { x: -25, y: 8 }] }],
+    bundles: [{ bus: "BUS", relax: false, path: [{ x: -25, y: -8 }, { x: 15, y: -8 }, { x: 15, y: 8 }, { x: -25, y: 8 }] }],
     board: busBoard({ n: 4, y0: -8, xB: -30, y1: 8, map: (k) => 5 - k }),
   },
   {
@@ -77,6 +83,31 @@ export const geometryFixtures: Fixture[] = [
     board: busBoard({ n: 4, dx: 30, map: (k) => 5 - k, extra: [] }),
   },
   { id: "G10", title: "Default path: none given", bundles: [{ bus: "BUS" }], board: busBoard({ n: 8 }) },
+  // geometry: "any-angle" and corners: "arc" (README: Corners and angles).
+  {
+    id: "G11",
+    title: "Any angle: a 30° bend",
+    bundles: [{ bus: "BUS", geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 20 * COS30, y: 20 * SIN30 }] }],
+    board: busBoard({ n: 4, xB: 25 * COS30, y1: 25 * SIN30, rotB: 30, h: 50 }),
+  },
+  {
+    id: "G12",
+    title: "Any angle: a 60° turn, cut into two 30° turns",
+    bundles: [{ bus: "BUS", relax: false, geometry: "any-angle", path: [{ x: -25, y: 0 }, { x: 0, y: 0 }, { x: 15 * SIN30, y: 15 * COS30 }] }],
+    board: busBoard({ n: 4, xB: 20 * SIN30, y1: 20 * COS30, rotB: 60, h: 50 }),
+  },
+  {
+    id: "G13",
+    title: "Arc corners: a 90° bend",
+    bundles: [{ bus: "BUS", corners: "arc", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
+  {
+    id: "G14",
+    title: "Any angle with arc corners: a 30° S-bend",
+    bundles: [{ bus: "BUS", relax: false, geometry: "any-angle", corners: "arc", path: [{ x: -25, y: 0 }, { x: -10, y: 0 }, { x: 10, y: 20 * TAN30 }, { x: 25, y: 20 * TAN30 }] }],
+    board: busBoard({ n: 8, y1: 20 * TAN30, h: 50 }),
+  },
 ]
 
 // G9's start header sits beside the path, turned 90°.
@@ -171,6 +202,13 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     bundles: [{ bus: "NOPE", path: straight }],
     board: busBoard({ n: 4 }),
   },
+  {
+    id: "E11",
+    title: "Arc corner radius tighter than the bundle is wide",
+    expect: "SEGMENT_TOO_SHORT",
+    bundles: [{ bus: "BUS", corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
 ]
 
 const pairStraight = [{ x: -15, y: 0 }, { x: 15, y: 0 }]
@@ -197,8 +235,14 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
   {
     id: "D4",
     title: "Opposite bends (S-bend)",
-    bundles: [{ pair: "USB", path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
+    bundles: [{ pair: "USB", relax: false, path: [{ x: -15, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }, { x: 15, y: 8 }] }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 8 } }),
+  },
+  {
+    id: "D7",
+    title: "Arc corner, tight limit: bumps on the straight after the arc",
+    bundles: [{ pair: "USB", corners: "arc", path: [{ x: -15, y: 0 }, { x: -5, y: 0 }, { x: -5, y: 12 }] }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: -5, y: 16, rotation: 90 }, skew: "0.1mm" }),
   },
   {
     id: "D5",
@@ -334,7 +378,32 @@ errorFixtures.push(
   },
 )
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture)
+/**
+ * T1, stub tuning: four test points tap a trunk into a 4-pin header. Each line's own stub (pad to trunk)
+ * differs, so the lanes as routed differ by 1.32 mm, over the bus's 0.5 mm maxLengthSkew. The short lanes
+ * gain a meander in their stubs (within maxUncoupled) and the bus lands at 0.25 mm skew. With `tune: false`
+ * the same board fails with SKEW_EXCEEDED.
+ */
+const T1_TAPS = [{ x: -16, y: 5 }, { x: -14, y: -6 }, { x: -11, y: 9 }, { x: -9, y: -11 }]
+/** Header pin for each test point, in the order the trunk delivers the lines. */
+const T1_PINS = [2, 3, 1, 4]
+export const tuneBoard = (o: { maxLengthSkew?: string } = {}) => (phase: ReactElement) => (
+  <board width="70mm" height="40mm">
+    {phase}
+    {T1_TAPS.map((t, i) => (
+      <chip key={i} name={`TP${i + 1}`} pcbX={t.x} pcbY={t.y} footprint={<footprint><smtpad shape="rect" width="1mm" height="1mm" pcbX={0} pcbY={0} portHints={["pin1"]} /></footprint>} />
+    ))}
+    <Pads name="J1" x={26} y={0} pads={[0, 1, 2, 3].map((k) => ({ x: 0, y: (1.5 - k) * 1.27, w: 1.5, h: 0.6 }))} />
+    {T1_TAPS.map((_, i) => <trace key={i} name={`T${i + 1}`} from={`.TP${i + 1} > .pin1`} to={`.J1 > .pin${T1_PINS[i]}`} routingPhaseIndex={1} />)}
+    <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" maxLengthSkew={o.maxLengthSkew ?? "0.5mm"} connections={laneNames("T", 4)} />
+  </board>
+)
+export const tuneBundles = (extra: Partial<BundleConfig> = {}): BundleConfig[] => [
+  { bus: "BUS", entry: "taps", path: [{ x: -22, y: 0 }, { x: 20, y: 0 }], maxUncoupled: "14mm", ...extra },
+]
+integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought within its maxLengthSkew", bundles: tuneBundles(), board: tuneBoard() })
+
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 
