@@ -10,7 +10,7 @@ import { addViaLengths } from "./viarow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
-export { GuidedLanesSolver } from "./solver"
+export { GuidedLanesSolver, matchGroups, matchGroupLine } from "./solver"
 export {
   routeBundle,
   planBundle,
@@ -43,7 +43,8 @@ export { relaxTree, type RelaxInput, type RelaxResult, type RelaxPt, type RelaxO
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
-export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { checkFit, checkZoneFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { planZone, planZones, zoneStraights, spliceZone, zoneToWorld, meanderGeometry, minMeanderGain, type ZoneInput, type ZoneLaneIn, type ZonePlan, type ZoneLanePlan, type ZoneStraight } from "./meander"
 export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"

@@ -557,3 +557,14 @@ export function fitError(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: nu
   )
   return Object.assign(errs[0]!, { also: errs })
 }
+
+/**
+ * A tuning zone's widest stretch (src/meander.ts), checked as a guide stretch is: lane centres and meander
+ * crests at offsets `D` (+ left of A→B) against pads, holes, earlier phases' copper and the board edge on
+ * `layers`. Stage 1 calls it while placing the zone, so it is never stricter than stage 1.
+ */
+export function checkZoneFit(srj: SimpleRouteJsonInput, rb: ResolvedBundle, names: string[], A: Pt, B: Pt, D: number[], layers: string[]): { slack: number; misfit?: FitSpot } {
+  const sameNet = netMatcher(srj)
+  const ctx: Ctx = { srj, rb, own: (net) => names.some((n) => sameNet(net, n)) }
+  return checkStretch(ctx, "tuning zone", A, B, D, layers)
+}

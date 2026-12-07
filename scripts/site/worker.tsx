@@ -154,6 +154,9 @@ if (variant === "unrouted") {
       warnings: bs.flatMap((b) => b.warnings).slice(0, 3),
       hasTree: bs.some((b) => !!b.tree),
       viaRows: bs.map((b) => viaRowsOf(b)),
+      // Phase 4 N: each match group's verdict, and any tuning zone.
+      matchGroups: (report.matchGroups ?? []).map((g) => ({ bundle: g.bundle, pass: g.pass, spread: g.spread, tolerance: g.tolerance, target: g.target, members: g.members.length, unmeasured: g.unmeasured?.length ?? 0 })),
+      zones: bs.flatMap((b) => (b.tuning?.zone ? [{ bundle: b.bundle, length: b.tuning.zone.length, width: b.tuning.zone.width, lanes: b.tuning.zone.lanes.length }] : [])),
     }
   }
   writePcbSnapshot(cj, `${prefix}.svg`)

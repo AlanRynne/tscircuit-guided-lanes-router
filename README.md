@@ -128,7 +128,7 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 8. **Via rows.** Where the path changes layer, every lane drops through its own via ([Changing layer](#changing-layer-via-rows)).
 9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
 10. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
-11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`), and each lane's vias and each via row (`vias`, `viaRows`).
+11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`, and its zone when one went in), and each lane's vias and each via row (`vias`, `viaRows`).
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit.
 
@@ -164,6 +164,30 @@ When the lanes as routed break a length rule, as tscircuit's DRC checks it (pad 
 - Each stub, meanders included, stays within the bundle's `maxUncoupled`, and every candidate passes the same clearance checks as the route itself.
 
 Tuning only adds length, so a lane over `maxLength` still fails with `LENGTH_OUT_OF_BOUNDS`, and a skew no stub has room to absorb with `SKEW_EXCEEDED`; the message names the lane tuning couldn't fix and why. Stubs into a header at its own pin pitch rarely have room (the neighbours' jogs sit beside them); tap stubs usually do. [T1](examples/T1.circuit.tsx) is a tapped bus at 1.32 mm skew brought to 0.25 mm under a 0.5 mm limit; [E9](examples/E9.circuit.tsx) is a bend's skew no stub can absorb. `tune: false` on a bundle turns tuning off. `report.bundles[i].tuning` gives the window, the length added per lane, and any shortfall.
+
+### Tuning zones
+
+A bus can also have a tuning zone, for skew its stubs can't absorb (a bend across a wide bus, a header entered straight at its own pitch, a strobe pair that has to go around a hole):
+
+```ts
+{ bus: "DATA", path: [...], tune: { at: "auto" } }          // the longest straight every lane runs along
+{ bus: "DATA", path: [...], tune: { at: { x: -6, y: -20 } } } // centred there, on that straight
+```
+
+On one straight of the guide the bus fans out to a wider pitch, each short lane gets accordion meanders sized to what it lacks, and the bus closes back to its exact pitch. Lanes outside the zone are untouched, so the pitch stays exact everywhere else.
+
+- **Stubs first.** Stub tuning runs first; the zone takes what the stubs couldn't. A bus that meets its rules never gets one, so a zone in the config changes nothing until a rule is broken.
+- **Targets from tscircuit only:** `maxLengthSkew`, `lengthMatchTo` (connections routed in earlier phases, or by bundles earlier in this phase's `bundles`, such as a strobe pair) and `minLength`/`maxLength`, measured as the DRC measures them.
+- **The fan.** One lane stays put and the others move away from it, each with one 45° jog, the outer lanes jogging first so neighbouring jogs keep the bus's own spacing. The jogs add length too, mostly to the lanes that move farthest. The router tries every lane as the one that stays put, and a few meander heights, and keeps the shortest, narrowest zone that fits.
+- **Meanders** are 45° bumps, alternating sides, the same height on a lane. Their tops and the gaps between them are at least a trace width plus clearance (or the minimum segment), so a lane's loops keep clearance to each other, and each gap in the fanned-out bus is wide enough for the meanders either side of it. `amplitude` caps their height (default 6 × (width + clearance), at most 2 mm), `spacing` widens the loops, `length` fixes the zone's length.
+- **Fit.** The zone's widest stretch goes through the fit check (`checkZoneFit`): one that runs into a pad, hole, trace or the board edge fails with `BUNDLE_DOES_NOT_FIT`, naming what it hit; so does a zone longer than any straight every lane runs along. Then the lanes pass stage 1's own checks.
+- **Limits.** Buses on one layer at a time (a bus that changes layer can have its zone between via rows); not split buses or pairs (`TUNE_ZONE_UNSUPPORTED`; a pair has its skew bumps). A zone needs one straight that every lane runs along: on a tap tree, the trunk past the last tap.
+
+`report.bundles[i].tuning.zone` gives where the zone runs, its length and width, and per lane the length added, the meanders and their height. [TZ1](examples/TZ1.circuit.tsx) is a 16-line bus whose 90° bend leaves its inner lanes 11 mm short against a 0.1 mm limit, brought to 0.05 mm; [TZ2](examples/TZ2.circuit.tsx) is the same with `at` given; [TZ3](examples/TZ3.circuit.tsx) is an 8-line bus matched to a strobe pair that goes around a hole; [TZ4](examples/TZ4.circuit.tsx) is TZ1 with stub tuning only (`SKEW_EXCEEDED`).
+
+### Match groups
+
+`report.matchGroups` lists every bus or pair with a length rule as a match group: its members (the lanes, plus its `lengthMatchTo` connections) with their lengths, the rule (`tolerance` for `maxLengthSkew`, `target` for length bounds), the spread, and `pass`. Connections not routed yet are in `unmeasured`. The solver's debug view (`visualize()`) prints one line per group beside its bundle, and the site shows them per board (`matchGroupLine(group)` gives the line: `DATA: pass, spread 0.050 / 0.1 mm (16 members)`).
 
 **Bend skew.** A lane left of the centerline gets shorter at a left turn and longer at a right one, so opposite bends cancel. `report.bundles[i].bendSkew` gives the skew each vertex of the path adds and the running total, measured on the lanes; `bendSkew(turn, offsets)` and `pathBendSkew(path, width)` estimate it before routing. With `tree: { planner: "guides" }` and a `maxLengthSkew`, the planner prefers, for a line that would end more than the limit short of the longest, a way in that evens the lengths.
 
@@ -230,7 +254,7 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
 | Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
-| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning); a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
+| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning), then in a [tuning zone](#tuning-zones) if the bus has one; a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
 | Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
 | Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
@@ -511,13 +535,14 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `TUNE_ZONE_UNSUPPORTED`.
 
 ## Limits
 
 - A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may find a trunk via row itself; a branch stays on the bundle's layer.
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
 - `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
+- A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 

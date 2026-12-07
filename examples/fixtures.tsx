@@ -7,6 +7,7 @@ import { fanoutFixtures } from "./fanout"
 import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
 import { crossFixture } from "./cross"
+import { tuningFixtures, tzNoZoneFixture } from "./tuning"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
 /**
@@ -414,5 +415,8 @@ integrationFixtures.push(splitFixture, splitDetourFixture)
 errorFixtures.push(splitOneLayerFixture)
 
 integrationFixtures.push(crossFixture)
+
+integrationFixtures.push(...tuningFixtures)
+errorFixtures.push(tzNoZoneFixture)
 
 export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures]

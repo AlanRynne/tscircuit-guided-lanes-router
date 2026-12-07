@@ -248,8 +248,12 @@ export interface BundleConfig {
    * Stub tuning (default on): when the lanes as routed break a length rule (maxLengthSkew, lengthMatchTo,
    * min/max/target length), lengthen the short ones with meanders in their stubs, within maxUncoupled.
    * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
+   *
+   * A bus can also have a tuning zone (`{ at }`, see TuneZoneConfig): what the stubs can't absorb, the zone
+   * takes: the bus fans out to a wider pitch on one straight, the short lanes meander, and it closes back to
+   * its exact pitch. Stub tuning still runs first.
    */
-  tune?: boolean
+  tune?: boolean | TuneZoneConfig
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -265,6 +269,21 @@ export interface BundleConfig {
 }
 
 /** The props a `<GuidedBus>` or `<GuidedPair>` declares that tscircuit doesn't send to a routing phase. */
+/**
+ * A bus tuning zone (src/meander.ts). Only a broken length rule (maxLengthSkew, lengthMatchTo, min/max/target
+ * length) puts one in, after stub tuning; lanes outside it keep their exact pitch.
+ */
+export interface TuneZoneConfig {
+  /** A point on (or near) a straight of the guide, where the zone is centred; or "auto": the longest straight every lane runs along. */
+  at: Pt | "auto"
+  /** The zone's length along the guide, fan-out and fan-in included. Default: as short as its meanders allow. */
+  length?: Length
+  /** Highest a meander may rise from its lane. Default 6 × (width + clearance), at most 2 mm; lower heights are tried when they make a shorter or narrower zone. */
+  amplitude?: Length
+  /** Least centre-to-centre distance between a lane's own loops. Default the larger of width + clearance and the minimum segment. */
+  spacing?: Length
+}
+
 export interface DeclaredRules {
   kind: "bus" | "pair"
   name: string
@@ -468,7 +487,15 @@ export interface BundleReport {
    * Absent for trees and straight paths.
    */
   bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
-  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
+  tuning?: {
+    window?: [number, number]
+    lanes: { connection: string; added: number }[]
+    shortfall?: { connection: string; need: number; reason: string }[]
+    /** The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there. */
+    zone?: { from: Pt; to: Pt; length: number; width: number; lanes: { connection: string; added: number; meanders: number; amplitude: number }[] }
+  }
+  /** The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none. */
+  lengthRules?: { maxLengthSkew?: number; minLength?: number; maxLength?: number; lengthMatchTo?: string[] }
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */
@@ -534,6 +561,27 @@ export interface GuidedLanesReport {
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
   unguided?: UnguidedReport
+  /**
+   * Every match group in the phase and whether it meets its rule: a bus or pair with a length rule, its
+   * lanes plus the connections its lengthMatchTo names (measured as tscircuit's DRC does, pad to pad, planar).
+   */
+  matchGroups?: MatchGroupReport[]
+}
+
+export interface MatchGroupReport {
+  /** The bundle the group belongs to. */
+  bundle: string
+  kind: "bus" | "pair"
+  /** Every connection in the group, with its length (mm); lengthMatchTo connections not routed yet are in `unmeasured`. */
+  members: { connection: string; length: number }[]
+  unmeasured?: string[]
+  /** Length bounds each member must meet (min/max length, or targetLength ± lengthTolerance). */
+  target?: { min?: number; max?: number }
+  /** maxLengthSkew (a pair's lengthTolerance): the most the members' lengths may spread. */
+  tolerance?: number
+  /** Longest member less the shortest. */
+  spread: number
+  pass: boolean
 }
 
 export interface UnguidedReport {
