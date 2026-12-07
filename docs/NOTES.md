@@ -121,6 +121,13 @@ The router reads each exit's layer from its point. An exit on another layer than
 - Wiring to H's stage 1 (which changes layer only on the trunk, past every tap and merge): `TreeLayers.trunkOnly` lets only a line placed alone (the one that makes the trunk) take a via row, and marks the trunk downstream of a row and half a row before it as closed to joins and taps; lines start on `TreeLayers.start` (the bundle's first layer); the end is on the drawn path's last layer (`base`). The solver passes the stackup into `RouteContext` for the barrel term.
 - CROSS-2L-AUTO doesn't plan, with or without layers: a header-to-header bus isn't a tap tree (bus V alone, single-layer, fails TREE_NO_ROUTE the same way), so it needs a direct-entry planner, not more layers.
 
+## Delay-domain tuning (Phase 4, brief R)
+
+- `match: "delay"` measures each lane as Σ segment length × delayPerMm(layer) + via barrel delays (`src/delay.ts`); tuning reuses `tuneStubs` with a `measure` (the lane's delay with candidate stubs, and ps per mm of meander on each end's layer), so the window, skew limit and shortfall are in ps. Brief N's tuning zones can take the same `measure`.
+- `delayPerMm` is injected (`RouteContext.delayPerMm`, `PipelineOptions.delayPerMm`) with the shape of brief O's `delayPerMm(layer, stackup, width?)`. The default (`defaultDelayPerMm`) is O's, at the lane's per-layer impedance width when the bundle has a target, else the bundle width. The width-free stand-in (stripline √εr / c, microstrip IPC-2141 √(0.475 εr + 0.67) / c) stays exported and is what checks for Dk first, so a stackup without Dk is NO_STACKUP_FOR_DELAY.
+- Departure from the brief: delay targets are a skew only (`maxDelaySkew`), no absolute min/max delay; `lengthMatchTo` connections from earlier phases stay planar (their layers aren't known here). tscircuit's planar checks keep running after delay tuning.
+- Via barrel delay is length × √εr / c of the dielectrics passed; pad and antipad capacitance aren't modelled.
+- Lane delays are reported on every bundle whose stackup gives Dk, so reports of stackup boards (L3, the stackup example) gained `delay` and `delaySkew`.
 ## Impedance from the stackup (Phase 4, brief O)
 
 - **Contract.** `src/impedance.ts`: `solveImpedance(input, rules)` gives width (and a pair's gap) for a target on a layer; `analyzeImpedance` gives Z0/Zdiff at a geometry; `delayPerMm(layer, stackup, width?)` is √εeff / c in ps/mm (a microstrip's εeff depends on width; the default is the 50 Ω width). R (delay tuning) and P (plane checks) read it.

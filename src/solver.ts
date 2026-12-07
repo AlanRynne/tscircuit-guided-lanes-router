@@ -90,7 +90,7 @@ export class GuidedLanesSolver extends BaseSolver {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
       // Stage 1, then (with relax on) relax, tune and recheck: see src/pipeline.ts.
       const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, this.next))
-      const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow }, cfg, this.next, relax, this.pipeline)
+      const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, this.next, relax, this.pipeline)
       // With an impedance target: each wire narrowed to its layer's width (planned at the widest).
       this.routed.push(applyLaneWidths(routed, resolveBundle(this.srj, cfg, this.next)))
       this.next++
