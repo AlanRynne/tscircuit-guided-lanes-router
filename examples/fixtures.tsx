@@ -9,6 +9,8 @@ import { layerFixtures } from "./layers"
 import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
 import { tuningFixtures, tzNoZoneFixture } from "./tuning"
+import { singleFixtures } from "./single"
+import { negotiateFixtures } from "./negotiate"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
@@ -431,4 +433,4 @@ errorFixtures.push(...impedanceErrorFixtures)
 integrationFixtures.push(...tuningFixtures)
 errorFixtures.push(tzNoZoneFixture)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures]

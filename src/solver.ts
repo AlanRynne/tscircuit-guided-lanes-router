@@ -4,13 +4,18 @@ import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
 import { withFanoutExits } from "./fanout"
+import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
-import type { BundleConfig, BundleReport, GuidedLanesReport, MatchGroupReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
-/** Routes one bundle per step, like tscircuit's own solvers. Never returns a partial route. */
+/**
+ * Routes the phase's bundles. With `negotiate` on (the default) the first step routes them all together
+ * (src/negotiate.ts): in a fixed order, shoving or ripping up where two meet. Off, it routes one bundle per
+ * step in config order, like tscircuit's own solvers. Never returns a partial route.
+ */
 export class GuidedLanesSolver extends BaseSolver {
   /** The routing data as routed: tscircuit's, with its fanout regions read (see withFanoutExits). */
   readonly srj: SimpleRouteJsonInput
@@ -29,9 +34,13 @@ export class GuidedLanesSolver extends BaseSolver {
   readonly pipeline: PipelineOptions
   /** The phase's stackup, when known (the planners' via cost counts the barrel). */
   readonly stackup?: Stackup
+  /** Negotiate between bundles (default true); false routes them in config order, one per step. */
+  readonly negotiate: boolean
+  /** With `negotiate` on: per bundle (by index), what negotiation did. */
+  negotiation: NegotiationReport[] = []
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup; negotiate?: boolean }) {
     super()
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
@@ -41,11 +50,12 @@ export class GuidedLanesSolver extends BaseSolver {
     this.relax = params.relax
     this.pipeline = params.pipeline ?? {}
     this.stackup = params.stackup
+    this.negotiate = params.negotiate ?? true
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
   override getConstructorParams() {
-    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit, relax: this.relax, pipeline: this.pipeline }] as any
+    return [{ srj: this.input, bundles: this.bundles, unguided: this.unguidedMode, checkFit: this.checkFit, relax: this.relax, pipeline: this.pipeline, stackup: this.stackup, negotiate: this.negotiate }] as any
   }
 
   override _setup() {
@@ -77,6 +87,7 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   override _step() {
+    if (this.negotiate && this.next === 0 && this.bundles.length) return this.negotiateAll()
     if (this.next >= this.bundles.length) {
       try {
         this.checkLengthMatch()
@@ -88,16 +99,45 @@ export class GuidedLanesSolver extends BaseSolver {
     const cfg = this.bundles[this.next]!
     try {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
-      // Stage 1, then (with relax on) relax, tune and recheck: see src/pipeline.ts.
-      const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, this.next))
-      const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, this.next, relax, this.pipeline)
-      // With an impedance target: each wire narrowed to its layer's width (planned at the widest).
-      this.routed.push(applyLaneWidths(routed, resolveBundle(this.srj, cfg, this.next)))
+      this.routed.push(this.routeOne(cfg, this.next, copper))
       this.next++
       this.progress = this.next / (this.bundles.length + 1)
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
     }
+  }
+
+  /** One bundle through the pipeline (stage 1, relax, tune, recheck: see src/pipeline.ts) against `copper`. */
+  private routeOne(cfg: BundleConfig, index: number, copper: CopperSeg[]) {
+    const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, index))
+    const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, index, relax, this.pipeline)
+    // With an impedance target: each wire narrowed to its layer's width (planned at the widest).
+    return applyLaneWidths(routed, resolveBundle(this.srj, cfg, index))
+  }
+
+  /**
+   * Every bundle at once, negotiating where they meet. When negotiation can't route them all, the phase routes
+   * in config order as it did before negotiation, so it never routes fewer lines; that order's error is the one
+   * reported.
+   */
+  private negotiateAll() {
+    try {
+      const res = negotiate({ srj: this.srj, bundles: this.bundles, route: (cfg, i, copper) => this.routeOne(cfg, i, copper) })
+      this.routed = res.routed
+      this.negotiation = res.stats
+    } catch (negErr) {
+      const routed: RoutedBundle[] = []
+      try {
+        for (const [i, cfg] of this.bundles.entries()) routed.push(this.routeOne(cfg, i, routed.flatMap((r) => r.copper)))
+      } catch (err) {
+        return this.abort(err instanceof Error ? err : new Error(String(err)))
+      }
+      this.routed = routed
+      const why = negErr instanceof Error ? negErr.message : String(negErr)
+      this.negotiation = this.bundles.map(() => ({ shoves: 0, ripUps: 0, tapShoves: 0, notes: [], fallback: `negotiation didn't route every bundle (${why}); routed in config order instead` }))
+    }
+    this.next = this.bundles.length
+    this.progress = this.next / (this.bundles.length + 1)
   }
 
   /**
@@ -154,10 +194,12 @@ export class GuidedLanesSolver extends BaseSolver {
   getReport(): GuidedLanesReport {
     const report: GuidedLanesReport = {
       bundles: this.routed.map((r, i) => {
+        const neg = this.negotiation[i]
+        const base = neg ? { ...r.report, negotiation: neg } : r.report
         const f = this.fits[i]
-        if (!f) return r.report
+        if (!f) return base
         const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }
-        return { ...r.report, fit }
+        return { ...base, fit }
       }),
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
