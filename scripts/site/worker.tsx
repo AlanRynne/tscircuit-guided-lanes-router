@@ -93,7 +93,11 @@ if (variant === "unrouted") {
   const traces = cj.filter((e) => e.type === "pcb_trace" && wanted.includes(e.source_trace_id))
   const m = measureTraces(traces)
   const errors = cj.filter((e) => String(e.type).endsWith("_error"))
-  const drc = ((await runAllRoutingChecks(cj as any)) as any[]).filter((e) => !/not connected/i.test(String(e.message)))
+  const checks = ((await runAllRoutingChecks(cj as any)) as any[]).filter((e) => !/not connected/i.test(String(e.message)))
+  // tscircuit's style warning for runs over 5 mm off the 45° grid is a warning, not a DRC error: any-angle
+  // routes (geometry: "any-angle") raise it by design. Counted on its own.
+  const drc = checks.filter((e) => e.type !== "pcb_trace_style_warning")
+  const styleWarnings = checks.length - drc.length
   const routed = new Set(traces.map((t) => t.source_trace_id)).size
   Object.assign(out, {
     routed,
@@ -104,6 +108,7 @@ if (variant === "unrouted") {
     bends: m.bends,
     grouped: m.length ? m.grouped / m.length : 0,
     drc: drc.length,
+    styleWarnings,
     drcSample: drc.slice(0, 2).map((e) => String(e.message).slice(0, 160)),
     errors: errors.length + (crashed ? 1 : 0),
     errorMessages: [...(crashed ? [crashed] : []), ...errors.map((e) => String(e.message))].slice(0, 3).map((s) => s.slice(0, 600)),
