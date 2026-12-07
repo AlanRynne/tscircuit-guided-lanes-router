@@ -57,7 +57,7 @@ export const TARGETS = {
   lengthRatio: 1.1,
   /** Routed length over the shortest obstacle-free path, worst line. */
   detour: 1.3,
-  /** Runtime: 32 lines under 10 s, 90 lines under 60 s (linear in between, our router's own render). */
+  /** Runtime: 32 lines under 10 s, 90 lines under 60 s (linear in between), timed inside our routing phases (routerMs), not the rest of tscircuit's render. */
   runtimeMs: (lines: number) => (lines <= 32 ? 10_000 : lines >= 90 ? 60_000 : 10_000 + ((lines - 32) / 58) * 50_000),
 }
 
@@ -75,7 +75,10 @@ export interface BenchRow {
   viaRows: number
   /** Per bundle, where any bundle changes layer or placed a via row. */
   viaRowsByBundle?: { bundle: string; layerChanges: number; viaRows: number }[]
+  /** The whole render (tscircuit's own steps, schematic layout and traces included). */
   ms: number
+  /** Our routing phases alone; the runtime target is checked against this (falls back to ms on old renders). */
+  routerMs?: number
   detourMax?: number
   detourMean?: number
   /** The default router on the same lines; `finished` is false when it timed out or left lines unrouted. */
@@ -172,6 +175,7 @@ function row(r: Result): BenchRow | undefined {
     viaRows: perBundle.reduce((a, x) => a + x.viaRows, 0),
     viaRowsByBundle: perBundle.some((x) => x.layerChanges || x.viaRows) ? perBundle : undefined,
     ms: g.ms,
+    routerMs: g.routerMs,
     matchGroups: g.report?.matchGroups,
     impedance: g.report?.impedance,
     detourMax: r2(g.report?.detourMax),
@@ -186,7 +190,7 @@ function row(r: Result): BenchRow | undefined {
       lengthRatio: ratio === undefined ? undefined : ratio <= TARGETS.lengthRatio,
       detour: g.report ? g.report.detourMax <= TARGETS.detour : undefined,
       bends: dFinished ? g.bends <= d.bends : undefined,
-      runtime: g.ms <= TARGETS.runtimeMs(g.total),
+      runtime: (g.routerMs ?? g.ms) <= TARGETS.runtimeMs(g.total),
     },
   }
 }
@@ -313,7 +317,7 @@ export function benchmark(results: Result[]): Bench {
 /** A plain-text table for the terminal. */
 export function benchText(b: Bench): string {
   const yes = (v: boolean | undefined) => (v === undefined ? "–" : v ? "ok" : "MISS")
-  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "len≤1.1", "det≤1.3", "bends", "time"]
+  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "route ms", "len≤1.1", "det≤1.3", "bends", "time"]
   const rows = b.boards.map((r) => [
     r.board,
     r.lines,
@@ -328,6 +332,7 @@ export function benchText(b: Bench): string {
     r.vias,
     r.layerChanges || r.viaRows ? `${r.viaRows}/${r.layerChanges}` : "–",
     r.ms,
+    r.routerMs ?? "–",
     yes(r.checks.lengthRatio),
     yes(r.checks.detour),
     yes(r.checks.bends),

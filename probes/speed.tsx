@@ -1,4 +1,5 @@
-// Times the guided-lanes phase per fixture and writes its output bytes, so a speed change can be checked byte for byte.
+// Times the guided-lanes phase per fixture (start to complete, apart from the rest of the render) and writes
+// its output bytes, so a speed change can be checked byte for byte against a run on the base branch.
 // bun probes/speed.tsx <outdir> [ids...]
 import { allFixtures } from "../examples/fixtures"
 import { guidedLanes } from "../src"
@@ -37,4 +38,3 @@ for (const f of list) {
   const h = createHash("sha1").update(bytes).digest("hex").slice(0, 10)
   console.log(`${f.id.padEnd(28)} ${Math.round(ms).toString().padStart(7)} ms  total ${Math.round(total)} ms  ${h}`)
 }
-if ((globalThis as any).__C) { const c = { ...(globalThis as any).__C }; delete c.keysG; delete c.curKey; console.log(c) }
