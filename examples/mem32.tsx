@@ -15,8 +15,7 @@ import { PadRow, laneNames, type Fixture } from "./lib"
  * - The board's stackup is tscircuit's (`fabricatorPreset`), so the via barrels and, once Phase 4 R lands, the
  *   delay per layer come from it.
  *
- * Not in BENCH_BOARDS or on the site until Phase 4 N (match-group status) and O (impedance) merge; Phase 4 U
- * adds it and runs `bun run bench --gate 4`.
+ * A benchmark board (BENCH_BOARDS) and on the site since Phase 4 U; `bun run bench --gate 4` measures it.
  */
 export const MEM32_LINES = 32
 /** Pad pitch (mm). U1's row: pins 1–2 are the strobe pair, pin 3 is unused, pins 4–35 are DQ1…DQ32. */
@@ -102,4 +101,6 @@ export const mem32Fixture: Fixture = {
   title: "Memory bus: 32 data lines and a strobe pair in one 0.1 mm match group, top → inner1 → top on a 4-layer board",
   bundles: mem32Bundles,
   board: mem32Board,
+  // tscircuit's stackup (fabricatorPreset) and pair names come from the circuit.
+  withCircuit: true,
 }

@@ -139,6 +139,7 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
   { name: "Showcase (MIXED)", blurb: "A mixed-signal MCU board on JLCPCB's 4-layer stackup with the Phase 4 features together: a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 power lane with mergeNets, and the rest left to the default router.", entries: fixtureEntries("Showcase (MIXED)", showcaseFixtures) },
+  { name: "Phase 4 gate boards (MEM32, USB-ETH-4L)", blurb: "The boards gate 4 is measured on. MEM32: a 32-bit memory-style bus and its strobe pair on a 4-layer board, one guide each running top → inner1 → top, all 34 lines in one 0.1 mm match group (the strobe pins sit 1.5 mm out, so the bus's tuning zone takes the skew). USB-ETH-4L: a 90 Ω USB pair and two 100 Ω Ethernet pairs whose width and gap come from the stackup, each pair length-matched.", entries: fixtureEntries("Phase 4 gate boards (MEM32, USB-ETH-4L)", phase4Fixtures) },
   { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
 ]
 
@@ -178,6 +179,7 @@ export const DEFAULT_RENDER_ALSO = [
   "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO",
   "MATRIX", "MATRIX-TR", "MATRIX-GAP", "MATRIX-SKETCH",
   "F1", "F2", "G1", "G13", "TZ1",
+  "MEM32", "USB-ETH-4L",
 ]
 
 const catalogEntries = catalogGroups.flatMap((g) => g.entries)
@@ -201,10 +203,3 @@ export const MIXER_SHOWN = ["p5", "p7"]
 
 export const allEntries: Entry[] = [...catalogEntries, ...mixerEntries]
 
-/** The group of boards `bun run bench` renders for a gate but the site doesn't show yet. */
-export const BENCH_ONLY_GROUP = "Bench only"
-/**
- * The Phase 4 gate boards (MEM32, USB-ETH-4L): rendered by `bun run bench` for gate 4, kept off the site and out
- * of gate 1 until Phase 4 N and O merge. Phase 4 U moves them into a site group and BENCH_BOARDS.
- */
-export const benchOnlyEntries: Entry[] = fixtureEntries(BENCH_ONLY_GROUP, phase4Fixtures)

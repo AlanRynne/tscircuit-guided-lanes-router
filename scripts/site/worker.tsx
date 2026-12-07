@@ -13,7 +13,6 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import { allFixtures } from "../../examples/fixtures"
 import { extraFixtures } from "./extra"
-import { phase4Fixtures } from "../../examples/phase4"
 import { noRouting } from "../../examples/lib"
 import { guidedLanes } from "../../src"
 import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport } from "../../src"
@@ -36,7 +35,7 @@ let makeBoard: (phases: any) => any
 let phasesFor: (algo: (i: number, bundles: BundleConfig[]) => any) => any
 
 if (kind === "fixture") {
-  const f = [...allFixtures, ...extraFixtures, ...phase4Fixtures].find((x) => x.id === id)!
+  const f = [...allFixtures, ...extraFixtures].find((x) => x.id === id)!
   bundles = f.bundles
   options = f.options ?? {}
   makeBoard = (phases) => f.board(phases, guided)
@@ -129,7 +128,11 @@ async function impedanceOf(r: GuidedLanesReport, cj: any[], s: any) {
         let solved: any
         if (solve && target && r.stackup && rules) {
           try {
-            const x = solve({ target: target.nominal, kind, layer, stackup: r.stackup }, rules)
+            let x = solve({ target: target.nominal, kind, layer, stackup: r.stackup }, rules)
+            // The board's minimum trace width binds the solve too: a pair whose width at gap = width comes out
+            // under it takes the minimum width and the gap that gives the target there (as src/router.ts does).
+            const minW = s?.minTraceWidth
+            if (kind === "differential" && minW !== undefined && x.width < minW - 1e-9) x = solve({ target: target.nominal, kind, layer, stackup: r.stackup, width: minW }, rules)
             solved = { width: x.width, gap: x.gap, z0: x.z0, zdiff: x.zdiff, model: x.model, accuracy: x.accuracy }
           } catch (e: any) {
             solved = { error: String(e?.message ?? e).slice(0, 200) }

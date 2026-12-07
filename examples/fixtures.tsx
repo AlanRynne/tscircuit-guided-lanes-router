@@ -1,4 +1,5 @@
 import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
+import { phase4Fixtures } from "./phase4"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
@@ -439,4 +440,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures]

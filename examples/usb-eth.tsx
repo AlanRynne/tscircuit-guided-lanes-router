@@ -15,8 +15,7 @@ import { PadRow, type Fixture } from "./lib"
  *   come from the board's stackup (tscircuit's, from `fabricatorPreset`) once Phase 4 O solves them; a width
  *   or gap written here as well would have to agree with the solve.
  *
- * Not in BENCH_BOARDS or on the site until Phase 4 N (match-group status) and O (impedance) merge; Phase 4 U
- * adds it and runs `bun run bench --gate 4`.
+ * A benchmark board (BENCH_BOARDS) and on the site since Phase 4 U; `bun run bench --gate 4` measures it.
  */
 /** Pad pitch of every pair's pins (mm): wider than any pair pitch the solve gives, so each line jogs in clearly. */
 const PAIR_PITCH = 1
@@ -98,4 +97,6 @@ export const usbEthFixture: Fixture = {
   title: "USB 2.0 (90 Ω) and Ethernet (100 Ω) pairs on a 4-layer board, each pair length-matched",
   bundles: usbEthBundles,
   board: usbEthBoard,
+  // The impedance solve needs tscircuit's stackup (fabricatorPreset), read from the circuit.
+  withCircuit: true,
 }

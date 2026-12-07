@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ROOT } from "./jobs"
 import type { Result } from "./collect"
-import { BENCH_ONLY_GROUP } from "./entries"
 
 /**
  * The benchmark from the plan's Benchmarks section: the boards, the measures and each phase's gate,
@@ -12,7 +11,7 @@ import { BENCH_ONLY_GROUP } from "./entries"
  * baseline, with the tscircuit versions it was measured on.
  */
 
-/** Benchmark boards: the mixer boards, the keyboards, the fanout boards, the hand-off board and the crossing-buses board. Later phases add theirs. */
+/** Benchmark boards: the mixer boards, the keyboards, the fanout boards, the hand-off board, the crossing-buses board and the Phase 4 gate boards. Later phases add theirs. */
 export const BENCH_BOARDS = [
   "p1",
   "p5",
@@ -35,15 +34,14 @@ export const BENCH_BOARDS = [
   "HANDOFF",
   "STAGGER-AUTO",
   "CROSS-2L",
+  "MEM32",
+  "USB-ETH-4L",
 ]
 
 /** Phase 3 boards. They are in BENCH_BOARDS too (Phase 3 M); gate 3 still names them so it fails loudly if one is dropped. */
 export const PHASE3_BOARDS = ["CROSS-2L", "FANOUT-QFN"]
 
-/**
- * Phase 4 gate boards (examples/mem32.tsx, examples/usb-eth.tsx). Not in BENCH_BOARDS or on the site until Phase 4
- * N and O merge: `bun run bench` renders them on their own (scripts/site/entries.ts `benchOnlyEntries`) for gate 4.
- */
+/** Phase 4 gate boards (examples/mem32.tsx, examples/usb-eth.tsx). In BENCH_BOARDS and on the site since Phase 4 U; gate 4 still names them. */
 export const PHASE4_BOARDS = ["MEM32", "USB-ETH-4L"]
 
 /**
@@ -126,8 +124,6 @@ export interface Bench {
   commit: string
   versions: Record<string, string>
   boards: BenchRow[]
-  /** The Phase 4 gate boards, measured the same way (not in `boards` until Phase 4 U adds them to BENCH_BOARDS). */
-  phase4?: BenchRow[]
   gates: Gate[]
 }
 
@@ -250,7 +246,6 @@ export function benchmark(results: Result[]): Bench {
   // for), and every benchmark board has a result. "Benchmark baseline published" is bench/baseline.json.
   const g1: string[] = missing.map((k) => `${k}: no result`)
   for (const r of results) {
-    if (r.entry.group === BENCH_ONLY_GROUP) continue
     const g = r.guided?.data
     const key = r.entry.key
     if (r.error) g1.push(`${key}: ${r.error}`)
@@ -286,8 +281,7 @@ export function benchmark(results: Result[]): Bench {
   // Gate 4 (SI and coexistence): the memory-bus and USB/Ethernet boards route every line with DRC 0, every
   // match group on them passes, and every lane with an impedance target has the width and gap O's solve gives.
   const phase4 = PHASE4_BOARDS.flatMap((k) => {
-    const r = byKey.get(k)
-    const x = r && row(r)
+    const x = boards.find((b) => b.board === k) ?? (byKey.get(k) && row(byKey.get(k)!))
     return x ? [x] : []
   })
   const g4: string[] = []
@@ -307,7 +301,6 @@ export function benchmark(results: Result[]): Bench {
     commit: commit(),
     versions: versions(),
     boards,
-    phase4,
     gates: [
       { phase: 1, name: "Every fixture passes under the rule model; benchmark baseline published", pass: g1.length === 0, failures: g1 },
       { phase: 2, name: "Length within 10% of the default router; detour at most 1.3 per line", pass: g2.length === 0, failures: g2 },
@@ -321,7 +314,7 @@ export function benchmark(results: Result[]): Bench {
 export function benchText(b: Bench): string {
   const yes = (v: boolean | undefined) => (v === undefined ? "–" : v ? "ok" : "MISS")
   const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "len≤1.1", "det≤1.3", "bends", "time"]
-  const rows = [...b.boards, ...(b.phase4 ?? [])].map((r) => [
+  const rows = b.boards.map((r) => [
     r.board,
     r.lines,
     r.routed,
@@ -343,7 +336,7 @@ export function benchText(b: Bench): string {
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)))
   const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(w[i]!) : c.padStart(w[i]!))).join("  ")
   const gates = b.gates.map((g) => `Gate ${g.phase} (${g.name}): ${g.pass ? "PASS" : `FAIL\n${g.failures.map((f) => `  - ${f}`).join("\n")}`}`)
-  const p4 = (b.phase4 ?? []).flatMap((r) => siText(r))
+  const p4 = b.boards.filter((r) => PHASE4_BOARDS.includes(r.board)).flatMap((r) => siText(r))
   return [`commit ${b.commit}, ${Object.entries(b.versions).map(([k, v]) => `${k} ${v}`).join(", ")}`, "", line(head), ...rows.map(line), ...(p4.length ? ["", ...p4] : []), "", ...gates].join("\n")
 }
 

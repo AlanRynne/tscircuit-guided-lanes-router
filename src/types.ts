@@ -624,7 +624,15 @@ export interface BundleReport {
     lanes: { connection: string; added: number; delayAdded?: number }[]
     shortfall?: { connection: string; need: number; reason: string }[]
     /** The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there. */
-    zone?: { from: Pt; to: Pt; length: number; width: number; lanes: { connection: string; added: number; meanders: number; amplitude: number }[] }
+    zone?: {
+      from: Pt
+      to: Pt
+      length: number
+      width: number
+      /** The planar length window (mm) the zone tuned into: always mm, whatever `unit` says of `window` above. */
+      window?: [number, number]
+      lanes: { connection: string; added: number; meanders: number; amplitude: number }[]
+    }
   }
   /** The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none. */
   lengthRules?: { maxLengthSkew?: number; minLength?: number; maxLength?: number; lengthMatchTo?: string[] }
