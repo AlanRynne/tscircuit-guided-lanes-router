@@ -51,6 +51,8 @@ export const reserveTuningRoom = (input: RelaxInput, _stage1: RoutedBundle): Rel
 export interface PipelineOptions {
   relax?: RelaxFn
   tune?: TuneStep
+  /** Places split bundles' via rows (src/split.ts). Default `placeViaRow` (src/viarow.ts). */
+  viaRow?: import("./split").ViaRowFn
 }
 
 export interface ResolvedRelaxOptions {
@@ -265,10 +267,13 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
   const own = rb.connections.map((c) => c.name)
   const mine = (n: string) => own.some((o) => sameNet(n, o))
   const holeClear = rb.rules.traceToHole
+  const bundleLayers = rb.layers ?? [rb.layer]
+  const onLayers = (ls: string[]) => bundleLayers.some((l) => ls.includes(l))
   const obstacles: RelaxObstacle[] = []
   for (const o of srj.obstacles) {
     if (o.isCopperPour || o.connectedTo.some(mine)) continue
-    if (!o.layers.includes(rb.layer) && !o.isNonPlatedHole) continue
+    // A split bundle (layers) runs on both of its layers: what blocks either blocks its guide.
+    if (!onLayers(o.layers) && !o.isNonPlatedHole) continue
     obstacles.push({ shape: obstacleShape(o), clearance: o.isNonPlatedHole ? holeClear : rb.clearance, layers: o.layers, net: o.connectedTo })
   }
   // Earlier phases' traces and earlier bundles' copper, as thin rotated rectangles.
@@ -278,12 +283,12 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     for (let i = 0; i < w.length - 1; i++) if (w[i]!.layer === w[i + 1]!.layer) segs.push({ a: w[i]!, b: w[i + 1]!, width: w[i]!.width, layer: w[i]!.layer, connection: t.connection_name ?? t.pcb_trace_id })
   }
   for (const s of segs) {
-    if (s.layer !== rb.layer || mine(s.connection)) continue
+    if (!onLayers([s.layer]) || mine(s.connection)) continue
     obstacles.push({ shape: segmentShape(s.a, s.b, s.width), clearance: rb.clearance, layers: [s.layer], net: [s.connection] })
   }
   // Lanes per straight, counted where stage 1's lanes cross the straight's midpoint square to it.
   const lines = [guide.path, ...guide.branches]
-  const lanes = stage1.copper.filter((c) => c.role === "lane" && c.layer === rb.layer)
+  const laneSets = bundleLayers.map((l) => stage1.copper.filter((c) => c.role === "lane" && c.layer === l))
   const N = rb.connections.length
   const reach = ((N - 1) * rb.pitch) / 2 + rb.pitch / 2
   const counts = lines.map((line) =>
@@ -293,7 +298,8 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
       const n = perpLeft(dir(a, b))
       const p = { x: m.x + n.x * reach, y: m.y + n.y * reach }
       const q = { x: m.x - n.x * reach, y: m.y - n.y * reach }
-      return new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size
+      // Per layer: a split bundle's halves overlap, each on its own layer.
+      return Math.max(...laneSets.map((lanes) => new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size))
     }),
   )
   // A straight no lane crosses at its midpoint (a corner cut took it) carries what its neighbours do.
@@ -316,7 +322,7 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     geometry: opts.geometry ?? cfg.geometry ?? "45",
     // Every straight of the guide must stay long enough for the innermost lane after two 45° turns, as stage 1's
     // corner cut is: a shorter one leaves a lane segment under the minimum (SEGMENT_TOO_SHORT on the recheck).
-    minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.connections.length - 1) * rb.pitch) / 2, rb.width),
+    minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.layers ? Math.ceil(rb.connections.length / 2) - 1 : rb.connections.length - 1) * rb.pitch) / 2, rb.width),
     maxIterations: opts.maxIterations,
   }
 }

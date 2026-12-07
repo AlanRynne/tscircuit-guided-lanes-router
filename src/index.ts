@@ -43,6 +43,7 @@ export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
 export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
@@ -89,7 +90,7 @@ export function solveGuidedLanes(
   const bundles = applyDeclarations(srj, config, declarations)
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline })
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")

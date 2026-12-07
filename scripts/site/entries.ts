@@ -93,6 +93,8 @@ export const mixerEntries: Entry[] = [
   },
 ]
 
+const isSplit = (f: { id: string }) => f.id.startsWith("SPLIT")
+
 export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = [
   {
     name: "Getting started",
@@ -105,8 +107,9 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
   },
   { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
   { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },
-  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region, and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures, { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
-  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures) },
+  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region, and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures.filter((f) => !isSplit(f)), { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
+  { name: "Layers: split buses (SPLIT)", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", entries: fixtureEntries("Layers: split buses (SPLIT)", [...integrationFixtures, ...errorFixtures].filter(isSplit).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f))) },
 ]
 
 export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]

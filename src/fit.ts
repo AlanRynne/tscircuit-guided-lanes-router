@@ -1,4 +1,5 @@
-import { type Pt, add, dir, dist, dot, mul, perpLeft, rotate, sub } from "./geometry"
+import { type Pt, TAN_22_5, add, dir, dist, dot, mul, perpLeft, rotate, sub } from "./geometry"
+import { placeViaRow } from "./viarow"
 import { GuidedLanesError } from "./errors"
 import { locateTap, nodeOrders, treeParents, along } from "./order"
 import { pointInPolygon } from "./rules"
@@ -9,6 +10,7 @@ import {
   cleanPath,
   defaultCornerLength,
   laneOffset,
+  minSegmentLength,
   netMatcher,
   obstacleShape,
   resolveBundle,
@@ -142,11 +144,15 @@ interface Ctx {
   rb: ResolvedBundle
   /** Whether a net name belongs to one of the bundle's own lanes (their pads and copper aren't in the way). */
   own: (net: string) => boolean
+  /** The layer checked, when not the bundle's (a split bundle's second half). */
+  layer?: string
 }
 
 /** Everything lane centres on the stretch A→B must keep clear of. */
 function blockersOn(ctx: Ctx, A: Pt, B: Pt): Blocker[] {
-  const { srj, rb, own } = ctx
+  const { srj, own } = ctx
+  // A split bundle's halves are checked one layer at a time.
+  const rb = ctx.layer ? { ...ctx.rb, layer: ctx.layer } : ctx.rb
   const u = dir(A, B)
   const L = dist(A, B)
   const w = rb.width
@@ -329,12 +335,14 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
   let centerline: Pt[]
   try {
     path = cleanPath(cfg.path, rb, cfg.geometry)
-    const dMax = ((N - 1) * p) / 2
+    const dMax = ((rb.layers ? Math.ceil(N / 2) - 1 : N - 1) * p) / 2
     const c0 = cfg.cornerLength !== undefined ? parseLength(cfg.cornerLength, "cornerLength") : defaultCornerLength(dMax, w)
     centerline = chamferPath(path, c0, rb)
   } catch {
     return skip("the guide itself is refused; stage 1 says why")
   }
+
+  if (rb.layers) return checkSplit(ctx, rb, centerline, names)
 
   /** Per node line: who joins it, where (distance along it), and its lane order (index 0 rightmost). */
   let lines: Pt[][] = [centerline]
@@ -431,6 +439,61 @@ export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0
       acc += L
     }
   })
+  if (result.slack === Infinity) delete result.slack
+  return result
+}
+
+/**
+ * A split bundle (`layers`): each half on its own layer, at the bundle's pitch around the guide, where it is
+ * surely split. Stage 1 splits past the stubs (at most `maxUncoupled`), a via row and a 45° shift, so the
+ * check leaves out an upper bound on that much at each end, and the full-width stretches there are stage 1's.
+ */
+function checkSplit(ctx: Ctx, rb: ResolvedBundle, centerline: Pt[], names: string[]): FitResult {
+  const N = names.length
+  const p = rb.pitch
+  const w = rb.width
+  const halves = [Math.ceil(N / 2), N - Math.ceil(N / 2)]
+  const lmin = minSegmentLength(w)
+  const cMax = (halves[0]! * p) / 2
+  const dM = ((halves[0]! - 1) * p) / 2
+  const row = placeViaRow({
+    at: { x: 0, y: 0 },
+    dir: { x: 1, y: 0 },
+    lanes: Array.from({ length: halves[0]! }, (_, i) => ({ name: String(i), offset: laneOffset(i, halves[0]!, p) })),
+    pitch: p,
+    via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
+    clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
+    from: rb.layers![0],
+    to: rb.layers![1],
+    width: w,
+    minSegment: lmin,
+  })
+  const T = rb.maxUncoupled + row.length + rb.viaDiameter + rb.rules.viaToTrace + w + 2 * lmin + cMax + 2 * TAN_22_5 * dM + 2 * lmin
+  const total = centerline.slice(1).reduce((a, q, i) => a + dist(centerline[i]!, q), 0)
+  const result: FitResult = { bundle: rb.label, misfits: [] }
+  let acc = 0
+  for (let k = 0; k < centerline.length - 1; k++) {
+    const A = centerline[k]!
+    const B = centerline[k + 1]!
+    const L = dist(A, B)
+    const u = dir(A, B)
+    const s0 = Math.max(0, T - acc)
+    const s1 = Math.min(L, total - T - acc)
+    acc += L
+    if (s1 - s0 < EPSF) continue
+    const a = add(A, mul(u, s0))
+    const b = add(A, mul(u, s1))
+    rb.layers!.forEach((layer, h) => {
+      const D = Array.from({ length: halves[h]! }, (_, i) => laneOffset(i, halves[h]!, p))
+      const { slack, misfit } = checkStretch({ ...ctx, layer }, `path (${layer})`, a, b, D)
+      if (result.slack === undefined || slack < result.slack) {
+        result.slack = slack
+        result.at = `path (${layer}) ${fmt(a)}–${fmt(b)}`
+      }
+      if (misfit) result.misfits.push(misfit)
+    })
+  }
+  if (result.slack === undefined) result.skipped = "split bundle: no straight is long enough to be surely split there; stage 1 checks it"
   if (result.slack === Infinity) delete result.slack
   return result
 }

@@ -4,6 +4,7 @@ import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture
 import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 import { fanoutFixtures } from "./fanout"
+import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
 /**
@@ -406,5 +407,8 @@ integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought w
 integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
+
+integrationFixtures.push(splitFixture, splitDetourFixture)
+errorFixtures.push(splitOneLayerFixture)
 
 export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures]

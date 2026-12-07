@@ -160,6 +160,24 @@ When the room is there but off to one side, the message gives the shift instead:
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
 
+## Splitting a bus across two layers
+
+A bus too wide for its gap can run broadside: `layers: ["top", "bottom"]` puts half its lanes on each layer along the one guide, so it takes half the width.
+
+```tsx
+guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }], layers: ["top", "bottom"] }] })
+```
+
+- **Which lanes.** `split: "halves"` (the default and, for now, the only choice): the first half of the lanes in lane order (the larger half when the count is odd) on `layers[0]`, the rest on `layers[1]`. Each layer keeps the lanes in order.
+- **Both halves at the bundle's pitch, centred on the guide.** Near each end the lanes run at full width as usual, out of their stubs; the half whose pads aren't on its layer drops through a via row there (`placeViaRow`, the same rows a guide's layer change uses: one row, or two or three staggered rows when the pitch is under a via plus `viaToVia`); then each half shifts onto the guide as a block with one 45° jog, so every lane keeps its exact pitch through the shift. The half that stays starts its shift only once it clears the other half's vias. A lane whose pad is on its own layer (a through-hole pin) needs no via.
+- **Clearance** is checked per layer, and vias against both layers, with the board's via rules (`viaToVia`, `viaToTrace`, via sizes from `minViaPadDiameter` and `minViaHoleDiameter`).
+- **Report.** `report.bundles[i].split` lists the lanes on each layer; `viaRows` gives each row (where, the layers, how many staggered rows, the path length it took); each lane has its `layer` and `vias`. With a stackup, each lane's `viaLength` is its via barrels and `skewWithVias` the skew with them added (`skew` stays planar, as tscircuit's DRC measures it).
+- **Fit check.** Each half is measured on its own layer, along the stretch where the bus is surely split (away from the ends by an upper bound on stubs, via row and shift); the full-width ends are left to stage 1.
+- **Room.** The ends need straight guide for the stubs, the via row and the shift (`|half's offset| + …`) before the first bend; less is `SEGMENT_TOO_SHORT`, saying how much. A staggered row that has to widen the lanes next to the half that stays is refused with `PITCH_TOO_SMALL` and the pitch it needs.
+- Buses only, with `entry: "direct"` or `"fanout"` along one guide (not taps or trees). `layer`, if set, must be `layers[0]`; both layers must be on the board and in the `<bus>`'s `pcbAllowedLayers`.
+
+[SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`.
+
 ## Relaxing the guide (Phase 2)
 
 Relaxing is on by default (`relax: false`, top level or per bundle, turns it off). Each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
@@ -255,7 +273,8 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
-| `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | One layer per bundle; one outside the bus's `pcbAllowedLayers` is refused |
+| `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's layer; one outside the bus's `pcbAllowedLayers` is refused |
+| `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
@@ -454,7 +473,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ## Limits
 
-- One layer per bundle. Vias only where a tap's start pad comes from the other layer; a bundle never changes layer itself (M4 in the spec).
+- A split bus (`layers`) changes layer only near its ends, in its via rows; it splits in halves only (no alternating lanes), along one guide (no taps or trees).
 - `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
