@@ -1,6 +1,7 @@
 import { GuidedLanesError, type Refusal } from "./errors"
 import { add, dedupe, dir, dist, dot, isMultipleOf45, mul, sub, pointSegDist, removeCollinear, turnDeg, type Pt } from "./geometry"
-import { bundleLabel, planBundle } from "./router"
+import { bundleLabel } from "./bundle"
+import { planBundle } from "./router"
 import type { TreePlan } from "./tree"
 import type { BundleConfig, SimpleRouteJsonInput, TreeOptions } from "./types"
 

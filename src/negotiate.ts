@@ -1,6 +1,7 @@
 import { GuidedLanesError } from "./errors"
 import { type Pt, cross, dir, dist, dot, perpLeft, sub } from "./geometry"
-import { bundleLabel, cleanPath, resolveBundle, type CopperSeg, type ResolvedBundle, type RoutedBundle } from "./router"
+import { bundleLabel, resolveBundle, type CopperSeg, type ResolvedBundle, type RoutedBundle } from "./bundle"
+import { cleanPath } from "./path"
 import type { BundleConfig, GuidedPt, NegotiationReport, SimpleRouteJsonInput } from "./types"
 import { layerChanges } from "./viarow"
 
