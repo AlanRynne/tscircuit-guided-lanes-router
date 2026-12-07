@@ -47,41 +47,61 @@ export function planSwapSections(target: number[]): SwapSection[] {
   for (let guard = 0; guard < 32; guard++) {
     const laneAt = new Array<number>(n)
     slotOf.forEach((s, id) => (laneAt[s] = id))
-    // Rising sequences, by target value: value v+1 starts a new packet when it sits left of value v.
-    const byValue = new Array<number>(n)
-    target.forEach((v, id) => (byValue[v] = id))
-    const packet = new Array<number>(n)
-    let r = 0
-    byValue.forEach((id, v) => {
-      if (v > 0 && slotOf[id]! < slotOf[byValue[v - 1]!]!) r++
-      packet[id] = r
-    })
-    r++
-    if (r === 1) break
-    // Merge packets pairwise: 2j and 2j+1 become one sorted run. X = even packets, Y = odd ones; each keeps its order.
-    const X = laneAt.filter((id) => packet[id]! % 2 === 0)
-    const Y = laneAt.filter((id) => packet[id]! % 2 === 1)
-    const leftInPacket = new Map<number, number>()
-    for (const id of X) leftInPacket.set(packet[id]!, (leftInPacket.get(packet[id]!) ?? 0) + 1)
-    const out: number[] = []
-    let ix = 0
-    let iy = 0
-    while (out.length < n) {
-      const x = X[ix]
-      const y = Y[iy]
-      const yOk = y !== undefined && !(leftInPacket.get(packet[y]! - 1) ?? 0)
-      const takeY = y !== undefined && yOk && (x === undefined || slotOf[y]! < slotOf[x]!)
-      if (takeY || x === undefined) {
-        out.push(y!)
-        iy++
-      } else {
-        out.push(x)
-        leftInPacket.set(packet[x]!, leftInPacket.get(packet[x]!)! - 1)
-        ix++
-      }
+    const side = new Array<number>(n).fill(0)
+    let to = new Array<number>(n)
+    // Two increasing chains cover the lanes (no three in falling order): one section sorts them all, each
+    // chain keeping its order on its own layer. Two sorted bundles meeting at a join are always this case.
+    const chainEnds: number[] = []
+    const chainOf = new Array<number>(n)
+    for (const id of laneAt) {
+      const v = target[id]!
+      let best = -1
+      chainEnds.forEach((e, ci) => {
+        if (e < v && (best < 0 || e > chainEnds[best]!)) best = ci
+      })
+      if (best < 0) best = chainEnds.push(v) - 1
+      else chainEnds[best] = v
+      chainOf[id] = best
     }
-    const to = new Array<number>(n)
-    out.forEach((id, s) => (to[id] = s))
+    if (chainEnds.length === 1) break
+    if (chainEnds.length === 2) {
+      for (let id = 0; id < n; id++) side[id] = chainOf[id]!
+      to = [...target]
+    } else {
+      // Rising sequences, by target value: value v+1 starts a new packet when it sits left of value v.
+      const byValue = new Array<number>(n)
+      target.forEach((v, id) => (byValue[v] = id))
+      const packet = new Array<number>(n)
+      let r = 0
+      byValue.forEach((id, v) => {
+        if (v > 0 && slotOf[id]! < slotOf[byValue[v - 1]!]!) r++
+        packet[id] = r
+      })
+      // Merge packets pairwise: 2j and 2j+1 become one sorted run. X = even packets, Y = odd ones; each keeps its order.
+      for (let id = 0; id < n; id++) side[id] = packet[id]! % 2
+      const X = laneAt.filter((id) => packet[id]! % 2 === 0)
+      const Y = laneAt.filter((id) => packet[id]! % 2 === 1)
+      const leftInPacket = new Map<number, number>()
+      for (const id of X) leftInPacket.set(packet[id]!, (leftInPacket.get(packet[id]!) ?? 0) + 1)
+      const out: number[] = []
+      let ix = 0
+      let iy = 0
+      while (out.length < n) {
+        const x = X[ix]
+        const y = Y[iy]
+        const yOk = y !== undefined && !(leftInPacket.get(packet[y]! - 1) ?? 0)
+        const takeY = y !== undefined && yOk && (x === undefined || slotOf[y]! < slotOf[x]!)
+        if (takeY || x === undefined) {
+          out.push(y!)
+          iy++
+        } else {
+          out.push(x)
+          leftInPacket.set(packet[x]!, leftInPacket.get(packet[x]!)! - 1)
+          ix++
+        }
+      }
+      out.forEach((id, s) => (to[id] = s))
+    }
     // Who crosses whom: only an X lane and a Y lane can. In each group that crosses, the smaller side goes under.
     const cross = (a: number, b: number) => (slotOf[a]! - slotOf[b]!) * (to[a]! - to[b]!) < 0
     const comp = new Array<number>(n).fill(-1)
@@ -100,8 +120,8 @@ export function planSwapSections(target: number[]): SwapSection[] {
     for (let c = 0; c < nc; c++) {
       const members = [...Array(n).keys()].filter((id) => comp[id] === c)
       if (members.length < 2) continue
-      const xs = members.filter((id) => packet[id]! % 2 === 0)
-      const ys = members.filter((id) => packet[id]! % 2 === 1)
+      const xs = members.filter((id) => side[id] === 0)
+      const ys = members.filter((id) => side[id] === 1)
       // Each new run under costs a via pair; a lane already under from the last section can stay there.
       const cost = (side: number[]) => side.filter((id) => !prevUnder[id]).length * 2 + side.length * 0.01
       for (const id of cost(xs) <= cost(ys) ? xs : ys) under[id] = true
@@ -277,7 +297,7 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
 
   type Seg = { a: { t: number; y: number }; b: { t: number; y: number }; layer: string }
   const D = (p: { t: number; y: number }) => ({ x: p.t, y: p.y })
-  for (let iter = 0; iter < 4000; iter++) {
+  for (let iter = 0; iter < 40000; iter++) {
     const L = Array.from({ length: n }, (_, i) => build(i))
     // Extend every lane to the section's end so later lanes are checked against the full straight.
     const end = Math.max(...L.map((l) => l.pts[l.pts.length - 1]!.t))
@@ -294,9 +314,17 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
         if (i === k) continue
         // Same-layer traces.
         if (k > i)
-          for (const s1 of segs[i]!)
-            for (const s2 of segs[k]!)
+          for (const [j1, s1] of segs[i]!.entries())
+            for (const [j2, s2] of segs[k]!.entries())
               if (s1.layer === s2.layer && segSegDist(D(s1.a), D(s1.b), D(s2.a), D(s2.b)) < w + traceGap - 1e-7) {
+                // A lane back up from under hits a lane still moving: it rises later.
+                const risen = (x: number, j: number) => sec.under[x] && j >= 4
+                if (risen(i, j1) !== risen(k, j2)) {
+                  const x = risen(i, j1) ? i : k
+                  b[x]! += 0.05
+                  fixed = true
+                  break outer
+                }
                 // Push the lane behind (relative to its direction of travel), or the later starter.
                 const dirI = Math.sign(yt[i]! - yf[i]!)
                 const dirK = Math.sign(yt[k]! - yf[k]!)
