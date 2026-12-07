@@ -33,13 +33,15 @@ const board = (phase: ReactElement) => (
     )}
   </board>
 )
+const DIP = Number(process.env.DIP ?? -12), JOG = Number(process.env.JOG ?? -6)
 const yA = -((N / 2) * C), yB = (N / 2) * C
 const bundles: any[] =
   mode === "baseline"
     ? [{ bus: "DATA", pcbTraceSpacing: `${C}mm`, path: [{ x: -17, y: 0 }, { x: 12, y: 0 }] }]
     : [
-        { bus: "ROW_A", pcbTraceSpacing: `${C}mm`, path: [{ x: -17, y: yA }, { x: -6, y: yA }, { x: -6 + Math.abs(yA), y: 0 }, { x: 12, y: 0 }] },
-        { bus: "ROW_B", pcbTraceSpacing: `${C}mm`, path: [{ x: -17, y: yB }, { x: -12, y: yB, layer: "bottom" }, { x: -6, y: yB }, { x: -6 + yB, y: 0 }, { x: 12, y: 0 }] },
+        // Both rows' lanes run side by side on top; only near the connector does row B drop (DIP = where) and slide under row A.
+        { bus: "ROW_A", pcbTraceSpacing: `${C}mm`, path: [{ x: -17, y: yA }, { x: JOG, y: yA }, { x: JOG + Math.abs(yA), y: 0 }, { x: 12, y: 0 }] },
+        { bus: "ROW_B", pcbTraceSpacing: `${C}mm`, path: [{ x: -17, y: yB }, { x: DIP, y: yB, layer: "bottom" }, { x: JOG, y: yB }, { x: JOG + yB, y: 0 }, { x: mode === "outside" ? 15 : 12, y: 0 }] },
       ]
 
 let report: any
