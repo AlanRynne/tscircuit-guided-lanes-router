@@ -1091,6 +1091,12 @@ const viaCfg = (v?: Record<string, Pt>) => (v ? { vias: [] as Pt[][], plannedVia
  * The planner a bundle gets: `tree.planner` if given; else the guides planner (the drawn tree is the tree),
  * falling back to the search planner when the guides can't carry every line, or when `vias: "auto"` needs it.
  */
+/**
+ * Marks the free-pins plan made for lane swaps: the pins aren't free (stage 1 swaps the lanes into their
+ * order), so stage 1 can route the plan and the search planner validates it as it does with fixed pins.
+ */
+const SWAP_PLAN = Symbol("swapPlan")
+
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
   try {
     return planForPins(ctx, cfg, rb, entry, index)
@@ -1100,7 +1106,16 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
     const pins = typeof cfg.tree === "object" ? cfg.tree.pins : undefined
     const swappable = cfg.swaps !== "off" && rb.kind === "bus" && !rb.layers && !rb.guards && rb.rules.layerCount >= 2
     if (!(e instanceof GuidedLanesError && e.code === "LANE_ORDER_MISMATCH") || !swappable || pins === "free") throw e
-    return planForPins(ctx, { ...cfg, tree: { ...(typeof cfg.tree === "object" ? cfg.tree : {}), pins: "free" } }, rb, entry, index)
+    const free = (checked: boolean) =>
+      planForPins(ctx, { ...cfg, tree: { ...(typeof cfg.tree === "object" ? cfg.tree : {}), pins: "free", ...(checked ? { [SWAP_PLAN]: true } : {}) } as TreeOptions }, rb, entry, index)
+    try {
+      return free(true)
+    } catch (e2) {
+      // No tree stage 1 accepts: hand it the cheapest one unchecked, so the route fails with stage 1's own
+      // reason (SWAP_NO_ROOM, say) rather than TREE_NO_ROUTE.
+      if (!(e2 instanceof GuidedLanesError && e2.code === "TREE_NO_ROUTE")) throw e2
+      return free(false)
+    }
   }
 }
 
@@ -1385,8 +1400,9 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         const m = rb.clearance + w + p
         return { minX: Math.min(...pts.map((q) => q.x)) - m, maxX: Math.max(...pts.map((q) => q.x)) + m, minY: Math.min(...pts.map((q) => q.y)) - m, maxY: Math.max(...pts.map((q) => q.y)) + m }
       })(),
-      // With free pins stage 1 would refuse the order (the pins aren't wired for it yet): no check.
-      validate: opts.pins === "free" ? undefined : (t) => {
+      // With free pins stage 1 would refuse the order (the pins aren't wired for it yet): no check. A plan
+      // for lane swaps is checked: stage 1 routes it with the real pins and swaps the lanes into their order.
+      validate: opts.pins === "free" && !(opts as { [SWAP_PLAN]?: boolean })[SWAP_PLAN] ? undefined : (t) => {
         try {
           routeBundle(ctx, { ...cfg, tree: undefined, ...viaCfg(t.vias), path: t.path, branches: t.branches, tapPoints: t.tapPoints }, index)
           return undefined
