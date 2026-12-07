@@ -5,6 +5,7 @@ import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture
 import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 import { fanoutFixtures } from "./fanout"
+import { dualRowFixtures } from "./dualrow"
 import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
 import { delayFixtures } from "./delay"
@@ -456,4 +457,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures]

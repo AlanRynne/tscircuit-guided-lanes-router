@@ -116,6 +116,23 @@ export interface SimpleRouteJsonInput {
 
 /* ---- Package config ---- */
 
+/** `farRow` on a bundle: how a two-row part's far row is reached. */
+export interface FarRowConfig {
+  /**
+   * Where a far-row lane comes back up. "inside" (default): between the two rows, entering its pad from the
+   * inner end; vias stagger in columns when one column doesn't fit the pitch. "outside": behind the far row,
+   * entering its pad from the outer end; works whatever the gap between the rows, but needs board behind it.
+   */
+  escape?: "inside" | "outside"
+  /** The layer the far row's lanes dip to. Default: the board's other outer layer (bottom when the bundle is on top). */
+  layer?: string
+  /** Via-to-pad gap, edge to edge. Default the board's via-to-pad clearance; raise it for a wider solder-mask dam. */
+  viaToPad?: Length
+  /** Escape via size. Default the bundle's vias (the board's smallest unless `viaDiameter` asks for larger). */
+  viaDiameter?: Length
+  viaHoleDiameter?: Length
+}
+
 export type Length = number | string
 
 /**
@@ -184,6 +201,14 @@ export interface BundleConfig {
    * `layers[1]`. Each half shifts as a block, so every lane keeps its exact pitch through the shift.
    */
   split?: "halves"
+  /**
+   * Buses only (direct entry, one guide, no tree): the far end is a part with two rows of pads too tight to
+   * pass a trace between (a dual-row connector). The near row's lanes go straight in. The far row's lanes run
+   * beside them on the bundle's layer until just before the part, drop to `layer` in a via row, slide under
+   * the near row and come back up through a via next to their own pad. See src/dualrow.ts.
+   * `true` takes every default.
+   */
+  farRow?: true | FarRowConfig
   /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. Left unset, the guides planner retries wider (14, 20, 30 mm) on TREE_NO_ROUTE before falling back to search; set explicitly, it is never widened. */
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
