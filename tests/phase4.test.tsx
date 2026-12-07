@@ -57,14 +57,20 @@ describe("the Phase 4 gate boards", () => {
     expect(r.report!.stackup?.copperLayers).toEqual(["top", "inner1", "inner2", "bottom"])
   })
 
-  // The gate board moves them out, so the strobe pair is longer than every data line: until bus tuning zones
-  // land (Phase 4 N), the match group can't be met and the router says so.
-  test("MEM32 as gated: the strobe pair is longer than the bus, beyond what stubs absorb (SKEW_EXCEEDED until N)", async () => {
+  // The gate board moves them out, so the strobe pair is longer than every data line, by more than stubs
+  // absorb: the bus's tuning zone (Phase 4 N) takes it, and the 34-line match group passes.
+  test("MEM32 as gated: the strobe pair is 1.5 mm longer; the bus's tuning zone brings all 34 lines within 0.1 mm", async () => {
     const r = await render(mem32Fixture.board, mem32Fixture.bundles)
-    const e = r.errors.find((m) => /in bundle "DQ"/.test(m))
-    // Once N lands this board should route: then update this test to expect a passing match group.
-    if (e) expect(e).toMatch(new RegExp(`^SKEW_EXCEEDED .*lengthMatchTo.* is ${MEM32_STROBE_OFFSET.toFixed(3)} mm`))
-    else expect(r.drc).toEqual([])
+    expect(r.errors).toEqual([])
+    expect(r.routed).toBe(MEM32_LINES + 2)
+    expect(r.drc).toEqual([])
+    const dq = r.report!.bundles.find((b) => b.bundle === "DQ")!
+    expect(dq.tuning?.zone).toBeDefined()
+    const group = r.report!.matchGroups!.find((g) => g.bundle === "DQ")!
+    expect(group.members.length).toBe(MEM32_LINES + 2)
+    expect(group.pass).toBe(true)
+    expect(group.spread).toBeLessThanOrEqual(0.1)
+    expect(MEM32_STROBE_OFFSET).toBe(1.5)
   })
 
   test("USB-ETH-4L with a gap given: 3 pairs, DRC 0, every pair within its skew", async () => {

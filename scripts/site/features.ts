@@ -73,6 +73,17 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" 
     extra: (s) => reportLine(s, "T1"),
   },
   {
+    id: "tuning-zones",
+    title: "Tuning zones and match groups",
+    text: `Skew no stub can absorb goes to a tuning zone: on one straight of the guide the bus fans out to a wider pitch, each short lane gets accordion meanders sized to what it lacks, and the bus closes back to its exact pitch, so the pitch stays exact everywhere else. <code>at: "auto"</code> takes the longest straight every lane runs along; a point puts it there. The zone goes through the fit check, so one that can't fit is <code>BUNDLE_DOES_NOT_FIT</code>. <a href="examples.html#TZ1">TZ1</a>: a 16-line bus whose 90° bend leaves its inner lanes 11 mm short, brought within 0.1 mm. <a href="examples.html#TZ3">TZ3</a>: a bus matched to a strobe pair (<code>lengthMatchTo</code>). Every match group's pass or fail is in <code>report.matchGroups</code> and on each example below.`,
+    snippet: `<bus name="DATA" maxLengthSkew="0.1mm" connections={...} />
+
+guidedLanes({ bundles: [{ bus: "DATA", path, tune: { at: "auto" } }] })`,
+    shots: [["TZ1", ["guided", "default"]]],
+    docs: [["tuning-zones", "Tuning zones"], ["match-groups", "Match groups"]],
+    extra: (s) => reportLine(s, "TZ1"),
+  },
+  {
     id: "uncoupled",
     title: "Uncoupled length (maxUncoupled)",
     text: `The stub from a pad to the bundle counts as uncoupled. <code>maxUncoupled</code> bounds it for each end of a bus (5 mm by default); a path that ends too far from the pads fails with <code>UNCOUPLED_TOO_LONG</code> (<a href="examples.html#E7">E7</a>). Two-row headers lengthen the exit until the jog clears the other row, and that counts too.`,

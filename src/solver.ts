@@ -8,7 +8,7 @@ import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
-import type { BundleConfig, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -232,10 +232,13 @@ export class GuidedLanesSolver extends BaseSolver {
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
     if (this.crosstalk) report.crosstalk = this.crosstalk
+    const groups = matchGroups(this.srj, report.bundles)
+    if (groups.length) report.matchGroups = groups
     return report
   }
 
   override visualize(): GraphicsObject {
+    const groups = matchGroups(this.srj, this.routed.map((r) => r.report))
     const lines: NonNullable<GraphicsObject["lines"]> = []
     this.routed.forEach((r, bi) => {
       lines.push({ points: r.centerline, strokeColor: "#999", strokeDash: "2 2", label: `${r.report.bundle} centerline` })
@@ -256,7 +259,67 @@ export class GuidedLanesSolver extends BaseSolver {
         height: o.height,
         fill: "rgba(255,0,0,0.15)",
       })),
+      // Each match group's verdict, beside its bundle's first lane.
+      texts: groups.map((g) => {
+        const r = this.routed.find((x) => x.report.bundle === g.bundle)!
+        return { x: r.centerline[0]!.x, y: r.centerline[0]!.y, text: matchGroupLine(g), color: g.pass ? "#2a2" : "#d22", fontSize: 0.8 }
+      }),
       title: "guided-lanes",
     }
   }
+}
+
+/** Lengths of every connection routed so far: earlier phases' traces, then this phase's lanes. */
+function routedLengths(srj: SimpleRouteJsonInput, bundles: BundleReport[]): Map<string, number> {
+  const lengths = new Map<string, number>()
+  for (const t of srj.traces ?? []) {
+    const w = t.route.filter((r) => r.route_type === "wire") as { x: number; y: number }[]
+    let len = 0
+    for (let i = 1; i < w.length; i++) len += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
+    const name = t.connection_name ?? t.pcb_trace_id
+    lengths.set(name, (lengths.get(name) ?? 0) + len)
+  }
+  for (const b of bundles) for (const l of b.lanes) lengths.set(l.connection, l.length)
+  return lengths
+}
+
+/**
+ * Every bundle with a length rule as a match group: its lanes and its lengthMatchTo connections, their lengths
+ * (pad to pad, planar, as tscircuit's DRC measures), the rule and whether the group meets it.
+ */
+export function matchGroups(srj: SimpleRouteJsonInput, bundles: BundleReport[]): MatchGroupReport[] {
+  const lengths = routedLengths(srj, bundles)
+  const out: MatchGroupReport[] = []
+  for (const b of bundles) {
+    const r = b.lengthRules
+    if (!r) continue
+    const names = [...b.lanes.map((l) => l.connection), ...(r.lengthMatchTo ?? [])]
+    const members = names.filter((n) => lengths.has(n)).map((n) => ({ connection: n, length: lengths.get(n)! }))
+    const unmeasured = names.filter((n) => !lengths.has(n))
+    const ls = members.map((m) => m.length)
+    const spread = ls.length ? Math.max(...ls) - Math.min(...ls) : 0
+    const pass =
+      (r.maxLengthSkew === undefined || spread <= r.maxLengthSkew + 1e-8) &&
+      ls.every((l) => (r.minLength === undefined || l >= r.minLength - 1e-8) && (r.maxLength === undefined || l <= r.maxLength + 1e-8))
+    out.push({
+      bundle: b.bundle,
+      kind: b.kind,
+      members,
+      ...(unmeasured.length ? { unmeasured } : {}),
+      ...(r.minLength !== undefined || r.maxLength !== undefined ? { target: { ...(r.minLength !== undefined ? { min: r.minLength } : {}), ...(r.maxLength !== undefined ? { max: r.maxLength } : {}) } } : {}),
+      ...(r.maxLengthSkew !== undefined ? { tolerance: r.maxLengthSkew } : {}),
+      spread,
+      pass,
+    })
+  }
+  return out
+}
+
+/** One line per match group, for debug output: "DATA: pass, spread 0.050 / 0.1 mm (16 members)". */
+export function matchGroupLine(g: MatchGroupReport): string {
+  const rule = [
+    g.tolerance !== undefined ? `spread ${g.spread.toFixed(3)} / ${+g.tolerance.toFixed(4)} mm` : `spread ${g.spread.toFixed(3)} mm`,
+    g.target ? `lengths in [${g.target.min !== undefined ? +g.target.min.toFixed(3) : "–"}, ${g.target.max !== undefined ? +g.target.max.toFixed(3) : "–"}] mm` : "",
+  ].filter(Boolean)
+  return `${g.bundle}: ${g.pass ? "pass" : "FAIL"}, ${rule.join(", ")} (${g.members.length} members${g.unmeasured?.length ? `, ${g.unmeasured.length} not routed yet` : ""})`
 }

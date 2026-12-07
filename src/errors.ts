@@ -24,6 +24,7 @@ export const ERROR_CODES = {
   FANOUT_EXITS_CROSS: "Start the bundle in front of the fanout edge its exits are on, or set the <fanout>'s busFanoutDirections so the exits face the bundle",
   GUARD_NOT_CONNECTED: "Give the guard net a pad beside the bus at both ends (where the guard's slot is), name the net as the routing data does, or pass the circuit in the config",
   CROSSTALK_EXCEEDED: "Space the bundles further apart, add guard lanes between them, or raise maxParallel (or drop strict)",
+  TUNE_ZONE_UNSUPPORTED: "Tuning zones run on buses on one layer at a time (not split buses or pairs); drop tune.at, or tune a pair with its skew bumps",
   LOCK_PAD_MOVED: "Route the bundle again without its lock (and store the new one), or put the pad back",
   LOCK_STALE: "Store the lock again from a fresh report: it belongs to another bundle, its connections changed, or it isn't a lock",
   NO_STACKUP_FOR_DELAY: 'Give the board a stackup with each dielectric\'s Dk (<board fabricatorPreset>, or the config\'s stackup), or match by length (match: "length")',

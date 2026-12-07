@@ -75,9 +75,16 @@ function viaRowsOf(b: GuidedLanesReport["bundles"][number]) {
  * from the report or from each bundle's. Undefined while the report has none (before N merges).
  */
 function matchGroupsOf(r: GuidedLanesReport) {
-  const any = r as any
-  const groups: any[] | undefined = any.matchGroups ?? (r.bundles.some((b: any) => b.matchGroups) ? r.bundles.flatMap((b: any) => b.matchGroups ?? []) : undefined)
-  return groups?.map((g) => ({ name: g.name, members: g.members, target: g.target, spread: g.spread, tolerance: g.tolerance, pass: !!g.pass }))
+  // Phase 4 N's report.matchGroups, as bench rows: member names, and a single target length when both bounds are set.
+  return r.matchGroups?.map((g) => ({
+    name: g.bundle,
+    members: g.members.map((m) => m.connection),
+    ...(g.target?.min !== undefined && g.target?.max !== undefined ? { target: (g.target.min + g.target.max) / 2 } : {}),
+    spread: g.spread,
+    tolerance: g.tolerance ?? 0,
+    pass: g.pass,
+    ...(g.unmeasured?.length ? { unmeasured: g.unmeasured.length } : {}),
+  }))
 }
 
 /** Length-weighted width of a connection's copper on each layer, from the routed traces (mm). */
@@ -241,6 +248,8 @@ if (variant === "unrouted") {
       hasTree: bs.some((b) => !!b.tree),
       viaRows: bs.map((b) => viaRowsOf(b)),
       matchGroups: matchGroupsOf(report),
+      // Phase 4 N: any tuning zone.
+      zones: bs.flatMap((b) => (b.tuning?.zone ? [{ bundle: b.bundle, length: b.tuning.zone.length, width: b.tuning.zone.width, lanes: b.tuning.zone.lanes.length }] : [])),
       impedance: await impedanceOf(report, cj, srj),
     }
   }

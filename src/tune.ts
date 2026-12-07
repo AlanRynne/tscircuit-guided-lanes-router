@@ -110,7 +110,7 @@ export function lengthWindow(lengths: number[], r: Pick<TuneInput, "skewLimit" |
  * One meander (a bump to one side of a straight), 45° corners only. Low ones are trapezoids with 45° legs;
  * taller ones rise square between 45° cuts. `gain` is the length it adds over the straight it replaces.
  */
-interface Bump {
+export interface Bump {
   h: number
   span: number
   gain: number
@@ -118,7 +118,7 @@ interface Bump {
   shape: [number, number][]
 }
 
-function bumpFor(gain: number, c: number, top: number, lmin: number): Bump {
+export function bumpFor(gain: number, c: number, top: number, lmin: number): Bump {
   const trapGain = (h: number) => 2 * h * (Math.SQRT2 - 1)
   const tallMin = 2 * c + lmin
   const tallGain = (h: number) => 2 * h - 4 * c * (2 - Math.SQRT2)
