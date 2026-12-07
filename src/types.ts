@@ -195,8 +195,15 @@ export interface BundleConfig {
   cornerRadius?: Length
   /** `corners: "arc"`: the most any lane's chords may stray from its true arc. Default 0.01 mm. */
   maxChordError?: Length
-  /** Not implemented in v1: setting it to true is rejected. */
-  guardLanes?: boolean
+  /**
+   * Buses only: guard lanes of a named net (GND) inside the bundle, at its pitch: beside the outermost lanes
+   * (`edges`, default on) and/or after every `every` lanes. Each guard is routed as a lane, from a pad of its net
+   * at the start to one at the far end (the pad between the lanes either side of its slot, or beyond the
+   * outermost); `stitch` adds stitching vias along it. See src/guard.ts.
+   */
+  guardLanes?: GuardLanesConfig
+  /** Set from the circuit when `guardLanes.net` is a net name: its id in the routing data. Not for direct use. */
+  guardNetId?: string
   /**
    * "direct": pads are left along their long axis. "fanout": start from the points as given.
    * "taps": the start pads may be spread along the path (a key matrix's columns and rows); each
@@ -299,6 +306,49 @@ export interface BundleConfig {
   pairIndex?: number
   /** The phase's stackup (tscircuit's, else the config's), set by the router for impedance targets. Not for direct use. */
   resolvedStackup?: Stackup
+}
+
+export interface GuardLanesConfig {
+  /** The guard net: its name (needs `circuit` in the config, as the routing data carries only ids) or its id (`source_net_0`). */
+  net: string
+  /** A guard after every this many lanes, counted in lane order. Default: none inside the bundle. */
+  every?: number
+  /** Guards beside the outermost lanes. Default true. */
+  edges?: boolean
+  /** Stitching vias along each guard, aimed this far apart (e.g. "5mm"), sized and spaced by the board's via rules. Default: none. */
+  stitch?: Length
+}
+
+/** The phase's crosstalk budget between bundles (`maxParallel`). */
+export interface CrosstalkConfig {
+  /** Longest run two lanes of different bundles may run side by side within `spacing`. */
+  length: Length
+  /** Edge-to-edge gap at or under which two lanes count as running side by side. */
+  spacing: Length
+  /** Refuse the route (CROSSTALK_EXCEEDED) instead of warning in the report. Default false. */
+  strict?: boolean
+}
+
+export interface CrosstalkReport {
+  length: number
+  spacing: number
+  strict: boolean
+  pass: boolean
+  /** Lane pairs over the budget: their parallel length within `spacing`, closest gap, and a point on the run. */
+  over: { a: string; b: string; bundles: [string, string]; length: number; minGap: number; at: Pt }[]
+}
+
+export interface GuardReport {
+  /** The guard's net (as the routing data names it) and its pads. */
+  net: string
+  from: string
+  to: string
+  /** Where it sits in the lane order (index 0 rightmost, as `order`). */
+  slot: number
+  length: number
+  /** Stitching vias placed, and the longest stretch of the guard left without one (mm). */
+  vias: Pt[]
+  longestGap?: number
 }
 
 /** The props a `<GuidedBus>` or `<GuidedPair>` declares that tscircuit doesn't send to a routing phase. */
@@ -464,6 +514,12 @@ export interface GuidedLanesConfig {
    * refused with CONFIG_CONFLICT. Same shape as Circuit JSON's `pcb_stackup`: layers top to bottom.
    */
   stackup?: StackupInput
+  /**
+   * Crosstalk budget between bundles: two lanes of different bundles may run side by side, `spacing` or closer
+   * edge to edge, for at most `length` (summed over the route). Over it: a warning in `report.crosstalk`, or with
+   * `strict`, CROSSTALK_EXCEEDED.
+   */
+  maxParallel?: CrosstalkConfig
 }
 
 /* ---- Output ---- */
@@ -607,6 +663,13 @@ export interface BundleReport {
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
+  /** Guard lanes (`guardLanes`), in lane order. They aren't in `lanes`, `skew` or the length totals. */
+  guards?: GuardReport[]
+  /**
+   * Reference planes: where a lane runs over no pour on the copper layers next to its own. Only
+   * `<copperpour unbroken>` pours reach a routing phase; with none on a neighbouring layer, `checked` is false.
+   */
+  referencePlane?: { checked: boolean; reason?: string; planes?: string[]; gaps: { connection: string; from: Pt; to: Pt; length: number; plane: string }[] }
   /** With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest. */
   impedance?: BundleImpedanceReport
   /**
@@ -695,6 +758,8 @@ export interface GuidedLanesReport {
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
   unguided?: UnguidedReport
+  /** With `maxParallel`: the crosstalk budget's result. */
+  crosstalk?: CrosstalkReport
   /**
    * Every match group in the phase and whether it meets its rule: a bus or pair with a length rule, its
    * lanes plus the connections its lengthMatchTo names (measured as tscircuit's DRC does, pad to pad, planar).

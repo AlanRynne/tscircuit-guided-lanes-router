@@ -287,6 +287,26 @@ guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }]
 
 [SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`.
 
+## Guard lanes, reference planes and crosstalk
+
+**Guard lanes.** `guardLanes` puts lanes of a ground net inside a bus, at the bus pitch: beside the outermost lanes (`edges`, default on) and after every `every` lanes. Each guard is routed as a lane of the bundle, from a pad of its net at the start to one at the far end, so it keeps the exact pitch, corners, fit check and relaxation of the signal lanes. `stitch` adds stitching vias along each guard.
+
+```tsx
+guidedLanes({ bundles: [{ bus: "DATA", path, guardLanes: { net: "GND", every: 4, stitch: "5mm" } }] })
+```
+
+- **Pads.** At each end, a guard takes the pad of its net between the lanes either side of its slot (beyond the outermost lane for an edge guard), the nearest one within reach of the lanes' pads: a connector pinout such as G S S S S G S S S S G gives edge guards and one every 4 lanes. A slot with no such pad is `GUARD_NOT_CONNECTED`. A guard can't end on its own: tscircuit's DRC refuses a trace end that touches nothing, and a via counts only when it joins another trace or pad (a pour doesn't). Put the net in a phase that routes nothing (or one that routes the rest of it) and let the guards be its traces.
+- **The net.** The routing data carries net ids (`source_net_0`), not names. With `circuit` in the config, `net: "GND"` is looked up by name (a name the circuit lacks is `GUARD_NOT_CONNECTED`); without it, the guards take the net of the pads in their slots, which must all be one net. A net id works too.
+- **Stitching vias** go along each guard's run at pitch, aimed `stitch` apart and moved along the guard to the nearest spot where they keep the board's via rules: `viaToTrace` from other nets' traces on every layer (a through via), `viaToPad`, `viaToVia` and hole to hole from other vias (each other's included), and the board edge. A spot with no room is skipped; `report.bundles[i].guards[k].longestGap` is the longest stretch left without one. Sizes are the board's via minimums (or the bundle's `viaDiameter`). With an unbroken pour of the net on another layer, they tie the guard into the plane. Each via is emitted as a trace of its own on the net, touching the guard.
+- **Report.** Guards aren't in `lanes`, `skew` or the length totals, and stub tuning leaves them alone. `report.bundles[i].guards` gives each one's net, pads, slot in the lane order, length and vias.
+- Buses with `entry: "direct"` along one guide that stays on one layer, so far (not pairs, taps, trees, split bundles or via rows).
+
+**Reference planes.** Where a lane runs over no copper pour on the layers next to its own (by stack order), it crosses a gap in its reference plane, and the bundle's report warns, with `referencePlane.gaps` (lane, from, to, length, plane). Only `<copperpour unbroken>` reaches a routing phase (tscircuit fills ordinary pours after routing), so a board without one isn't checked; with pours on neither neighbouring layer, `referencePlane.checked` is false and says why. Gaps that other nets' copper will cut in the plane later aren't seen.
+
+**Crosstalk budget.** `maxParallel: { length, spacing }` on the phase config: two lanes of different bundles on one layer may run side by side (within 5° of parallel), `spacing` or closer edge to edge, for at most `length`, summed over the route. `report.crosstalk` lists the pairs over the budget (parallel length, closest gap, where); each bundle involved gets a warning. With `strict: true`, the route is refused with `CROSSTALK_EXCEEDED`. Guard lanes don't count.
+
+[GUARD1](examples/GUARD1.circuit.tsx) is an 8-line bus with GND guards at its edges stitched every 5 mm into a bottom GND pour, [GUARD2](examples/GUARD2.circuit.tsx) adds a guard after every 4 lanes, and [GUARD3](examples/GUARD3.circuit.tsx) runs the bus over a notch in the plane, which the report flags. All route with DRC 0.
+
 ## Bundles that meet (negotiation, Phase 4)
 
 Every bundle in a phase routes together, not one by one in the order you list them (`src/negotiate.ts`):
@@ -643,7 +663,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 
@@ -651,7 +671,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
 - `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).
-- No guard lanes, no reference-plane gap warning. Lanes of one bundle share a width on each layer (it may differ between layers, for [impedance](#impedance)); a lane's width follows its layer only where the bundle has an impedance target.
+- Guard lanes run on direct buses along one guide on one layer; their pads must sit in their slots at both ends. The reference-plane check sees only unbroken pours. Lanes of one bundle share a width on each layer (it may differ between layers, for [impedance](#impedance)); a lane's width follows its layer only where the bundle has an impedance target.
 - Impedance is closed form and quasi-static (no dispersion, loss or roughness); a pair's coupling to the bus's other lanes and to other bundles isn't counted, and an inner layer's neighbours are taken as planes.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 

@@ -105,7 +105,7 @@ export function solveGuidedLanes(
   const stackup = resolveStackup(srj, config)
   // Impedance targets solve their widths from the stackup (src/impedance.ts).
   const bundles = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate })
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
