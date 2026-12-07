@@ -6,6 +6,16 @@ import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
 import { resolveStackup } from "./stackup"
+export {
+  solveImpedance,
+  analyzeImpedance,
+  delayPerMm,
+  meetsTarget,
+  parseImpedance,
+  type LineGeometry,
+  type ImpedanceInput,
+  type ImpedanceResult,
+} from "./impedance"
 import { addViaLengths } from "./viarow"
 
 export * from "./types"
