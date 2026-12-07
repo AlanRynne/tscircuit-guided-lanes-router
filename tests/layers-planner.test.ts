@@ -113,7 +113,8 @@ describe("search planner: layers", () => {
   test("45° runs plan per layer too", () => {
     const plan = planTree(problem({ obstacles: [wall], diagonal: true, layers: layers({ obstacleMask: [1] }) }))
     expect(changesOf(plan.path).length).toBe(2)
-  })
+    // ~1.3 s alone, but over 5 s (bun's default) when the parallel suite loads the runner.
+  }, 30_000)
 })
 
 describe("guide layers", () => {

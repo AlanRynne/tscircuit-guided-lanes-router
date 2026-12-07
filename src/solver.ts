@@ -6,7 +6,7 @@ import { checkFit, fitError, type FitResult } from "./fit"
 import { withFanoutExits } from "./fanout"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
-import { bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
+import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
@@ -96,7 +96,9 @@ export class GuidedLanesSolver extends BaseSolver {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
       // Stage 1, then (with relax on) relax, tune and recheck: see src/pipeline.ts.
       const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, this.next))
-      this.routed.push(routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow }, cfg, this.next, relax, this.pipeline))
+      const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow }, cfg, this.next, relax, this.pipeline)
+      // With an impedance target: each wire narrowed to its layer's width (planned at the widest).
+      this.routed.push(applyLaneWidths(routed, resolveBundle(this.srj, cfg, this.next)))
       this.next++
       this.progress = this.next / (this.bundles.length + 1)
     } catch (err) {

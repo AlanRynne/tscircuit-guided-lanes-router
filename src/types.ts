@@ -269,6 +269,8 @@ export interface BundleConfig {
   declared?: DeclaredRules
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
   pairIndex?: number
+  /** The phase's stackup (tscircuit's, else the config's), set by the router for impedance targets. Not for direct use. */
+  resolvedStackup?: Stackup
 }
 
 export interface GuardLanesConfig {
@@ -322,9 +324,9 @@ export interface DeclaredRules {
   pcbTraceSpacing?: Length
   /** Least centre-to-centre spacing to traces outside the bundle, a length or a width multiple ("4w", of the wider trace). */
   pcbSpacingToOtherSignals?: Length
-  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Reported; not yet routed for. */
+  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Width comes from the stackup (see BundleImpedanceReport). */
   targetImpedance?: number | string
-  /** Pair differential impedance target, as written. Reported; not yet routed for. */
+  /** Pair differential impedance target, as written. Width and gap come from the stackup (see BundleImpedanceReport). */
   targetDifferentialImpedance?: number | string
   /** Pairs: length bounds as written (tscircuit doesn't send a pair's to the phase). Plain lengths only. */
   minLength?: number | string
@@ -478,6 +480,34 @@ export interface LaneReport {
   viaLength?: number
   /** Split bundles (`layers`): the layer the lane runs on along the guide. */
   layer?: string
+  /** With an impedance target: the lane's geometry on each layer it runs on, in order of first use, and what the formula gives there. */
+  impedance?: LaneImpedance[]
+}
+
+/** A lane's geometry on one layer and its impedance there (src/impedance.ts). */
+export interface LaneImpedance {
+  layer: string
+  width: number
+  /** Pairs: edge-to-edge gap. */
+  gap?: number
+  /** Single-ended Z0 (Ω). */
+  z0: number
+  /** Pairs: differential impedance (Ω). */
+  zdiff?: number
+  model: "microstrip" | "stripline" | "embedded-microstrip"
+}
+
+/** A bundle's impedance target and the geometry the stackup gave for it. */
+export interface BundleImpedanceReport {
+  /** Ω: single-ended for a bus, differential for a pair. */
+  target: number
+  /** Ω either side. */
+  tolerance: number
+  kind: "single" | "differential"
+  /** "solved": from the stackup; "tscircuit": the width tscircuit sets met the target, so it was kept. */
+  source: "solved" | "tscircuit"
+  /** Per planned layer: width, gap, z0/zdiff, εeff, model and the formula's stated accuracy. */
+  layers: import("./impedance").ImpedanceResult[]
 }
 
 /** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
@@ -556,6 +586,8 @@ export interface BundleReport {
    * `<copperpour unbroken>` pours reach a routing phase; with none on a neighbouring layer, `checked` is false.
    */
   referencePlane?: { checked: boolean; reason?: string; planes?: string[]; gaps: { connection: string; from: Pt; to: Pt; length: number; plane: string }[] }
+  /** With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest. */
+  impedance?: BundleImpedanceReport
 }
 
 export interface RelaxReport {

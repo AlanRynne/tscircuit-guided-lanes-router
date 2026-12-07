@@ -24,6 +24,8 @@ export const ERROR_CODES = {
   FANOUT_EXITS_CROSS: "Start the bundle in front of the fanout edge its exits are on, or set the <fanout>'s busFanoutDirections so the exits face the bundle",
   GUARD_NOT_CONNECTED: "Give the guard net a pad beside the bus at both ends (where the guard's slot is), name the net as the routing data does, or pass the circuit in the config",
   CROSSTALK_EXCEEDED: "Space the bundles further apart, add guard lanes between them, or raise maxParallel (or drop strict)",
+  NO_STACKUP_FOR_IMPEDANCE: 'Give the board a stackup: <board fabricatorPreset="jlcpcb_standard"> with circuit in the config, or the config\'s stackup, with a Dk on every dielectric',
+  IMPEDANCE_UNREACHABLE: "Move the bundle to a layer whose dielectric height suits the target, change the target, or change the pair's gap",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
