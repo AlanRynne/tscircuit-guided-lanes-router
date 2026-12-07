@@ -915,9 +915,10 @@ export function offsetPolyline(pts: Pt[], d: number): Pt[] {
  */
 export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false): Pt {
   const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
-  let e: Pt | undefined
+  // A point that states its own exit (a two-row escape via, src/dualrow.ts) leaves that way.
+  let e: Pt | undefined = (pad.point as { exitDirection?: Pt }).exitDirection
   const s = pad.shape
-  if (s && !s.circle) {
+  if (!e && s && !s.circle) {
     const long = Math.max(s.width, s.height)
     const short = Math.min(s.width, s.height)
     if (long / Math.max(short, EPS) >= 1.25) {
