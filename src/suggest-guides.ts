@@ -42,7 +42,7 @@ const BESIDE = 2.5
  */
 export function suggestGuides(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0, opts: SuggestOptions = {}): SuggestedGuides {
   const label = bundleLabel(cfg, index)
-  if (cfg.vias === "auto") throw new GuidedLanesError("UNKNOWN_BUNDLE", label, 'suggestGuides can\'t suggest guides for vias: "auto": the guides planner places no vias')
+  if (cfg.vias === "auto") throw new GuidedLanesError("CONFIG_INVALID", label, 'suggestGuides can\'t suggest guides for vias: "auto": the guides planner places no vias')
   const pins = treeOpts(cfg).pins
   const draft = planBundle(srj, { ...cfg, tree: { ...treeOpts(cfg), planner: "search", pins: pins ?? "free" } }, index)
   const end = draft.path.at(-1)!

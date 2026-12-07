@@ -160,7 +160,7 @@ export const bundleLabel = (cfg: BundleConfig, index: number) =>
 
 /** Reject config that would otherwise surface as a TypeError, a NaN-driven hang or a bare Error. */
 function validateConfig(cfg: BundleConfig, b: { label: string }) {
-  const bad = (detail: string): never => fail("UNKNOWN_BUNDLE", b, detail)
+  const bad = (detail: string): never => fail("CONFIG_INVALID", b, detail)
   const length = (v: unknown, what: string, min: "positive" | "nonneg") => {
     if (v === undefined) return
     if (typeof v !== "number" && typeof v !== "string") bad(`${what} must be a number or a length string, got ${typeof v}`)
@@ -261,7 +261,7 @@ function splitLayersOf(srj: SimpleRouteJsonInput, cfg: BundleConfig, b: { label:
 export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): ResolvedBundle {
   const label = bundleLabel(cfg, index)
   const b = { label }
-  if (cfg.bus !== undefined && cfg.pair !== undefined) fail("UNKNOWN_BUNDLE", b, "a bundle names both a bus and a pair")
+  if (cfg.bus !== undefined && cfg.pair !== undefined) fail("CONFIG_INVALID", b, "a bundle names both a bus and a pair")
   const guardOpts = guardOptions(cfg, label)
   validateConfig(cfg, b)
   const buses = srj.buses ?? []
@@ -347,9 +347,9 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
 
   if (cfg.trace !== undefined) {
     // A single guided net (Phase 4 S): one connection, routed as a bus of one line.
-    if (cfg.bus !== undefined || cfg.pair !== undefined) fail("UNKNOWN_BUNDLE", b, "a bundle names a trace and a bus or pair; a single net is its own bundle")
-    if (typeof cfg.trace !== "string" || !cfg.trace) fail("UNKNOWN_BUNDLE", b, "trace must be a connection or trace name")
-    if (cfg.layers) fail("UNKNOWN_BUNDLE", b, "layers (a bundle split across two layers) is for buses; a single net runs on one layer at a time")
+    if (cfg.bus !== undefined || cfg.pair !== undefined) fail("CONFIG_INVALID", b, "a bundle names a trace and a bus or pair; a single net is its own bundle")
+    if (typeof cfg.trace !== "string" || !cfg.trace) fail("CONFIG_INVALID", b, "trace must be a connection or trace name")
+    if (cfg.layers) fail("CONFIG_INVALID", b, "layers (a bundle split across two layers) is for buses; a single net runs on one layer at a time")
     const want = cfg.traceConnection ?? cfg.trace
     const conn = srj.connections.find((c) => c.name === want) ?? srj.connections.find((c) => c.source_trace_id === want)
     if (!conn)
@@ -379,7 +379,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
   }
 
   const isPair = cfg.pair !== undefined || (cfg.bus === undefined && buses.length === 0)
-  if (isPair && cfg.layers) fail("UNKNOWN_BUNDLE", b, "layers (a bundle split across two layers) is for buses; a pair runs on one layer")
+  if (isPair && cfg.layers) fail("CONFIG_INVALID", b, "layers (a bundle split across two layers) is for buses; a pair runs on one layer")
   if (!isPair) {
     let bus = cfg.bus === undefined ? undefined : buses.find((x) => x.busId === cfg.bus || x.name === cfg.bus)
     if (cfg.bus === undefined) {

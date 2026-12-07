@@ -449,7 +449,7 @@ describe("taps: edge cases", () => {
       [{ x: -3, y: -4 }, { x: 0, y: -4 }, { x: 0, y: -7 }],
     ]
     expect(codeOf(() => solve(p, taps({ branches: loop })))).toBe("TAP_OFF_PATH")
-    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, branches: [[{ x: -10, y: -16 }, { x: -10, y: 0 }]] }]))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, branches: [[{ x: -10, y: -16 }, { x: -10, y: 0 }]] }]))).toBe("CONFIG_INVALID")
   })
   /** The tree's lines that cross y = y0 (path and branches). */
   const treeLinesAt = (tree: { path: { x: number; y: number }[]; branches: { x: number; y: number }[][] }, y0: number) =>
@@ -598,10 +598,10 @@ describe("taps: edge cases", () => {
 
   test("auto tree errors", () => {
     const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }] })
-    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, tree: "auto" }]))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solve(p, [{ bus: "BUS", path: east, tree: "auto" }]))).toBe("CONFIG_INVALID")
     // vias: "auto" is planned now (M5); approach waypoints and explicit vias are still refused with "auto".
-    expect(codeOf(() => solve(p, taps({ tree: "auto", approach: [[{ x: -14, y: -10 }]] })))).toBe("UNKNOWN_BUNDLE")
-    expect(codeOf(() => solve(p, taps({ tree: "auto", vias: [{ x: -14, y: -10 }] })))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solve(p, taps({ tree: "auto", approach: [[{ x: -14, y: -10 }]] })))).toBe("CONFIG_INVALID")
+    expect(codeOf(() => solve(p, taps({ tree: "auto", vias: [{ x: -14, y: -10 }] })))).toBe("CONFIG_INVALID")
     expect(codeOf(() => solve(p, taps({ tree: "auto", path: [{ x: -24, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 10 }] })))).toBe("UNSUPPORTED_ANGLE")
     // A pad boxed in by an obstacle: nowhere to exit.
     const boxed = tapProblem({

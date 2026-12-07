@@ -47,8 +47,8 @@ import { planZones, spliceZone, zoneStraights, zoneToWorld, type ZonePlan, type 
 import { checkZoneFit, type FitSpot } from "./fit"
 import { bendSkews, estimateLine } from "./skew"
 import { guardNetOf, isGuard, stitchTrace, stitchVias } from "./guard"
-import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
-import { cutAcross, groupSections, placePairCross, placeSwapBlock } from "./swap"
+import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
+import { placeSwaps } from "./swap-pass"
 import type {
   BundleConfig,
   GuidedPt,
@@ -91,6 +91,8 @@ import {
 } from "./bundle"
 import { chamferPath, cleanPath, offsetPolyline, orderAtEnd } from "./path"
 import { DRC_VIA_LENGTH, earlierLengths } from "./measure"
+import { buildLineLayers } from "./line-layers"
+import { placeViaRows } from "./via-rows"
 export * from "./bundle"
 export * from "./path"
 
@@ -390,12 +392,12 @@ let diagnosing = false
 
 function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides"): TreePlan {
   const { srj } = ctx
-  if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
+  if (entry !== "taps") fail("CONFIG_INVALID", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
-    fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
-  if (cfg.vias !== undefined && cfg.vias !== "auto") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
-  if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("UNKNOWN_BUNDLE", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
-  if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
+    fail("CONFIG_INVALID", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
+  if (cfg.vias !== undefined && cfg.vias !== "auto") fail("CONFIG_INVALID", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
+  if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("CONFIG_INVALID", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
+  if (!cfg.path) fail("CONFIG_INVALID", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
   const opts: TreeOptions = { ...(cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree), planner }
   const guide = cleanPath(cfg.path!, rb)
   const end = guide[guide.length - 1]!
@@ -1284,7 +1286,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // A tree of paths (taps only): each branch ends on the trunk or on another branch, and its lanes
   // carry on into its parent. nodeLines[0] is the trunk's centerline, nodeLines[i + 1] branch i as drawn.
-  if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
+  if (cfg.branches?.length && !taps) fail("CONFIG_INVALID", rb, 'branches need entry: "taps"')
   const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb, geometry))
   const nodeLines: Pt[][] = [centerline, ...branchPaths]
   const tree = treeParents(nodeLines)
@@ -1294,31 +1296,18 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   }
   const parentOf = (tree as { parents: number[] }).parents
 
-  // Each line's layers: the trunk's from its guide; a branch's from its own vertices (its first names where it
-  // starts), else the layer its parent runs on where it merges. A branch must arrive on its parent's layer.
-  type LineChange = LayerChange & { s: number }
-  const lineLayer: { base: string; ch: LineChange[] }[] = []
-  const lineLayerAt = (ni: number, s: number) => lineLayer[ni]!.ch.reduce((l, c) => (s > c.s + 1e-9 ? c.to : l), lineLayer[ni]!.base)
-  const buildLineLayer = (ni: number) => {
-    if (lineLayer[ni]) return
-    if (ni === 0) {
-      lineLayer[0] = { base: rb.layer, ch: changes.map((c) => ({ ...c, s: along(centerline, c.at).s })) }
-      return
-    }
-    const par = parentOf[ni]!
-    buildLineLayer(par)
-    const bp = branchPaths[ni - 1]!
-    const raw = cfg.branches![ni - 1]!
-    const mergeLayer = lineLayerAt(par, along(nodeLines[par]!, bp[bp.length - 1]!).s)
-    const named = raw.some((q) => q.layer !== undefined)
-    const base = raw[0]!.layer ?? (named ? rb.layer : mergeLayer)
-    const lc = layerChanges(bp, base)
-    const endL = lc.layers[lc.layers.length - 1]!
-    if (endL !== mergeLayer)
-      fail("LAYER_MISMATCH", rb, `branch ${ni - 1} arrives on ${endL}, but its parent runs on ${mergeLayer} where it merges; change layer on the branch before it merges`, `branch ${ni - 1}`)
-    lineLayer[ni] = { base, ch: lc.changes.map((c) => ({ ...c, s: along(bp, c.at).s })) }
-  }
-  nodeLines.forEach((_, ni) => buildLineLayer(ni))
+  // Each line's layers (src/line-layers.ts): the trunk's from its guide; a branch's from its own vertices, else the
+  // layer its parent runs on where it merges. A branch must arrive on its parent's layer.
+  const lineLayers = buildLineLayers({
+    layer: rb.layer,
+    nodeLines,
+    parentOf,
+    trunkChanges: changes,
+    rawBranches: cfg.branches ?? [],
+    mismatch: (bi, endL, mergeLayer) =>
+      fail("LAYER_MISMATCH", rb, `branch ${bi} arrives on ${endL}, but its parent runs on ${mergeLayer} where it merges; change layer on the branch before it merges`, `branch ${bi}`),
+  })
+  const lineLayerAt = (ni: number, s: number) => lineLayers.at(ni, s)
 
   // Taps: each start pad (or its via) joins the path beside it.
   const tapOf = new Map<string, Tap>()
@@ -1706,78 +1695,21 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   })
   if (refusals.length) throw Object.assign(refusals[0]!, { also: refusals })
 
-  // Via rows: at each layer change of a line (the trunk or a branch), every lane running on that line there
-  // drops through its via (src/viarow.ts), spliced into its straight. A lane that joins the line later (a tap
-  // past the row) starts on the line's new layer, so it takes no via; it must not join within the row.
-  const rows: (ViaRow & LayerChange & { node: number })[] = []
-  const rowVias = new Map<string, LayerChange[]>(built.map((x) => [x.name, []]))
-  const rowExtra = built.map(() => 0)
+  // Via rows (src/via-rows.ts): each lane on a line drops through its via at each of the line's layer changes.
   const builtIx = new Map(built.map((x, li) => [x.name, li]))
-  const lineRows = taps ? lineLayer.flatMap((L, ni) => L.ch.map((ch) => ({ ni, ch }))) : changes.map((ch) => ({ ni: 0, ch }))
-  for (const { ni, ch } of lineRows) {
-    const at = ni === 0 ? `via row at ${fmt(ch.at)}` : `via row on branch ${ni - 1} at ${fmt(ch.at)}`
-    const V = ni === 0 ? centerline : virtualOf(ni)
-    const block = ni === 0 ? startOrder : nodeOrder[ni]!
-    const k = V.findIndex((a, i) => i < V.length - 1 && pointSegDist(ch.at, a, V[i + 1]!) < 1e-6)
-    if (k < 0) fail("SEGMENT_TOO_SHORT", rb, `the layer change at ${fmt(ch.at)} falls inside a corner cut; move it onto a straight`, at)
-    const u = dir(V[k]!, V[k + 1]!)
-    const n = perpLeft(u)
-    // Lanes on this line at the change: their cores pass the change's cross-section at their offset.
-    const here = block
-      .map((name, bi) => ({ name, offset: ni === 0 ? offsets[builtIx.get(name)!]! : laneOffset(bi, block.length, p) }))
-      .filter((l) => {
-        const x = built[builtIx.get(l.name)!]!
-        const P = add(ch.at, mul(n, l.offset))
-        return x.core.some((a, i) => i < x.core.length - 1 && pointSegDist(P, a, x.core[i + 1]!) < 1e-6 && dist(P, x.core[0]!) > 1e-6)
-      })
-    if (!here.length) fail("SEGMENT_TOO_SHORT", rb, `no lane runs on the line at the layer change at ${fmt(ch.at)}; move it past the first tap`, at)
-    const row = placeViaRow({
-      at: ch.at,
-      dir: u,
-      lanes: here,
-      pitch: p,
-      via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
-      clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
-      from: ch.from,
-      to: ch.to,
-      width: w,
-      traceGap: rb.clearance,
-      minSegment: lmin,
-    })
-    rows.push({ ...row, ...ch, node: ni })
-    // A lane that joins this line after the change must join clear of the row.
-    for (const name of block) {
-      if (here.some((l) => l.name === name)) continue
-      const x = built[builtIx.get(name)!]!
-      const t = dot(sub(x.core[0]!, ch.at), u)
-      if (Math.abs(dot(sub(x.core[0]!, ch.at), n)) < (block.length * p) / 2 + p && t > -row.length / 2 - lmin && t < row.length / 2 + lmin)
-        fail("SEGMENT_TOO_SHORT", rb, `lane ${name} joins within the via row (${row.length.toFixed(3)} mm, plus ${lmin.toFixed(3)} mm either side); move its tap or the layer change`, at)
-    }
-    here.forEach((l, ri) => {
-      const li = builtIx.get(l.name)!
-      const x = built[li]!
-      const rl = row.lanes[ri]!
-      const A = rl.pts[0]!
-      const B = rl.pts[rl.pts.length - 1]!
-      const j = x.core.findIndex((a, i) => i < x.core.length - 1 && pointSegDist(A, a, x.core[i + 1]!) < 1e-6 && pointSegDist(B, a, x.core[i + 1]!) < 1e-6)
-      const room = j < 0 ? -1 : Math.min(dist(x.core[j]!, A), dist(B, x.core[j + 1]!))
-      if (room < lmin - 1e-9)
-        fail(
-          "SEGMENT_TOO_SHORT",
-          rb,
-          `the via row needs ${row.length.toFixed(3)} mm of straight on every lane${row.rows > 1 ? ` (${row.rows} staggered rows)` : ""}, plus ${lmin.toFixed(3)} mm either side; lane ${x.name} ${j < 0 ? "bends, joins or ends within it" : `has ${Math.max(0, room).toFixed(3)} mm to spare`}. Move the layer change along the straight, or lengthen it`,
-          at,
-        )
-      x.core.splice(j + 1, 0, ...rl.pts)
-      rowVias.get(x.name)!.push({ ...ch, at: rl.pts[rl.via]! })
-      rowExtra[li]! += polylineLength(rl.pts) - row.length
-    })
-  }
-  // Each lane's row vias in order along it (a branch's rows come before the trunk's).
-  for (const x of built) {
-    const pos = (v: LayerChange) => x.core.findIndex((q) => dist(q, v.at) < 1e-9)
-    rowVias.get(x.name)!.sort((a, b) => pos(a) - pos(b))
-  }
+  const { rows, rowVias, rowExtra } = placeViaRows({
+    rb,
+    changes: taps ? lineLayers.changes() : changes.map((ch) => ({ ni: 0, ch })),
+    line: (ni) => ({
+      centre: ni === 0 ? centerline : virtualOf(ni),
+      block: ni === 0 ? startOrder : nodeOrder[ni]!,
+      offset: (name, bi) => (ni === 0 ? offsets[builtIx.get(name)!]! : laneOffset(bi, (ni === 0 ? startOrder : nodeOrder[ni]!).length, p)),
+    }),
+    lanes: built,
+    pitch: p,
+    width: w,
+    minSegment: lmin,
+  })
   // Split bundles (layers): the lanes leave their pads at full width as usual; the half on the far layer
   // changes layer in a via row, then each half shifts onto the guide as a block (exact pitch through the jog).
   // Its vias join the lanes' row vias, so copper, output and the report treat them alike.
@@ -1798,195 +1730,21 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     for (const [name, sl] of split.lanes) rowVias.get(name)!.push(...sl.vias.map((v) => ({ ...v, index: 0 })))
   }
 
-  // Lane swaps (src/swap.ts): the lanes were built in the start's order to virtual ends. Each line of the tree,
-  // leaves first, now sorts the lanes it carries into the far end's order with a swap block on its first
-  // straight with room after its last joiner; a line without room passes them on and its parent sorts them.
-  // A block cuts every lane of its line square across one straight and splices in the block's lanes: the
-  // lane arriving in slot i leaves in slot target[i], on the tail of the lane that was built there.
-  const swapsReport: SwapReport[] = []
-  const trunkMoves: { s: number; occ: Map<string, string> }[] = []
-  if (swapEnds && !split) {
-    // A pair crosses over nearest its far end unless told otherwise; a bus sorts nearest the leaves.
-    const late = swapCfg!.place === "late" || (rb.kind === "pair" && swapCfg!.place === undefined)
-    const endIdx = new Map(swapEnds.endOrder.map((k, i) => [k, i]))
-    /** Natural lane (whose geometry a slot is) -> the connection now running in it. */
-    const occ = new Map(startOrder.map((k) => [k, k]))
-    const cur = new Map(built.map((x) => [x.name, x.core.slice()]))
-    const swapVias = new Map<string, LayerChange[]>(built.map((x) => [x.name, []]))
-    const lineNames = taps ? nodeOrder : [startOrder]
-    // Who runs in each trunk slot after each block, by distance along the trunk: for the bend skew report.
-    trunkMoves.length = 0
-    const depth = (ni: number): number => (ni === 0 ? 0 : 1 + depth(parentOf[ni]!))
-    const nodes = lineNames.map((_, ni) => ni).sort((a, b) => depth(b) - depth(a) || a - b)
-    const boardLayers = copperLayers(srj.layerCount)
-    /** A line's via rows along its (virtual) line: no block inside one, and the layer changes at each. */
-    const rowSpansOf = (ni: number, V: Pt[]) =>
-      rows
-        .filter((r) => r.node === ni)
-        .map((r) => {
-          const c = along(V, r.at).s
-          return { lo: c - r.length / 2 - lmin, hi: c + r.length / 2 + lmin, at: c, to: r.to }
+  // Lane swaps (src/swap-pass.ts): each line, leaves first, sorts its lanes into the far end's order with a
+  // swap block on a straight with room after its last joiner.
+  const { swaps: swapsReport, trunkMoves } =
+    swapEnds && !split
+      ? placeSwaps({
+          rb, ends: swapEnds, options: swapCfg!, lanes: built, startOrder,
+          ...(taps ? { tree: { nodeOrder, parentOf, nodeLines, tapOf } } : {}),
+          centre: (ni) => (ni === 0 ? centerline : virtualOf(ni)),
+          length: (ni) => (ni === 0 ? polylineLength(centerline) : (virtualOf(ni), ownLength.get(ni)!)),
+          baseLayer: (ni) => lineLayers.base(ni),
+          rows, rowVias, rowExtra, boardLayers: copperLayers(srj.layerCount), width: w, minSegment: lmin,
+          clear: (copper) => !clearanceViolations(ctx, rb, copper, ordered).length,
+          checkCores,
         })
-    type Hit = { P: Pt; cuts: { j: number; A: Pt; B: Pt }[]; blk: ReturnType<typeof placeSwapBlock>; order: number[]; target: number[]; under: string }
-    /** Sort `names` (lanes of line ni, in its natural order) with one block between lo and hi along the line. */
-    const sortLine = (ni: number, names: string[], lo: number, hi: number): "sorted" | "no-room" => {
-      const occupants = names.map((k) => occ.get(k)!)
-      const rank = [...occupants].sort((a, b) => endIdx.get(a)! - endIdx.get(b)!)
-      if (occupants.every((x, i) => rank[i] === x)) return "sorted"
-      const rankOf = new Map(rank.map((x, i) => [x, i]))
-      // Guard lanes stay where they are, straight on the bundle's layer: each group of signals between two
-      // guards sorts on its own, and a signal wired into another group would cross under a guard.
-      const groupOf = (i: number) => names.slice(0, i + 1).filter((k) => isGuard(k)).length
-      const across = names.flatMap((k, i) => (!isGuard(k) && groupOf(i) !== groupOf(rankOf.get(occupants[i]!)!) ? [occupants[i]!] : []))
-      if (across.length)
-        fail(
-          "SWAP_ACROSS_GUARD",
-          rb,
-          `the far end is wired in another order than the lanes arrive in, and ${across.join(", ")} would have to cross under a guard lane into another group: a swap keeps each signal between the same two guards`,
-        )
-      const V = ni === 0 ? centerline : virtualOf(ni)
-      const rowSpans = rowSpansOf(ni, V)
-      const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), lineLayer[ni]!.base)
-      let found: Hit | undefined
-      const segs = V.slice(0, -1).map((a, i) => ({ a, b: V[i + 1]!, s0: polylineLength(V.slice(0, i + 1)) }))
-      if (late) segs.reverse()
-      const blockCache = new Map<string, ReturnType<typeof placeSwapBlock>>()
-      search: for (const sg of segs) {
-        const L = dist(sg.a, sg.b)
-        const u = dir(sg.a, sg.b)
-        const n = perpLeft(u)
-        const tries: number[] = []
-        for (let t = lmin; t <= L - lmin + 1e-9; t += 0.25) tries.push(t)
-        if (late) tries.reverse()
-        for (const t of tries) {
-          const sx = sg.s0 + t
-          if (sx < lo - 1e-9 || sx > hi + 1e-9) continue
-          if (rowSpans.some((r) => sx >= r.lo && sx <= r.hi)) continue
-          const P = add(sg.a, mul(u, t))
-          // Each lane's place across the line here: the block's slots, right to left.
-          const first = names.map((k) => cutAcross(cur.get(occ.get(k)!)!, P, u, 0, lmin))
-          if (first.some((c) => !c)) continue
-          const lat = first.map((c) => dot(sub(c!.A, P), n))
-          const order = names.map((_, i) => i).sort((x, y) => lat[x]! - lat[y]!)
-          const slots = order.map((i) => lat[i]!)
-          // names[i] is the lane at natural index i, and natural index i takes rank i: the block takes slot k
-          // (lane names[order[k]]) to the slot of the natural index its occupant ranks at.
-          const target = order.map((i) => order.indexOf(rankOf.get(occupants[i]!)!))
-          const layer = layerAt(sx)
-          const under = swapCfg!.layer ?? (layer === "top" ? boardLayers[boardLayers.length - 1]! : "top")
-          if (!boardLayers.includes(under)) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" isn't one of the board's layers (${boardLayers.join(", ")})`)
-          if (under === layer) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" is the layer the lanes already run on there`)
-          const key = `${u.x.toFixed(6)},${u.y.toFixed(6)}|${slots.map((v) => v.toFixed(6)).join(",")}|${target.join(",")}|${layer}`
-          let blk = blockCache.get(key)
-          if (!blk) {
-            const sections = rb.guards ? groupSections(target, order.map((i) => isGuard(names[i]!))) : undefined
-            blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
-              ...(sections ? { sections } : {}),
-              at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
-              via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
-              clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
-              minSegment: lmin,
-            })
-            blockCache.set(key, blk)
-          }
-          swapNeed = Math.max(swapNeed, blk.length)
-          if (sx + blk.length > hi + 1e-9 || rowSpans.some((r) => sx + blk!.length >= r.lo && sx <= r.hi)) continue
-          const cuts = names.map((k) => cutAcross(cur.get(occ.get(k)!)!, P, u, blk!.length, lmin))
-          if (cuts.some((c) => !c)) continue
-          // The block's copper keeps clear of pads, holes and earlier copper.
-          const copper: CopperSeg[] = []
-          blk.lanes.forEach((bl, bi) => {
-            const conn = occupants[order[bi]!]!
-            bl.pts.forEach((q, k) => {
-              if (k > 0) copper.push({ a: add(P, bl.pts[k - 1]!), b: add(P, q), width: w, layer: bl.layers[k - 1]!, connection: conn, bundle: rb.label, role: "lane" })
-              if (bl.vias.includes(k)) for (const ly of boardLayers) copper.push({ a: add(P, q), b: add(P, q), width: rb.viaDiameter, layer: ly, connection: conn, bundle: rb.label, role: "via", viaRow: true })
-            })
-          })
-          if (clearanceViolations(ctx, rb, copper, ordered).length) continue
-          found = { P, cuts: cuts as { j: number; A: Pt; B: Pt }[], blk, order, target, under }
-          break search
-        }
-      }
-      if (!found) return "no-room"
-      const { P, cuts, blk, order, target } = found
-      // Splice: heads up to the cut, the block, then the tails of the slots the lanes move to.
-      const heads = cuts.map((c, i) => [...cur.get(occupants[i]!)!.slice(0, c.j + 1), c.A])
-      const tails = cuts.map((c, i) => [c.B, ...cur.get(occupants[i]!)!.slice(c.j + 1)])
-      const moved: string[] = []
-      blk.lanes.forEach((bl, bi) => {
-        const i = order[bi]!
-        const dest = order[target[bi]!]!
-        const conn = occupants[i]!
-        const pts = bl.pts.map((q) => add(P, q))
-        cur.set(conn, [...heads[i]!, ...pts.slice(1, -1), ...tails[dest]!])
-        bl.vias.forEach((k) => swapVias.get(conn)!.push({ at: pts[k]!, index: 0, from: bl.layers[k - 1]!, to: bl.layers[k]! }))
-        occ.set(names[dest]!, conn)
-        if (dest !== i) moved.push(conn)
-      })
-      if (ni === 0) trunkMoves.push({ s: along(centerline, P).s, occ: new Map(occ) })
-      swapsReport.push({ at: P, length: blk.length, line: ni, sections: blk.sections.length, vias: blk.viaCount, under: found.under, lanes: moved })
-      return "sorted"
-    }
-    let swapNeed = 0
-    for (const ni of nodes) {
-      if (late && ni !== 0) continue
-      const names = lineNames[ni]!
-      // Joiners in order along the line: its own taps, and the branches that end on it. After each one, the
-      // lanes there so far get sorted between it and the next; a join with no room leaves it to a later one.
-      const events: { s: number; lanes: string[] }[] = []
-      if (taps) {
-        for (const k of names) {
-          const t = tapOf.get(k)
-          if (t && t.node === ni) events.push({ s: t.s, lanes: [k] })
-        }
-        for (let c = 1; c < nodeLines.length; c++)
-          if (parentOf[c] === ni) {
-            const bp = nodeLines[c]!
-            events.push({ s: along(nodeLines[ni]!, bp[bp.length - 1]!).s, lanes: nodeOrder[c]! })
-          }
-      }
-      if (!events.length) events.push({ s: 0, lanes: names })
-      events.sort((a, b) => a.s - b.s)
-      const sMax = ni === 0 ? polylineLength(centerline) : (virtualOf(ni), ownLength.get(ni)!)
-      const present = new Set<string>()
-      let state = "sorted" as "sorted" | "no-room"
-      events.forEach((ev, e) => {
-        ev.lanes.forEach((k) => present.add(k))
-        const lastEv = e === events.length - 1
-        if (late && !lastEv) return
-        const hi = lastEv ? sMax : events[e + 1]!.s - lmin
-        state = sortLine(ni, names.filter((k) => present.has(k)), ev.s, hi)
-      })
-      if (state === "no-room" && ni === 0)
-        fail(
-          "SWAP_NO_ROOM",
-          rb,
-          `the far end is wired in another order than the lanes arrive in (${swapEnds.endOrder.join(", ")} against ${startOrder.join(", ")}), and the trunk has no straight${taps ? " after its last joiner" : ""} with room for the swap block${swapNeed ? ` (${swapNeed.toFixed(2)} mm of straight, plus ${lmin.toFixed(2)} mm either side, clear of pads, other copper and via rows)` : ""}`,
-          "trunk",
-        )
-    }
-    // Every slot at the far end now carries the connection wired to it.
-    startOrder.forEach((k, li) => {
-      if (occ.get(k) !== swapEnds!.endOrder[li]) throw new Error(`guided-lanes: lane swaps left ${occ.get(k)} in ${swapEnds!.endOrder[li]}'s slot`)
-    })
-    const eStubs = built.map((x) => x.eStub)
-    const slotOfConn = new Map([...occ].map(([k, conn]) => [conn, startOrder.indexOf(k)]))
-    const allRowVias = [...rowVias.values()].flat()
-    built.forEach((x, li) => {
-      const core = cur.get(x.name)!
-      rowExtra[li]! += polylineLength(core) - polylineLength(x.core)
-      x.core = core
-      x.eStub = eStubs[slotOfConn.get(x.name)!]!
-      Object.assign(x.lane, swapEnds!.real.get(x.name)!)
-      // Layer changes in order along the lane: via rows and swap vias. A block before a row hands a lane
-      // another slot's tail, and with it that slot's row via, so row vias go by where they now lie.
-      const mine = allRowVias.filter((v) => core.some((q) => dist(q, v.at) < 1e-9))
-      const all = [...mine, ...swapVias.get(x.name)!]
-      const pos = (v: LayerChange) => core.findIndex((q) => dist(q, v.at) < 1e-9)
-      rowVias.set(x.name, all.sort((a, b) => pos(a) - pos(b)))
-    })
-    checkCores(built.map((x) => x.core))
-  }
+      : { swaps: [] as SwapReport[], trunkMoves: [] as { s: number; occ: Map<string, string> }[] }
 
   // Uncoupled lengths.
   const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
@@ -2227,9 +1985,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Delay (Phase 4 R, src/delay.ts): each segment's length at its layer's ps/mm, plus via barrels. Reported
   // whenever the stackup gives Dk; matched to (and tuned for) with `match: "delay"`.
-  if (cfg.match !== undefined && cfg.match !== "length" && cfg.match !== "delay") fail("UNKNOWN_BUNDLE", rb, `match is "length" or "delay", not ${JSON.stringify(cfg.match)}`)
+  if (cfg.match !== undefined && cfg.match !== "length" && cfg.match !== "delay") fail("CONFIG_INVALID", rb, `match is "length" or "delay", not ${JSON.stringify(cfg.match)}`)
   const matchDelay = cfg.match === "delay"
-  if (cfg.maxDelaySkew !== undefined && !matchDelay) fail("UNKNOWN_BUNDLE", rb, 'maxDelaySkew only applies with match: "delay"')
+  if (cfg.maxDelaySkew !== undefined && !matchDelay) fail("CONFIG_INVALID", rb, 'maxDelaySkew only applies with match: "delay"')
   if (matchDelay && !ctx.stackup)
     fail("NO_STACKUP_FOR_DELAY", rb, 'match: "delay" needs the board\'s stackup: a <board fabricatorPreset> (pass the circuit as the config\'s `circuit`), or the config\'s `stackup`')
   const dpmFn = ctx.delayPerMm ?? defaultDelayPerMm
@@ -2271,11 +2029,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       try {
         delayLimit = parseTime(cfg.maxDelaySkew, "maxDelaySkew")
       } catch (e) {
-        fail("UNKNOWN_BUNDLE", rb, (e as Error).message.replace(/^guided-lanes: /, ""))
+        fail("CONFIG_INVALID", rb, (e as Error).message.replace(/^guided-lanes: /, ""))
       }
-      if (!(delayLimit! >= 0)) fail("UNKNOWN_BUNDLE", rb, `maxDelaySkew must be zero or more, not ${cfg.maxDelaySkew}`)
+      if (!(delayLimit! >= 0)) fail("CONFIG_INVALID", rb, `maxDelaySkew must be zero or more, not ${cfg.maxDelaySkew}`)
     } else if (rb.skewLimit !== undefined) delayLimit = rb.skewLimit * dpm(rb.layer)
-    else fail("UNKNOWN_BUNDLE", rb, 'match: "delay" needs maxDelaySkew (a time such as "2ps"), or a maxLengthSkew to take it from')
+    else fail("CONFIG_INVALID", rb, 'match: "delay" needs maxDelaySkew (a time such as "2ps"), or a maxLengthSkew to take it from')
   }
   const delayBroken = (ds: number[] | undefined) => matchDelay && ds !== undefined && Math.max(...ds) - Math.min(...ds) > delayLimit! + 1e-8
 

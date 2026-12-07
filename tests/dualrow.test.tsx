@@ -105,7 +105,7 @@ describe("farRow: config", () => {
     expect(code(() => expandFarRows(srj, [row2Bundle({ viaToPad: 0.01 })]))).toBe("CONFIG_CONFLICT")
     expect(code(() => expandFarRows(srj, [row2Bundle({ viaDiameter: 0.1 })]))).toBe("CONFIG_CONFLICT")
     expect(code(() => expandFarRows(srj, [row2Bundle({ layer: "top" })]))).toBe("CONFIG_CONFLICT")
-    expect(code(() => expandFarRows(srj, [row2Bundle({ escape: "under" as any })]))).toBe("UNKNOWN_BUNDLE")
+    expect(code(() => expandFarRows(srj, [row2Bundle({ escape: "under" as any })]))).toBe("CONFIG_INVALID")
     expect(code(() => expandFarRows(srj, [{ ...row2Bundle(true), path: [{ x: 9, y: 0 }, { x: 12, y: 0 }] }]))).toBe("SEGMENT_TOO_SHORT")
   })
 
