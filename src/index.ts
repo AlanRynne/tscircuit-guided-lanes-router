@@ -1,4 +1,4 @@
-import { GuidedLanesSolver } from "./solver"
+import { GuidedLanesSolver, phaseOptions } from "./solver"
 import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
@@ -21,7 +21,8 @@ import { expandFarRows, finishFarRows } from "./dualrow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
-export { GuidedLanesSolver, matchGroups, matchGroupLine } from "./solver"
+export { GuidedLanesSolver, matchGroups, matchGroupLine, phaseOptions, type GuidedLanesSolverParams } from "./solver"
+export { traceLength, earlierLengths, routedLengths } from "./measure"
 export {
   routeBundle,
   planBundle,
@@ -111,7 +112,7 @@ export function solveGuidedLanes(
   const farRows = expandFarRows(srj, declared)
   const routedSrj = farRows.srj
   const bundles = farRows.bundles
-  const solver = new GuidedLanesSolver({ srj: routedSrj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
+  const solver = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
@@ -157,7 +158,8 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     const listeners: Record<string, Listener[]> = {}
     const emit = (event: string, payload: any) => (listeners[event] ?? []).forEach((cb) => cb(payload))
     let timer: ReturnType<typeof setTimeout> | undefined
-    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, unguided: config.unguided, relax: config.relax, pipeline: config.pipeline })
+    // Until the phase runs: an unsolved solver for the phase's data. Once it runs, the solver that routed it.
+    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, ...phaseOptions(config) })
     // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
     // A load failure only matters if something is handed on: it then lands in report.unguided.error.
     const autorouter: UnguidedRouter | undefined =
@@ -174,7 +176,8 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
         router.isRouting = true
         timer = setTimeout(() => {
           try {
-            const { traces } = solveGuidedLanes(srj, config, declarations, autorouter)
+            const { traces, solver: ran } = solveGuidedLanes(srj, config, declarations, autorouter)
+            router.solver = ran
             emit("progress", { type: "progress", steps: config.bundles.length, progress: 1, phase: "guided-lanes" })
             emit("complete", { type: "complete", traces })
           } catch (error) {
@@ -192,7 +195,9 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
         ;(listeners[event] ??= []).push(callback)
       },
       solveSync() {
-        return solveGuidedLanes(srj, config, declarations, autorouter).traces
+        const { traces, solver: ran } = solveGuidedLanes(srj, config, declarations, autorouter)
+        router.solver = ran
+        return traces
       },
     }
     return router

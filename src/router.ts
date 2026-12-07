@@ -79,7 +79,8 @@ export const MAX_UNCOUPLED_LADDER = [14, 20, 30]
 export const DEFAULT_CLEARANCE = DRC_DEFAULTS.traceToPad
 export const BUMP_MAX_DISTANCE_FROM_BEND = 15
 /** Length tscircuit's DRC adds for each via on a trace (@tscircuit/checks getPcbTraceLength), in mm. */
-export const DRC_VIA_LENGTH = 1.6
+import { DRC_VIA_LENGTH } from "./measure"
+export { DRC_VIA_LENGTH }
 /** Each bump adds 2h(√2 − 1) ≈ 0.83·h of length. */
 export const BUMP_GAIN = 2 * (Math.SQRT2 - 1)
 /** Aim this fraction inside the skew limit, never at it. */
