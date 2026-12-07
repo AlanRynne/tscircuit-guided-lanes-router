@@ -174,7 +174,10 @@ describe("length bounds and length matching, as tscircuit's DRC checks them", ()
     const len = solve(srj(), bus()).report.bundles[0]!.lanes.map((l) => l.length)
     expect(codeOf(() => solve(srj({}, { maxLength: Math.max(...len) + 0.01 }), bus()))).toBe("no error")
     expect(codeOf(() => solve(srj({}, { maxLength: Math.max(...len) - 0.01 }), bus()))).toBe("LENGTH_OUT_OF_BOUNDS")
-    expect(codeOf(() => solve(srj({}, { minLength: Math.min(...len) + 0.01 }), bus()))).toBe("LENGTH_OUT_OF_BOUNDS")
+    expect(codeOf(() => solve(srj({}, { minLength: Math.min(...len) + 0.01 }), bus({ tune: false })))).toBe("LENGTH_OUT_OF_BOUNDS")
+    // With tuning on, the inner lanes' stubs (pad pitch 1.27 mm, the outer lanes' jogs beside them) have no
+    // room for a meander: the error says so.
+    expect(() => solve(srj({}, { minLength: Math.min(...len) + 0.01 }), bus())).toThrow(/stub tuning couldn't fix lane c\d: no meander/)
   })
 
   test("a pair's bounds come from <GuidedPair> (target ± tolerance)", () => {
@@ -186,7 +189,14 @@ describe("length bounds and length matching, as tscircuit's DRC checks them", ()
       x.declare({ kind: "pair", name: "USB", ...extra })
       return x
     }
-    expect(codeOf(() => solve(p, pair, d({ targetLength: len + 5, lengthTolerance: 1 })))).toBe("LENGTH_OUT_OF_BOUNDS")
+    // Too short: stub tuning lengthens both lanes into the window; with tuning off it's an error.
+    expect(codeOf(() => solve(p, [{ ...pair[0]!, tune: false }], d({ targetLength: len + 5, lengthTolerance: 1 })))).toBe("LENGTH_OUT_OF_BOUNDS")
+    const tuned = solve(p, pair, d({ targetLength: len + 5, lengthTolerance: 1 })).report.bundles[0]!
+    for (const l of tuned.lanes) expect(Math.abs(l.length - (len + 5))).toBeLessThan(1)
+    expect(tuned.skew).toBeLessThanOrEqual(0.1 + 1e-8)
+    expect(tuned.tuning!.lanes.length).toBe(2)
+    // Too long can't be tuned: tuning only adds length.
+    expect(codeOf(() => solve(p, pair, d({ targetLength: len - 5, lengthTolerance: 1 })))).toBe("LENGTH_OUT_OF_BOUNDS")
     expect(codeOf(() => solve(p, pair, d({ targetLength: len, lengthTolerance: 1 })))).toBe("no error")
     expect(codeOf(() => solve(p, pair, d({ targetLength: len })))).toBe("CONFIG_CONFLICT")
   })

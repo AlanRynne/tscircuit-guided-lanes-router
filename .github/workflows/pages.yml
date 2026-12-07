@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # Only what the site is built from.
-    paths: ["src/**", "examples/**", "mixer/**", "tests/fixtures/**", "scripts/**", "site/**", "README.md", "docs/**", "package.json", "bun.lock", ".github/workflows/pages.yml"]
+    paths: ["src/**", "examples/**", "mixer/**", "tests/fixtures/**", "scripts/**", "site/**", "README.md", "docs/**", "bench/**", "package.json", "bun.lock", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

@@ -335,6 +335,31 @@ errorFixtures.push(
   },
 )
 
+/**
+ * T1, stub tuning: four test points tap a trunk into a 4-pin header. Each line's own stub (pad to trunk)
+ * differs, so the lanes as routed differ by 1.32 mm, over the bus's 0.5 mm maxLengthSkew. The short lanes
+ * gain a meander in their stubs (within maxUncoupled) and the bus lands at 0.25 mm skew. With `tune: false`
+ * the same board fails with SKEW_EXCEEDED.
+ */
+const T1_TAPS = [{ x: -16, y: 5 }, { x: -14, y: -6 }, { x: -11, y: 9 }, { x: -9, y: -11 }]
+/** Header pin for each test point, in the order the trunk delivers the lines. */
+const T1_PINS = [2, 3, 1, 4]
+export const tuneBoard = (o: { maxLengthSkew?: string } = {}) => (phase: ReactElement) => (
+  <board width="70mm" height="40mm">
+    {phase}
+    {T1_TAPS.map((t, i) => (
+      <chip key={i} name={`TP${i + 1}`} pcbX={t.x} pcbY={t.y} footprint={<footprint><smtpad shape="rect" width="1mm" height="1mm" pcbX={0} pcbY={0} portHints={["pin1"]} /></footprint>} />
+    ))}
+    <Pads name="J1" x={26} y={0} pads={[0, 1, 2, 3].map((k) => ({ x: 0, y: (1.5 - k) * 1.27, w: 1.5, h: 0.6 }))} />
+    {T1_TAPS.map((_, i) => <trace key={i} name={`T${i + 1}`} from={`.TP${i + 1} > .pin1`} to={`.J1 > .pin${T1_PINS[i]}`} routingPhaseIndex={1} />)}
+    <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.2mm" maxLengthSkew={o.maxLengthSkew ?? "0.5mm"} connections={laneNames("T", 4)} />
+  </board>
+)
+export const tuneBundles = (extra: Partial<BundleConfig> = {}): BundleConfig[] => [
+  { bus: "BUS", entry: "taps", path: [{ x: -22, y: 0 }, { x: 20, y: 0 }], maxUncoupled: "14mm", ...extra },
+]
+integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought within its maxLengthSkew", bundles: tuneBundles(), board: tuneBoard() })
+
 integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)

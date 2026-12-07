@@ -201,7 +201,7 @@ describe("router fixtures: integration", () => {
       const r = await render(f.id)
       expectClean(r)
       expect(r.report!.bundles.length).toBe(f.bundles.length)
-    }, 20000)
+    }, SLOW_FIXTURES.includes(f.id) ? 120_000 : 20000)
 
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")

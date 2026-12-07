@@ -200,7 +200,20 @@ export interface BundleConfig {
   pcbTraceGap?: Length
   maxLengthSkew?: Length
   maxUncoupledLength?: Length
+  /**
+   * Stub tuning (default on): when the lanes as routed break a length rule (maxLengthSkew, lengthMatchTo,
+   * min/max/target length), lengthen the short ones with meanders in their stubs, within maxUncoupled.
+   * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
+   */
+  tune?: boolean
 
+  /**
+   * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
+   * again on the relaxed guide, and keep that only if it routes cleanly and its total length and bends
+   * don't rise; otherwise back off towards stage 1's route, and in the end keep stage 1's. Overrides the
+   * phase's `relax`. Default off (see GuidedLanesConfig.relax).
+   */
+  relax?: RelaxConfig
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
@@ -227,6 +240,18 @@ export interface DeclaredRules {
   /** Pairs: the trace names (or port selectors) as written on the pair. */
   positiveConnection?: string
   negativeConnection?: string
+}
+
+/** `true` relaxes with the defaults; `false` (or unset) leaves stage 1's route as it is. */
+export type RelaxConfig = boolean | RelaxOptions
+
+export interface RelaxOptions {
+  /** How hard the relaxed guide is pulled back to the drawn one: 0 is free (taut), higher stays nearer. Default 0. */
+  guideStiffness?: number
+  /** "45" (default) snaps the relaxed guide back to 45° runs. "any-angle" keeps its angles; stage 1 refuses those until any-angle routing lands, so the bundle backs off to stage 1. */
+  geometry?: "45" | "any-angle"
+  /** Iteration cap for the relaxer. Default 200. */
+  maxIterations?: number
 }
 
 export interface TreeOptions {
@@ -296,6 +321,13 @@ export interface GuidedLanesConfig {
    * core runs its default router straight after its own fanout phase.
    */
   unguided?: "error" | "pass"
+  /** Relax every bundle's guide after stage 1 (see BundleConfig.relax); a bundle's own `relax` wins. Default off. */
+  relax?: RelaxConfig
+  /**
+   * The relaxer and tuner the relax pipeline runs (src/pipeline.ts). Defaults: the built-in ones. For
+   * experiments and tests; the relaxer's interface is `relaxTree`'s.
+   */
+  pipeline?: import("./pipeline").PipelineOptions
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
@@ -344,6 +376,18 @@ export interface BundleReport {
   /** Worst length difference between lanes at any vertex of the guide path (stubs excluded). */
   localSkew: number
   bumps: number
+  /**
+   * Stub tuning, when the lanes as routed broke a length rule (maxLengthSkew, lengthMatchTo, min/max/target
+   * length): `window` is the length range [lo, hi] in mm every lane had to land in, `lanes` the length each
+   * tuned lane gained in meanders on its stubs, and `shortfall` the lanes tuning couldn't bring into it, and why.
+   */
+  /**
+   * The skew each vertex of the guide path adds (mm), measured on the lanes, and the running total from the
+   * path start: a left turn makes the left lanes shorter, a right turn the right ones, so opposite bends cancel.
+   * Absent for trees and straight paths.
+   */
+  bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
+  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines. */
@@ -360,6 +404,26 @@ export interface BundleReport {
    * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
    */
   fit?: { slack?: number; at?: string; skipped?: string }
+  /** With `relax` on: what relaxing did (see RelaxReport). */
+  relax?: RelaxReport
+}
+
+export interface RelaxReport {
+  /** Total copper of all lines (as `totalLength`) from stage 1, and as kept. */
+  lengthBefore: number
+  lengthAfter: number
+  bendsBefore: number
+  bendsAfter: number
+  /** Relaxer iterations, summed over every attempt. */
+  iterations: number
+  /** Rechecks run on a relaxed guide (stage 1 again). */
+  rechecks: number
+  /** True when the first relaxed guide failed its recheck (or came out longer) and the pipeline backed off. */
+  backedOff: boolean
+  /** "relaxed": a relaxed guide routed and was kept; "stage1": stage 1's route was kept. */
+  kept: "relaxed" | "stage1"
+  /** Why stage 1's route was kept: nothing to relax, or why the last recheck failed. */
+  reason?: string
 }
 
 export interface BundleRules {
