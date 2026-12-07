@@ -30,6 +30,7 @@ export const BENCH_BOARDS = [
   "MATRIX-AUTO",
   "F1",
   "F2",
+  "FANOUT-QFN",
   "HANDOFF",
   "STAGGER-AUTO",
 ]

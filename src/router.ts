@@ -37,6 +37,7 @@ import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } 
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { diagnoseNoRoute } from "./diagnose"
+import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
 import { TREE_SEEDS, planTree, TreePlanError, type TreePlan, type TreeStart } from "./tree"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
 import { bendSkews, estimateLine } from "./skew"
@@ -499,7 +500,9 @@ function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBund
     ob ??= srj.obstacles.find((o) => o.connectedTo.includes(conn.name) && pointInShape(pos, obstacleShape(o), 1e-6))
     const layers = ob?.layers ?? [p.layer]
     const label = p.port_selector ?? portId ?? `${conn.name}[${k}]`
-    if (checkLayer && !layers.includes(rb.layer) && p.layer !== rb.layer)
+    // A fanout exit on another layer changes layer through a via (routeBundle), where the board has two layers.
+    const exitVia = entry === "fanout" && !p.pcb_port_id && rb.rules.layerCount >= 2
+    if (checkLayer && !exitVia && !layers.includes(rb.layer) && p.layer !== rb.layer)
       fail("LAYER_MISMATCH", rb, `${p.pcb_port_id ? "pad" : "fanout exit"} ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
     return { point: p, pos, shape: entry !== "fanout" && ob ? obstacleShape(ob) : undefined, layers, label }
   })
@@ -1354,6 +1357,39 @@ export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, 
   return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
 }
 
+/**
+ * Fanout exits too close for a via each, on a pitch too tight for a via on each lane: route the bundle on the
+ * exits' layer for a stretch of its first (or last) straight and change layer there through a via row, by
+ * adding a layer-change vertex to the guide. Tries a few distances from the path end; returns the first route,
+ * or the last refusal.
+ */
+function rowFromExits(ctx: RouteContext, cfg: BundleConfig, index: number, end: "start" | "end", exitLayer: string, bundleLayer: string): RoutedBundle | GuidedLanesError {
+  const gp = cfg.path as GuidedPt[]
+  const A = end === "start" ? gp[0]! : gp[gp.length - 1]!
+  const B = end === "start" ? gp[1]! : gp[gp.length - 2]!
+  const L = dist(A, B)
+  let last: GuidedLanesError = new GuidedLanesError("SEGMENT_TOO_SHORT", bundleLabel(cfg, index), `the guide's ${end} straight is ${L.toFixed(2)} mm, too short for a via row`, `${end} of the path`)
+  for (const D of [2, 3, 4, 6, 8, 12]) {
+    if (D > L - 1) break
+    const V = add(A, mul(dir(A, B), D))
+    const path: GuidedPt[] =
+      end === "start"
+        ? [{ x: A.x, y: A.y, layer: exitLayer }, { x: V.x, y: V.y, layer: bundleLayer }, ...gp.slice(1)]
+        : [...gp.slice(0, -1), { x: V.x, y: V.y, layer: exitLayer }, { x: A.x, y: A.y, layer: exitLayer }]
+    try {
+      const r = routeBundle(ctx, { ...cfg, ...(end === "start" ? { layer: exitLayer } : {}), path }, index)
+      r.report.warnings.push(
+        `fanout exits on ${exitLayer} sit too close for a via each and the pitch is too tight for one on each lane, so the bundle runs on ${exitLayer} for ${D} mm from its ${end} and changes layer through a via row there`,
+      )
+      return r
+    } catch (err) {
+      if (!(err instanceof GuidedLanesError)) throw err
+      last = err
+    }
+  }
+  return last
+}
+
 export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
@@ -1431,8 +1467,10 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         if (dist(x.pos, term.pos) > clusterRadius)
           fail("MULTI_DROP_NET", rb, `pad ${x.label} is ${dist(x.pos, term.pos).toFixed(2)} mm from the lane's end pad, not at either end`, x.label)
     if (splitEnds) {
-      if (!deferLayers) for (const pad of startPads) if (!onBundleLayer(pad)) layerMismatch(pad)
-      for (const pad of endPads) if (!onLayer(pad, endLayer)) layerMismatch(pad, endLayer)
+      // A fanout exit on another layer takes a via of its own (below), on boards with two layers.
+      const viaExit = (pad: Pad) => entry === "fanout" && isFanoutExit(pad) && rb.rules.layerCount >= 2
+      if (!deferLayers) for (const pad of startPads) if (!onBundleLayer(pad) && !viaExit(pad)) layerMismatch(pad)
+      for (const pad of endPads) if (!onLayer(pad, endLayer) && !viaExit(pad)) layerMismatch(pad, endLayer)
     }
     return { conn, startPads, endPads, start, end }
   })
@@ -1450,6 +1488,49 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Each pad's exit direction, checked before ordering: an ambiguous pad cluster has no meaningful order.
   const u0 = dir(path[0]!, path[1]!)
   const uN = dir(path[path.length - 1]!, path[path.length - 2]!)
+
+  // Fanout exits (src/fanout.ts): lanes keep the exits' order along the fanout's edge, and an exit on
+  // another layer than the bundle changes layer through a via of its own.
+  const exitVia = new Map<Pad, { layer: string; place: ExitViaPlace }>()
+  if (entry === "fanout")
+    for (const [end, u] of [["start", u0], ["end", uN]] as const) {
+      const group = lanes.map((l) => l[end]).filter(isFanoutExit)
+      if (!group.length) continue
+      if (group.length === lanes.length) {
+        const cross = crossingExits(srj.obstacles, group.map((g) => ({ key: g.label, pos: g.pos })), u)
+        if (cross)
+          fail("FANOUT_EXITS_CROSS", rb, `fanout exits ${cross[0]} and ${cross[1]} lie on both sides of the bundle's ${end} in an order that would cross: their order along the fanout's edge differs from their order across the bundle`, `${end} of the path`)
+      }
+      const here = end === "start" ? rb.layer : endLayer
+      const off = group.filter((g) => g.point.layer !== here)
+      if (!off.length) continue
+      const place = exitViaPlace(group.map((g) => g.pos), {
+        pad: rb.viaDiameter,
+        viaToVia: rb.rules.viaToVia,
+        viaToTrace: rb.rules.viaToTrace,
+        traceWidth: Math.max(w, ...(srj.traces ?? []).flatMap((t) => (t.connection_name && rb.connections.some((c) => c.name === t.connection_name) ? t.route.flatMap((r) => (r.route_type === "wire" ? [Number(r.width)] : [])) : []))),
+      })
+      if (place === "lane" && p - rb.viaDiameter / 2 - w / 2 < rb.rules.viaToTrace - 1e-9) {
+        // No room for a via on each lane at this pitch: when every exit at this end is on the other layer,
+        // the bundle stays on the exits' layer for a stretch and changes layer through a via row (src/viarow.ts),
+        // which fans the lanes out to fit the vias and back in to the exact pitch.
+        const viaLayer = String(off[0]!.point.layer)
+        const whole = off.length === lanes.length && off.every((g) => g.point.layer === viaLayer)
+        const viaRowed = whole && cfg.path && !taps ? rowFromExits(ctx, cfg, index, end, viaLayer, here) : undefined
+        if (viaRowed && "traces" in viaRowed) return viaRowed
+        fail(
+          "PITCH_TOO_SMALL",
+          rb,
+          `fanout exits on ${viaLayer} sit too close for a via each, and a ${rb.viaDiameter} mm via on a lane at pitch ${p.toFixed(3)} mm leaves ${(p - rb.viaDiameter / 2 - w / 2).toFixed(3)} mm to the next lane, under the ${rb.rules.viaToTrace} mm via clearance${viaRowed ? `; a via row near the ${end} didn't fit either (${viaRowed.message.replace(/\. Fix:.*$/, "")})` : ""}. Raise the pitch, give the guide a straight of room by the exits, or route the fanout on ${here} (fanoutRoutingLayers)`,
+          `${end} of the path`,
+        )
+      }
+      for (const g of off) exitVia.set(g, { layer: String(g.point.layer), place })
+      const back = fanoutLayerChanges(srj, lanes.filter((l) => off.includes(l[end])).map((l) => l.conn.name))
+      if (back.length)
+        rb.warnings.push(`${back.length} fanout trace(s) change layer inside the fanout region and their lanes change back at the exits (${back.length} extra via(s)); route the fanout on ${here} (fanoutRoutingLayers) to save them`)
+    }
+
   const exits = new Map<Pad, Pt>()
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
@@ -1812,16 +1893,32 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const rank = (x: (typeof items)[number]) => (Math.abs(x.qLat) < 1e-4 ? -Infinity : x.qLat > 0 ? x.side : -x.side)
       items.sort((a, b) => rank(a) - rank(b))
       const inner = Math.min(rb.clearance, p - w) - 1e-6
-      const done: Stub[] = []
-      const clears = (st: Stub) =>
-        done.every((o) => st.pts.every((q, k) => k === 0 || o.pts.every((r, m) => m === 0 || segSegDist(st.pts[k - 1]!, q, o.pts[m - 1]!, r) - w >= inner)))
+      // An exit on another layer has a via, on the exit or where its stub joins the lane (exitVia); a via spans
+      // both layers, so it keeps the via clearances from every other stub and via at this end.
+      const viaPad = rb.viaDiameter
+      const viaTrace = viaPad / 2 + w / 2 + rb.rules.viaToTrace - 1e-6
+      const viaVia = viaPad + rb.rules.viaToVia - 1e-6
+      const viaAt = (pad: Pad, st: Stub) => {
+        const v = exitVia.get(pad)
+        return v ? (v.place === "exit" ? st.pts[0]! : st.pts[st.pts.length - 1]!) : undefined
+      }
+      const nearVia = (pts: Pt[], v: Pt) => pts.some((r, m) => m > 0 && segSegDist(v, v, pts[m - 1]!, r) < viaTrace)
+      const done: { st: Stub; via?: Pt }[] = []
+      const clears = (st: Stub, via?: Pt) =>
+        done.every(
+          (o) =>
+            st.pts.every((q, k) => k === 0 || o.st.pts.every((r, m) => m === 0 || segSegDist(st.pts[k - 1]!, q, o.st.pts[m - 1]!, r) - w >= inner)) &&
+            !(via && nearVia(o.st.pts, via)) &&
+            !(o.via && nearVia(st.pts, o.via)) &&
+            !(via && o.via && dist(via, o.via) < viaVia),
+        )
       for (const x of items) {
         const at = `${which} stub of ${x.name} (${x.pad.label})`
         const e = exits.get(x.pad)!
         let st = buildStub(x.pad.pos, e, x.S, u, lmin, rb, at)
-        for (let a = lmin + 0.05; !clears(st) && a <= lmin + 8; a += 0.05) st = buildStub(x.pad.pos, e, x.S, u, a, rb, at)
+        for (let a = lmin + 0.05; !clears(st, viaAt(x.pad, st)) && a <= lmin + 8; a += 0.05) st = buildStub(x.pad.pos, e, x.S, u, a, rb, at)
         exitStubs.set(x.pad, st)
-        done.push(st)
+        done.push({ st, via: viaAt(x.pad, st) })
       }
     }
   const built = ordered.flatMap((lane, li) => {
@@ -1957,7 +2054,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     // A via is a vertex of its own: the run to it and the run from it are on different layers.
     const lanesPts = rawPts.map((pts, li) => {
       const m = bs[li]!.tap?.vias.length ?? 0
-      return [...pts.slice(0, m), ...cleanKeeping(pts.slice(m), (rowVias.get(bs[li]!.name) ?? []).map((v) => v.at))]
+      return [...pts.slice(0, m), ...cleanKeeping(pts.slice(m), layerVias(bs[li]!).map((v) => v.at))]
     })
 
     // Final segment-length check (skip segments that lie inside the lane's own pads).
@@ -1987,8 +2084,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const nS = x.sStub.pts.length
       const nE = x.eStub.pts.length
       let s0 = 0
-      const rv = rowVias.get(x.name) ?? []
-      let cur = rb.layer
+      const rv = layerVias(x)
+      let cur = exitVia.get(x.lane.start)?.layer ?? rb.layer
       let vi = 0
       for (let s = 0; s < pts.length - 1; s++) {
         const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
@@ -2000,10 +2097,10 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       for (const v of x.tap?.vias ?? [])
         for (const layer of ["top", "bottom"])
           copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
-      // A row's via is a through via: copper on every layer.
+      // A row's via (and a fanout exit's) is a through via: copper on every layer.
       for (const v of rv)
         for (const layer of copperLayers(srj.layerCount))
-          copper.push({ a: v.at, b: v.at, width: rb.viaDiameter, layer, connection: x.name, bundle: rb.label, role: "via", viaRow: true })
+          copper.push({ a: v.at, b: v.at, width: rb.viaDiameter, layer, connection: x.name, bundle: rb.label, role: "via", ...(v.exit ? {} : { viaRow: true }) })
       for (const [group, term, layer] of [[x.lane.startPads, x.lane.start, rb.layer], [x.lane.endPads, x.lane.end, endLayer]] as const)
         for (const extra of group)
           if (extra !== term) {
@@ -2015,6 +2112,20 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     // Step 8: clearance.
     checkClearance(ctx, rb, copper, ordered, !!free)
     return { lanesPts, copper, extraTraces }
+  }
+  /**
+   * A lane's layer changes in order from its start: a fanout exit's via at the start (on the exit, or where its
+   * stub joins the lane), the via rows, and a fanout exit's via at the far end. Tap vias are kept apart.
+   */
+  function layerVias(x: Built): (LayerChange & { exit?: true })[] {
+    const sv = exitVia.get(x.lane.start)
+    const ev = exitVia.get(x.lane.end)
+    const end = (st: Stub, v: { place: ExitViaPlace }) => (v.place === "exit" ? st.pts[0]! : st.pts[st.pts.length - 1]!)
+    return [
+      ...(sv ? [{ at: end(x.sStub, sv), index: -1, from: sv.layer, to: rb.layer, exit: true as const }] : []),
+      ...(rowVias.get(x.name) ?? []),
+      ...(ev ? [{ at: end(x.eStub, ev), index: -1, from: endLayer, to: ev.layer, exit: true as const }] : []),
+    ]
   }
   let { lanesPts, copper, extraTraces } = assemble(built)
 
@@ -2138,7 +2249,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : rb.layer)
     return [
       ...(tap?.vias ?? []).map((v, i) => ({ at: v, from: layerAt(i), to: layerAt(i + 1), d: tap!.viaD, hole: tap!.viaHole })),
-      ...(rowVias.get(x.name) ?? []).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
+      ...layerVias(x).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
     ]
   })
   lanesPts.forEach((pts, li) => {
@@ -2152,7 +2263,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       let vi = 0
       pts.forEach((q, i) => {
         const v = vias[vi]
-        if (i > 0 && v && dist(q, v.at) < 1e-9) {
+        if (v && dist(q, v.at) < 1e-9 && (i > 0 || (built[li]!.tap?.vias.length ?? 0) === 0)) {
           route.push(
             { route_type: "wire", x: q.x, y: q.y, width: w, layer: v.from },
             { route_type: "via", x: q.x, y: q.y, from_layer: v.from, to_layer: v.to, via_diameter: v.d, via_hole_diameter: v.hole },
@@ -2466,7 +2577,9 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
         continue
       }
       const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
-      if (gap < inner)
+      // A via of this bundle (a fanout exit's layer change) keeps the via rules from the other lanes.
+      const need = c.role === "via" && o.role === "via" ? rb.rules.viaToVia - 1e-6 : c.role === "via" || o.role === "via" ? Math.min(inner, rb.rules.viaToTrace - 1e-6) : inner
+      if (gap < need)
         ownHits.push({ i, k, report: () => flag(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c)) })
       else if (c.viaRow || o.viaRow) {
         // A via row's vias keep the board's via rules from the row's other vias and lanes.
