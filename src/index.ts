@@ -20,7 +20,7 @@ import { addViaLengths } from "./viarow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
-export { GuidedLanesSolver } from "./solver"
+export { GuidedLanesSolver, matchGroups, matchGroupLine } from "./solver"
 export {
   routeBundle,
   planBundle,
@@ -54,7 +54,8 @@ export { negotiate, canonicalOrder, bundleCost, shoveAwayFromCopper, shiftStraig
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
-export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { checkFit, checkZoneFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { planZone, planZones, zoneStraights, spliceZone, zoneToWorld, meanderGeometry, minMeanderGain, type ZoneInput, type ZoneLaneIn, type ZonePlan, type ZoneLanePlan, type ZoneStraight } from "./meander"
 export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { defaultDelayPerMm, standInDelayPerMm, viaDelay, laneDelay, parseTime, PS_PER_MM_VACUUM, type DelayPerMmFn } from "./delay"
@@ -104,7 +105,7 @@ export function solveGuidedLanes(
   const stackup = resolveStackup(srj, config)
   // Impedance targets solve their widths from the stackup (src/impedance.ts).
   const bundles = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate })
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")

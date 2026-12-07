@@ -8,6 +8,8 @@ import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
 import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
+import { guardFixtures } from "./guard"
+import { tuningFixtures, tzNoZoneFixture } from "./tuning"
 import { singleFixtures } from "./single"
 import { negotiateFixtures } from "./negotiate"
 import { relaxFixtures } from "./relax"
@@ -430,4 +432,7 @@ integrationFixtures.push(crossFixture)
 integrationFixtures.push(...impedanceFixtures)
 errorFixtures.push(...impedanceErrorFixtures)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...relaxFixtures]
+integrationFixtures.push(...tuningFixtures)
+errorFixtures.push(tzNoZoneFixture)
+
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures]

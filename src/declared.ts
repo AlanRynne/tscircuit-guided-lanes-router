@@ -17,7 +17,7 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
     return pairIndexByName.get(name)
   }
   let traceNames: Map<string, string> | undefined
-  return config.bundles.map((b) => {
+  return withGuardNets(config, config.bundles.map((b) => {
     if (b.trace !== undefined) {
       // A <trace name> is only in the circuit; the routing data names the connection by its trace id.
       if (b.traceConnection !== undefined || !config.circuit || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b
@@ -43,6 +43,23 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
           ? [...declarations.pairs.values()][0]
           : undefined
     return declared && !out.declared ? { ...out, declared } : out
+  }))
+}
+
+/**
+ * Guard lanes name their net as the designer does ("GND"); the routing data only carries net ids. With the
+ * circuit in the config, a bundle's guard net name becomes its id (`guardNetId`).
+ */
+function withGuardNets(config: GuidedLanesConfig, bundles: BundleConfig[]): BundleConfig[] {
+  if (!config.circuit || !bundles.some((b) => typeof b.guardLanes === "object" && b.guardLanes && !b.guardNetId)) return bundles
+  const nets = new Map<string, string>()
+  for (const e of circuitJsonOf(config.circuit) as any[]) if (e?.type === "source_net" && e.name) nets.set(e.name, e.source_net_id)
+  return bundles.map((b) => {
+    const net = typeof b.guardLanes === "object" ? b.guardLanes?.net : undefined
+    const id = net !== undefined ? nets.get(net) : undefined
+    // A name the circuit doesn't know (and that isn't an id the routing data uses) is an error in guardNetId.
+    if (net === undefined || b.guardNetId !== undefined || net.startsWith("source_net_")) return b
+    return { ...b, guardNetId: id ?? "" }
   })
 }
 

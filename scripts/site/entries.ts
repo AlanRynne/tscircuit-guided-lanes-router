@@ -1,5 +1,6 @@
 import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../../examples/fixtures"
 import { layerFixtures } from "../../examples/layers"
+import { guardFixtures } from "../../examples/guard"
 import { singleFixtures } from "../../examples/single"
 import { delayFixtures } from "../../examples/delay"
 import { phase4Fixtures } from "../../examples/phase4"
@@ -107,6 +108,7 @@ export const mixerEntries: Entry[] = [
 
 const isSplit = (f: { id: string }) => f.id.startsWith("SPLIT")
 const isCross = (f: { id: string }) => f.id.startsWith("CROSS")
+const isZone = (f: { id: string }) => f.id.startsWith("TZ")
 const isImp = (f: { id: string }) => f.id.startsWith("IMP")
 
 /**
@@ -125,16 +127,18 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   },
   { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
   { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },
-  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region (on either layer: an exit on the other layer takes a via), and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures.filter((f) => !isSplit(f) && !isCross(f) && !isImp(f)), { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
+  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region (on either layer: an exit on the other layer takes a via), and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures.filter((f) => !isSplit(f) && !isCross(f) && !isImp(f) && !isZone(f)), { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
   { name: "Layers (L)", blurb: "Buses and pairs that change layer part way along the guide: every lane drops through its own via, in one row, or staggered rows that fan out and back in at exact pitch when the pitch is tighter than a via.", entries: fixtureEntries("Layers (L)", layerFixtures) },
   { name: "Delay (DL)", blurb: "Matching by propagation delay instead of planar length: a lane on an inner layer (stripline) is slower than one on top (microstrip), so lanes that take their bends on different layers are tuned until their delays agree.", entries: fixtureEntries("Delay (DL)", delayFixtures) },
   { name: "Layers: crossing buses (CROSS)", blurb: "The Phase 3 gate board: two 16-line buses that must cross on a 2-layer board. Bus V's guide drops to the bottom layer before bus H and comes back up after it: one via row per layer change, pitch exact on both layers.", entries: fixtureEntries("Layers: crossing buses (CROSS)", integrationFixtures.filter(isCross)) },
   { name: "Layers: split buses (SPLIT)", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", entries: fixtureEntries("Layers: split buses (SPLIT)", [...integrationFixtures, ...errorFixtures].filter(isSplit).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Guard lanes (GUARD)", blurb: "GND guard lanes inside a bus at its pitch, routed pad to pad on the connectors' GND pins, with stitching vias into an unbroken GND pour on the bottom; and a bus over a notch in that plane, which the reference-plane check reports.", entries: fixtureEntries("Guard lanes (GUARD)", guardFixtures) },
   { name: "Single nets and power nets (S, PWR)", blurb: "A bundle of one line along a guide: a clock bent round a part and relaxed, a reset tapped onto a trunk by the search planner, and a ground net joined pad to pad at its own 0.4 mm trace width (tree.mergeNets).", entries: fixtureEntries("Single nets and power nets (S, PWR)", singleFixtures) },
   { name: "Impedance (IMP)", blurb: "Width from the stackup: a 50 Ω bus and a 90 Ω pair on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. The bus runs top → inner1 → top and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout. A <bus> width that misses the target is refused.", entries: fixtureEntries("Impedance (IMP)", [...integrationFixtures, ...errorFixtures].filter(isImp).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Length tuning: zones (TZ)", blurb: "Skew no stub can absorb, taken by a tuning zone on a straight of the guide: the bus fans out to a wider pitch, the short lanes meander, and the bus closes back to its exact pitch. Each board shows its match groups pass or fail.", entries: fixtureEntries("Length tuning: zones (TZ)", [...integrationFixtures, ...errorFixtures].filter(isZone).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
-  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f))) },
+  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
 ]
 
 /** The realistic boards the gallery opens with. p7 is a mixer board (mixer.html has its notes). */
@@ -151,11 +155,12 @@ const gallery: { name: string; blurb: string; keys: string[] }[] = [
   { name: "Differential pairs", blurb: "Pairs with a skew limit: bumps on the shorter trace after a bend, and after an arc corner.", keys: ["D3", "D7"] },
   { name: "Trees and planners", blurb: "Lines collected along the way (entry: \"taps\") into a hand-sketched tree used as drawn, and a tree the search planner finds, columns dropping to the other layer (vias: \"auto\"). The guides planner has its own page: Mixer boards.", keys: ["DIRECT-SKETCH", "MATRIX-AUTO"] },
   { name: "Relaxing the guide", blurb: "Relaxing is on by default: after a clean first route the guide is pulled taut and rerouted, and the result is kept only if it routes cleanly with less copper and no more bends. The same quickly drawn guide, with relax: false and with relaxing on.", keys: ["RELAX-OFF", "RELAX-ON"] },
-  { name: "Length tuning", blurb: "Lanes brought within their length rules: meanders in the stubs of a tapped bus.", keys: ["T1"] },
+  { name: "Length tuning", blurb: "Lanes brought within their length rules: meanders in the stubs of a tapped bus, and a tuning zone on a straight of the guide that takes a skew no stub can absorb, here matching an 8-line bus to a strobe pair that goes around a hole. Each board shows its match groups pass or fail.", keys: ["T1", "TZ3"] },
   { name: "Delay matching", blurb: "Matching by propagation delay instead of planar length: a lane on an inner layer (stripline) is slower than one on top (microstrip), so lanes that take their bends on different layers are tuned until their delays agree.", keys: ["DL1"] },
   { name: "Layers and fanout", blurb: "Changing layer along a guide: staggered via rows that fan out and back in at exact pitch, a pair through a via row with gap and skew kept, and a bus leaving a <fanout> region's exits through a fanned via row.", keys: ["L2", "L3", "F5"] },
   { name: "Split buses", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", keys: ["SPLIT1"] },
   { name: "Impedance", blurb: "Width from the stackup: a 50 Ω bus on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. It runs top → inner1 → top, and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout.", keys: ["IMP1"] },
+  { name: "Guard lanes", blurb: "GND guard lanes inside a bus at its pitch (a connector pinout G S S S S G S S S S G), routed pad to pad on the GND pins and stitched into an unbroken GND pour on the bottom; and a bus over a notch in that plane, which the reference-plane check reports.", keys: ["GUARD2", "GUARD3"] },
   { name: "Single nets and power nets", blurb: "A bundle of one line along a guide: a clock bent round a part, and a ground net joined pad to pad at its own 0.4 mm trace width (tree.mergeNets).", keys: ["S1", "PWR1"] },
   { name: "Bundles that meet, and the rest of the board", blurb: "Two buses that turn one corner route the same in either order (negotiation), and nets in no bundle handed to the default router (unguided: \"pass\").", keys: ["NEG2", "HANDOFF"] },
   { name: "Board rules", blurb: "tscircuit's board rules read from the board, a chamfered outline, and the <GuidedBus> and <GuidedPair> components.", keys: ["R1"] },
@@ -171,7 +176,7 @@ export const DEFAULT_RENDER_ALSO = [
   "p1", "p6", "p7-two-gaps",
   "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO",
   "MATRIX", "MATRIX-TR", "MATRIX-GAP", "MATRIX-SKETCH",
-  "F1", "F2", "G1", "G13",
+  "F1", "F2", "G1", "G13", "TZ1",
 ]
 
 const catalogEntries = catalogGroups.flatMap((g) => g.entries)
