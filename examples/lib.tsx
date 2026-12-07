@@ -8,6 +8,8 @@ export interface Fixture {
   bundles: BundleConfig[]
   /** Phase options besides the bundles (`unguided: "pass"`). */
   options?: Omit<GuidedLanesConfig, "bundles">
+  /** Pass the rendered circuit as the config's `circuit`, so the router reads tscircuit's stackup (`fabricatorPreset`) and pair names. */
+  withCircuit?: boolean
   /** `phase` is the guidedLanes() phase, for a board's <GuidedBus>/<GuidedPair>; absent when another router renders the board. */
   board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement
 }

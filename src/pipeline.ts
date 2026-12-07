@@ -54,7 +54,7 @@ export interface PipelineOptions {
   tune?: TuneStep
   /** Places split bundles' via rows (src/split.ts). Default `placeViaRow` (src/viarow.ts). */
   viaRow?: import("./split").ViaRowFn
-  /** Delay per mm of trace on a layer (ps/mm), for delay matching and lane delays. Default: src/delay.ts's stand-in until the impedance solver (Phase 4 O) supplies one. */
+  /** Delay per mm of trace on a layer (ps/mm), for delay matching and lane delays. Default: the impedance solver's (src/impedance.ts), at the lane's width on each layer. */
   delayPerMm?: import("./delay").DelayPerMmFn
 }
 

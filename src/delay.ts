@@ -3,9 +3,9 @@
  * on an outer layer (microstrip, part air) is faster than one buried between planes (stripline). A lane's
  * delay is the sum over its segments of length × delayPerMm(layer), plus each via barrel's delay.
  *
- * `delayPerMm` is injected (RouteContext / PipelineOptions), so the router codes against the impedance
- * solver's interface (src/impedance.ts, Phase 4 O: ps/mm from the effective Dk) before it lands. Until then
- * `standInDelayPerMm` estimates it from the stackup alone, with no trace width:
+ * `delayPerMm` is injected (RouteContext / PipelineOptions). The default, `defaultDelayPerMm`, is the impedance
+ * solver's (src/impedance.ts: √εeff / c, a microstrip's εeff at the lane's width on that layer). The
+ * width-free `standInDelayPerMm` is kept as a cross-check and for callers without a width:
  *
  * - inner layer (stripline): t = √εr / c, εr the thickness-weighted Dk of the dielectric above and below.
  *   Exact for a homogeneous stripline whatever the width.
@@ -16,6 +16,7 @@
  * c is the speed of light: 1 / c = 3.33564 ps/mm.
  */
 import { GuidedLanesError } from "./errors"
+import { delayPerMm as impedanceDelayPerMm } from "./impedance"
 import { dielectricAround, stackupCopper, type Stackup } from "./stackup"
 
 /** ps per mm in vacuum (1 / c). */
@@ -41,6 +42,15 @@ export const standInDelayPerMm: DelayPerMmFn = (layer, stackup) => {
   }
   if (sides.length === 1) return PS_PER_MM_VACUUM * Math.sqrt(0.475 * sides[0]!.relativePermittivity! + 0.67)
   return noDk(`copper ${layer} has no dielectric next to it`)
+}
+
+/**
+ * The router's default: src/impedance.ts's width-aware `delayPerMm`. A stackup without Dk next to the layer
+ * is NO_STACKUP_FOR_DELAY (checked first, so the message names delay, not impedance).
+ */
+export const defaultDelayPerMm: DelayPerMmFn = (layer, stackup, width) => {
+  standInDelayPerMm(layer, stackup)
+  return impedanceDelayPerMm(layer, stackup, width)
 }
 
 /**
