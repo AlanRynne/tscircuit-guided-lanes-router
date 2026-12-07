@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { DRC_VIA_LENGTH, earlierLengths, GuidedLanesSolver, phaseOptions, routedLengths, traceLength } from "../src"
+import { DRC_VIA_LENGTH, earlierLengths, GuidedLanesSolver, matchGroups, phaseOptions, routedLengths, traceLength } from "../src"
 import type { SimpleRouteJsonInput, SrjTrace } from "../src"
 
 const wire = (x: number, y: number) => ({ route_type: "wire", x, y, width: 0.15, layer: "top" })
@@ -59,5 +59,17 @@ describe("phase options", () => {
     expect(s.stackup).toBe(stackup)
     const [params] = s.getConstructorParams() as any[]
     expect(params).toMatchObject({ unguided: "pass", checkFit: false, relax: false, negotiate: false, stackup })
+  })
+})
+
+describe("match groups", () => {
+  test("a bus that changes layer reports lengths as the DRC measures them, vias included", () => {
+    const lane = (connection: string, length: number, vias: number) => ({ connection, length, vias: Array.from({ length: vias }, () => ({ at: { x: 0, y: 0 }, from: "top", to: "bottom" })) }) as any
+    // Planar lengths equal; one lane changes layer twice, so the DRC sees it 3.2 mm longer.
+    const bundle = { bundle: "DATA", kind: "bus", lanes: [lane("d0", 10, 0), lane("d1", 10, 2)], lengthRules: { maxLengthSkew: 0.5 } } as any
+    const [g] = matchGroups(srj([]), [bundle])
+    expect(g!.members.find((m) => m.connection === "d1")!.length).toBeCloseTo(10 + 2 * DRC_VIA_LENGTH, 12)
+    expect(g!.spread).toBeCloseTo(2 * DRC_VIA_LENGTH, 12)
+    expect(g!.pass).toBe(false)
   })
 })

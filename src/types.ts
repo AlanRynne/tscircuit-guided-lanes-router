@@ -849,7 +849,7 @@ export interface MatchGroupReport {
   /** The bundle the group belongs to. */
   bundle: string
   kind: BundleReport["kind"]
-  /** Every connection in the group, with its length (mm); lengthMatchTo connections not routed yet are in `unmeasured`. */
+  /** Every connection in the group, with its length as tscircuit's DRC measures it (mm, each via counting DRC_VIA_LENGTH); lengthMatchTo connections not routed yet are in `unmeasured`. */
   members: { connection: string; length: number }[]
   unmeasured?: string[]
   /** Length bounds each member must meet (min/max length, or targetLength ± lengthTolerance). */

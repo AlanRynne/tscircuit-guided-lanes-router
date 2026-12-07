@@ -291,10 +291,11 @@ export class GuidedLanesSolver extends BaseSolver {
 
 /**
  * Every bundle with a length rule as a match group: its lanes and its lengthMatchTo connections, their lengths
- * (pad to pad, planar, as tscircuit's DRC measures), the rule and whether the group meets it.
+ * (pad to pad, as tscircuit's DRC measures: planar, plus DRC_VIA_LENGTH per via), the rule and whether the group
+ * meets it.
  */
 export function matchGroups(srj: SimpleRouteJsonInput, bundles: BundleReport[]): MatchGroupReport[] {
-  const lengths = routedLengths(srj, bundles)
+  const lengths = routedLengths(srj, bundles, true)
   const out: MatchGroupReport[] = []
   for (const b of bundles) {
     const r = b.lengthRules
