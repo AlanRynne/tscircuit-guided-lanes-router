@@ -124,7 +124,7 @@ export const PLAIN_ORDER = [
  * The order the planner would pick with free pins (`suggestPinOrder`, run on DIRECT-AUTO): wiring U1
  * this way gives the cheapest tree. Regenerate with `bun run pin-order DIRECT-AUTO`.
  */
-export const SUGGESTED_ORDER = ["K8", "K12", "K11", "K7", "K16", "K15", "K6", "K10", "K14", "K5", "K9", "K13", "K1", "K2", "K3", "K4"]
+export const SUGGESTED_ORDER = ["K8", "K12", "K16", "K7", "K11", "K15", "K6", "K10", "K14", "K5", "K9", "K13", "K1", "K2", "K3", "K4"]
 
 function autoFixture(id: string, title: string, order: string[]): Fixture {
   const signals = order.map((n, i) => <trace key={n} name={`L_${n}`} from={`.SW${n.slice(1)} > .pin1`} to={`.U1 > .pin${i + 1}`} routingPhaseIndex={1} />)

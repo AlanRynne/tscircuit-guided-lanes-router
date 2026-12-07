@@ -140,7 +140,7 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" 
   {
     id: "pins",
     title: "Fixed vs free pins, and suggestPinOrder",
-    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix shows what fixed pins cost: the two trees differ only in the first column.`,
+    text: `By default (<code>pins: "fixed"</code>) the end pads' order is the circuit's and the tree must deliver it. If it can't, the lines would cross, and you get <code>LANE_ORDER_MISMATCH</code> with the wiring that would work, pin by pin. When you choose the pinout (a header, an MCU's GPIOs), ask for it up front: <code>suggestPinOrder</code> renders your board once, plans with free pins and returns which connection to wire to each pin. Below, a keypad (<code>examples/keypad.tsx</code>): wired SW1…SW8 in plain order it is refused; wired as suggested it routes. Further down, the 4 × 4 key matrix wired in a plain order and as suggested: the planner finds the same tree for both, so there the fixed pins cost nothing.`,
     snippet: `import { guidedLanes, suggestPinOrder } from "guided-lanes"
 
 // 1. Ask for the order the tree delivers (your board, with its guidedLanes() phase).

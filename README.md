@@ -355,7 +355,7 @@ The report's `tree` field gives the trunk and branches found. A pad that can't r
 
 The planner finds a climb beside each switch column that collects that column's rows, and row 1 drops straight into the trunk.
 
-`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. The two trees differ only in the first column; that difference is what the fixed pins cost.
+`DIRECT-AUTO-SUGGESTED` wires U1 in the order `pin-order` suggests instead. Since the planner tries several starting orders, it finds the same tree for both wirings (1666 mm of copper, 88 bends): here the plain order costs nothing. With a single build it didn't (the plain order's tree was 1694 mm).
 
 **45° runs.** `tree: { runs: "45" }` lets runs go diagonally. Runs turn by 45° or 90° (never sharper), and a run may merge into another at 45° heading on with it, as well as square. Pad exits and taps stay square, and diagonal runs keep away from pads (a diagonal band over a pad would leave it no square tap). A diagonal step must not cross the tree or another line's exit between grid nodes. If a starting order finds no tree with diagonals, that order is planned square. It pays on staggered layouts, where square runs climb in steps: on `STAGGER-AUTO` (`examples/stagger.tsx`, one half of a column-staggered split keyboard, each column ¼ key above the last) total copper drops from 1524 mm to 1376 mm, bends from 154 to 122 and the worst detour from 3.25 to 1.41, against the same board planned square (`STAGGER-SQUARE`). On the square key grids (`DIRECT-AUTO`, `MATRIX-AUTO`) it finds the same trees and takes two to three times as long, so `"square"` stays the default.
 
