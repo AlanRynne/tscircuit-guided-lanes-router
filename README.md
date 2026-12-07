@@ -126,7 +126,7 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
 8. **Via rows.** Where the path changes layer, every lane drops through its own via ([Changing layer](#changing-layer-via-rows)).
-9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads.
+9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
 10. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
 11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`), and each lane's vias and each via row (`vias`, `viaRows`).
 
@@ -502,6 +502,8 @@ bun run bench        # the benchmark: every board against tscircuit's default ro
 ### Benchmark
 
 `bun run bench` renders the same boards as the site (cached in `site/.cache`, so a second run is quick), measures the benchmark boards (mixer p1–p7, the DIRECT and MATRIX keyboards, F1, F2 and the hand-off board) against tscircuit's default router, and prints each phase's gate: completion, DRC, length ratio to the default router, worst-line detour, bends and runtime. It writes `bench/latest.json`; `--baseline` also writes [`bench/baseline.json`](bench/baseline.json), the committed baseline with the tscircuit versions it was measured on, and `--gate <phase>` exits 1 unless that phase's gate passes. The nightly run uses `--gate 1`; the site's Benchmark page shows the latest numbers next to the baseline.
+
+Gate 3 (Layers) adds the crossing-buses board [`examples/cross.tsx`](examples/cross.tsx) (`CROSS-2L`): two 16-line buses cross on a 2-layer board, and bus V's guide names a layer on two vertices (`{ x, y, layer: "bottom" }` before bus H, `layer: "top"` after it), so it drops under bus H through one via row and comes back up through another. `--gate 3` passes when every benchmark board and `CROSS-2L` complete with DRC 0 and no bundle places more via rows than its guide has layer changes. The table shows each board's vias and, where a bundle changes layer, via rows over layer changes. `CROSS-2L` joins the benchmark list and the site once via rows land; until then gate 3 reports it as having no result.
 
 CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 

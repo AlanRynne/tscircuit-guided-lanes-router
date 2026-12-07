@@ -32,6 +32,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength, parseSpacing } from "./units"
+import { LayerIndex, obstacleIndex, obstacleShapeOf, segBox, traceIndex, type TraceSeg } from "./spatial"
 import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
@@ -190,13 +191,7 @@ const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, 
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 
-export const obstacleShape = (o: SrjObstacle): RectShape => ({
-  center: o.center,
-  width: o.width,
-  height: o.height,
-  rotation: o.ccwRotationDegrees ?? 0,
-  circle: o.shape === "circle",
-})
+export const obstacleShape = obstacleShapeOf
 
 const padHalfExtent = (pad: Pad, e: Pt) => {
   if (!pad.shape) return 0
@@ -2347,79 +2342,117 @@ export function netMatcher(srj: SimpleRouteJsonInput) {
   return (x: string, y: string) => x === y || find(x) === find(y)
 }
 
+/**
+ * Stage 1's clearance check: every violation, in the order an all-pairs walk finds them (board edge; then
+ * by obstacle, then by copper segment; earlier copper; then this bundle's segments pairwise). The first is
+ * thrown with the rest in `also`, as SEGMENT_TOO_SHORT does. Candidates come from spatial indexes
+ * (src/spatial.ts); each is then measured exactly as before.
+ */
 function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false) {
+  const found = clearanceViolations(ctx, rb, copper, lanes, freeEnds)
+  if (found.length) throw Object.assign(found[0]!, { also: found })
+}
+
+/** Every clearance violation of a bundle's copper (see checkClearance), first first; empty when it's clear. */
+export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false): GuidedLanesError[] {
   const { srj } = ctx
   const endPorts = new Set(lanes.flatMap((l) => l.endPads.map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const holeClear = rb.rules.traceToHole
   const where = (c: CopperSeg) => `${c.role} of ${c.connection} near ${fmt(c.a)}–${fmt(c.b)}`
   const sameNet = netMatcher(srj)
+  const out: GuidedLanesError[] = []
+  const flag = (code: GuidedLanesErrorCode, detail: string, at: string, extra?: Pick<GuidedLanesError, "refusal">) =>
+    out.push(Object.assign(new GuidedLanesError(code, rb.label, detail, at), extra))
+  /** Violations found out of order, sorted by their place in the all-pairs walk before they're flagged. */
+  const inOrder = (hits: { i: number; k: number; report: () => void }[]) => {
+    hits.sort((x, y) => x.i - y.i || x.k - y.k)
+    for (const h of hits) h.report()
+  }
   // The board edge: copper keeps the board's edge clearance inside its outline, as the DRC measures it.
   const { outline, boardEdge } = rb.rules
   for (const c of copper) {
     const d = edgeClearance(c.a, c.b, c.width, outline)
     if (d < boardEdge - 1e-6)
-      fail("OBSTACLE_COLLISION", rb, d < 0 ? `copper leaves the board near ${fmt(c.a)}` : `copper comes within ${d.toFixed(3)} mm of the board edge; needs ${boardEdge} mm`, where(c))
+      flag("OBSTACLE_COLLISION", d < 0 ? `copper leaves the board near ${fmt(c.a)}` : `copper comes within ${d.toFixed(3)} mm of the board edge; needs ${boardEdge} mm`, where(c))
   }
-  // Pads, holes and other fixed copper on this layer.
-  for (const o of srj.obstacles) {
-    // Copper pours are filled after routing and keep their own clearance from everything.
-    if (o.isCopperPour) continue
-    const shape = obstacleShape(o)
-    for (const c of copper) {
+  // Pads, holes and other fixed copper on this layer (the index leaves copper pours out: they're filled
+  // after routing and keep their own clearance from everything).
+  const obstacles = obstacleIndex(srj)
+  const needMax = Math.max(holeClear, rb.rules.viaToPad, rb.clearance)
+  const padHits: { i: number; k: number; report: () => void }[] = []
+  copper.forEach((c, k) => {
+    for (const i of obstacles.querySegment(c.layer, c.a, c.b, needMax + c.width / 2 + 1e-6)) {
+      const o = srj.obstacles[i]!
       const need = o.isNonPlatedHole ? holeClear : c.role === "via" ? rb.rules.viaToPad : rb.clearance
-      if (!o.layers.includes(c.layer) && !o.isNonPlatedHole) continue
       if (o.connectedTo.some((n) => sameNet(n, c.connection))) continue
-      const d = segShapeDist(c.a, c.b, shape) - c.width / 2
+      const d = segShapeDist(c.a, c.b, obstacleShape(o)) - c.width / 2
       if (d < need - 1e-6) {
         const port = o.circuitJsonMetadata?.pcb_port_id
         if (freeEnds && port !== undefined && endPorts.has(port)) continue
         const bundlePad = port !== undefined && ownPadPorts.has(port)
-        fail(
-          bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
-          rb,
-          `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
-          where(c),
-          port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
-        )
+        padHits.push({
+          i,
+          k,
+          report: () =>
+            flag(
+              bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
+              `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
+              where(c),
+              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
+            ),
+        })
       }
     }
+  })
+  inOrder(padHits)
+  // Traces from earlier phases, and bundles routed earlier in this one (in that order).
+  const routed = new LayerIndex(ctx.routed, (o) => [o.layer], (o) => segBox(o.a, o.b, o.width / 2))
+  const traces = traceIndex(srj, rb.rules.existingViaDiameter)
+  const fromTraces = (t: TraceSeg): CopperSeg => ({ a: t.a, b: t.b, width: t.width, layer: t.layer, connection: t.connection, bundle: "(earlier phase)", role: t.kind === "via" ? "via" : "lane" })
+  const needOther = Math.max(rb.clearance, rb.rules.viaToVia)
+  const spacingFor = new Map<number, number>()
+  const spacingOf = (w: number) => {
+    if (!rb.spacingToOther) return 0
+    let v = spacingFor.get(w)
+    if (v === undefined) spacingFor.set(w, (v = rb.spacingToOther(w)))
+    return v
   }
-  // Traces from earlier phases, and bundles routed earlier in this one.
-  const others: CopperSeg[] = [...ctx.routed]
-  for (const t of srj.traces ?? []) {
-    const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
-    for (let i = 0; i < wires.length - 1; i++) {
-      const a = wires[i]!
-      const z = wires[i + 1]!
-      if (a.layer !== z.layer) continue
-      others.push({ a, b: z, width: a.width, layer: a.layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "lane" })
-    }
-  }
-  for (const t of srj.traces ?? [])
-    for (const r of t.route)
-      if (r.route_type === "via")
-        for (const layer of [String(r.from_layer), String(r.to_layer)])
-          others.push({ a: r as unknown as Pt, b: r as unknown as Pt, width: Number(r.via_diameter ?? rb.rules.existingViaDiameter), layer, connection: t.connection_name ?? t.pcb_trace_id, bundle: "(earlier phase)", role: "via" })
-  for (const o of others) {
-    for (const c of copper) {
+  let spacingMax = 0
+  for (const o of ctx.routed) spacingMax = Math.max(spacingMax, spacingOf(o.width))
+  for (const o of traces.items) spacingMax = Math.max(spacingMax, spacingOf(o.width))
+  const otherHits: { i: number; k: number; report: () => void }[] = []
+  copper.forEach((c, k) => {
+    // Items are boxed with their own half-width, so the margin covers this segment's side only.
+    const reach = Math.max(needOther + c.width / 2, spacingMax) + 1e-6
+    const cand = [
+      ...routed.querySegment(c.layer, c.a, c.b, reach).map((i) => [i, ctx.routed[i]!] as const),
+      ...traces.querySegment(c.layer, c.a, c.b, reach).map((i) => [ctx.routed.length + i, fromTraces(traces.items[i]!)] as const),
+    ]
+    for (const [i, o] of cand) {
       if (o.layer !== c.layer || sameNet(o.connection, c.connection)) continue
       const centre = segSegDist(c.a, c.b, o.a, o.b)
       const gap = centre - (c.width + o.width) / 2
       const need = c.role === "via" && o.role === "via" ? rb.rules.viaToVia : rb.clearance
-      if (gap < need - 1e-6)
-        fail("OBSTACLE_COLLISION", rb, `passes ${Math.max(0, gap).toFixed(3)} mm from a ${o.role === "via" ? "via" : "trace"} of ${o.connection} (${o.bundle}); needs ${need} mm`, where(c))
       // pcbSpacingToOtherSignals is centre to centre, between traces.
-      const spacing = rb.spacingToOther && c.role !== "via" && o.role !== "via" ? rb.spacingToOther(o.width) : 0
-      if (centre < spacing - 1e-6)
-        fail("OBSTACLE_COLLISION", rb, `runs ${centre.toFixed(3)} mm centre to centre from a trace of ${o.connection} (${o.bundle}); pcbSpacingToOtherSignals needs ${+spacing.toFixed(4)} mm`, where(c))
+      const spacing = rb.spacingToOther && c.role !== "via" && o.role !== "via" ? spacingOf(o.width) : 0
+      // The all-pairs walk stopped at a pair's first failure; keep that.
+      if (gap < need - 1e-6)
+        otherHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `passes ${Math.max(0, gap).toFixed(3)} mm from a ${o.role === "via" ? "via" : "trace"} of ${o.connection} (${o.bundle}); needs ${need} mm`, where(c)) })
+      else if (centre < spacing - 1e-6)
+        otherHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `runs ${centre.toFixed(3)} mm centre to centre from a trace of ${o.connection} (${o.bundle}); pcbSpacingToOtherSignals needs ${+spacing.toFixed(4)} mm`, where(c)) })
     }
-  }
+  })
+  inOrder(otherHits)
   // Lanes of this bundle against each other, and each lane against itself (a path that folds back).
   const inner = Math.min(rb.clearance, rb.pitch - rb.width) - 1e-6
-  for (let i = 0; i < copper.length; i++)
-    for (let k = i + 1; k < copper.length; k++) {
-      const c = copper[i]!
+  const own = new LayerIndex(copper, (c) => [c.layer], (c) => segBox(c.a, c.b, c.width / 2))
+  const ownHits: { i: number; k: number; report: () => void }[] = []
+  const ownReach = Math.max(rb.clearance, inner, rb.rules.viaToVia, rb.rules.viaToTrace, rb.rules.viaHoleToViaHole) + 1e-6
+  // Wide enough for the fold-back test too, which measures from this segment's edge to the other's centre line.
+  copper.forEach((c, i) => {
+    for (const k of own.querySegment(c.layer, c.a, c.b, ownReach + c.width)) {
+      if (k <= i) continue
       const o = copper[k]!
       if (c.layer !== o.layer) continue
       if (c.connection === o.connection) {
@@ -2429,20 +2462,24 @@ function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg
         if (second.s0! - (first.s0! + dist(first.a, first.b)) < 4 * (c.width + rb.clearance)) continue
         const gap = segSegDist(c.a, c.b, o.a, o.b) - c.width
         if (gap < rb.clearance - 1e-6)
-          fail("OBSTACLE_COLLISION", rb, `lane ${c.connection} comes within ${Math.max(0, gap).toFixed(3)} mm of itself; the path folds back too tightly`, where(c))
+          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `lane ${c.connection} comes within ${Math.max(0, gap).toFixed(3)} mm of itself; the path folds back too tightly`, where(c)) })
         continue
       }
       const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
       if (gap < inner)
-        fail(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", rb, `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c))
-      if (c.viaRow || o.viaRow) {
+        ownHits.push({ i, k, report: () => flag(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c)) })
+      else if (c.viaRow || o.viaRow) {
         // A via row's vias keep the board's via rules from the row's other vias and lanes.
         const both = c.role === "via" && o.role === "via"
         const need = both ? rb.rules.viaToVia : rb.rules.viaToTrace
-        if (gap < need - 1e-6) fail("OBSTACLE_COLLISION", rb, `the via row puts ${c.connection} and ${o.connection} ${Math.max(0, gap).toFixed(3)} mm apart; needs ${need} mm`, where(c))
-        if (both && dist(c.a, o.a) - rb.viaHoleDiameter < rb.rules.viaHoleToViaHole - 1e-6)
-          fail("OBSTACLE_COLLISION", rb, `the via row puts the holes of ${c.connection} and ${o.connection} ${(dist(c.a, o.a) - rb.viaHoleDiameter).toFixed(3)} mm apart; needs ${rb.rules.viaHoleToViaHole} mm`, where(c))
+        const holes = both ? dist(c.a, o.a) - rb.viaHoleDiameter : Infinity
+        if (gap < need - 1e-6)
+          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts ${c.connection} and ${o.connection} ${Math.max(0, gap).toFixed(3)} mm apart; needs ${need} mm`, where(c)) })
+        else if (holes < rb.rules.viaHoleToViaHole - 1e-6)
+          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts the holes of ${c.connection} and ${o.connection} ${holes.toFixed(3)} mm apart; needs ${rb.rules.viaHoleToViaHole} mm`, where(c)) })
       }
     }
+  })
+  inOrder(ownHits)
+  return out
 }
-
