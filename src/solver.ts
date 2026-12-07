@@ -1,3 +1,4 @@
+import type { Stackup } from "./stackup"
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
@@ -26,9 +27,11 @@ export class GuidedLanesSolver extends BaseSolver {
   /** The phase's `relax` (each bundle's own wins), and the relaxer and tuner the pipeline runs (src/pipeline.ts). */
   readonly relax?: RelaxConfig
   readonly pipeline: PipelineOptions
+  /** The phase's stackup, when known (the planners' via cost counts the barrel). */
+  readonly stackup?: Stackup
   private next = 0
 
-  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions }) {
+  constructor(params: { srj: SimpleRouteJsonInput; bundles: BundleConfig[]; unguided?: "error" | "pass"; checkFit?: boolean; relax?: RelaxConfig; pipeline?: PipelineOptions; stackup?: Stackup }) {
     super()
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
@@ -37,6 +40,7 @@ export class GuidedLanesSolver extends BaseSolver {
     this.unguidedMode = params.unguided ?? "error"
     this.relax = params.relax
     this.pipeline = params.pipeline ?? {}
+    this.stackup = params.stackup
     this.MAX_ITERATIONS = params.bundles.length + 2
   }
 
@@ -86,7 +90,7 @@ export class GuidedLanesSolver extends BaseSolver {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
       // Stage 1, then (with relax on) relax, tune and recheck: see src/pipeline.ts.
       const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, this.next))
-      this.routed.push(routeBundleRelaxed({ srj: this.srj, routed: copper }, cfg, this.next, relax, this.pipeline))
+      this.routed.push(routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow }, cfg, this.next, relax, this.pipeline))
       this.next++
       this.progress = this.next / (this.bundles.length + 1)
     } catch (err) {

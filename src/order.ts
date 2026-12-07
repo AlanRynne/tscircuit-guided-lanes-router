@@ -101,3 +101,19 @@ export function nodeOrders(lines: Pt[][], parents: number[], taps: { key: string
   }
   return lines.map((_, ni) => orderOf(ni))
 }
+
+/**
+ * Split bundles (`layers`): each lane's layer and its place on that layer, from the lane order across the
+ * bundle (index 0 rightmost). "halves": the first ceil(n/2) lanes on layers[0], the rest on layers[1]; each
+ * layer keeps the lanes in the bundle's order, so `index` counts from the right on its layer too.
+ */
+export function laneLayers(order: string[], layers: [string, string], split: "halves" = "halves"): Map<string, { layer: string; block: 0 | 1; index: number; count: number }> {
+  if (split !== "halves") throw new Error(`guided-lanes: unknown split "${split as string}"`)
+  const m0 = Math.ceil(order.length / 2)
+  const out = new Map<string, { layer: string; block: 0 | 1; index: number; count: number }>()
+  order.forEach((name, i) => {
+    const block = i < m0 ? 0 : 1
+    out.set(name, { layer: layers[block]!, block, index: block ? i - m0 : i, count: block ? order.length - m0 : m0 })
+  })
+  return out
+}

@@ -16,7 +16,7 @@ import { writePcbSnapshot } from "./fixtures/snapshot"
 import { slowDescribe, slowTest } from "./helpers/slow"
 
 /** The boards the auto planner takes longest over: their tests run with SLOW=1 only. */
-const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE"]
+const SLOW_FIXTURES = ["MATRIX-AUTO", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "STAGGER-AUTO", "STAGGER-SQUARE", "CROSS-2L"]
 const testFor = (id: string) => (SLOW_FIXTURES.includes(id) ? slowTest : test)
 
 const byId = (id: string) => allFixtures.find((f) => f.id === id)!
@@ -26,7 +26,7 @@ const render = (id: string) => {
     const f = byId(id)
     cache.set(
       id,
-      renderWithLanes(f.board, f.bundles).then((r) => {
+      renderWithLanes(f.board, f.bundles, f.options).then((r) => {
         writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
         return r
       }),

@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   ENTRY_PITCH_TOO_SMALL: 'Use entry: "fanout", or narrow the pitch',
   PITCH_TOO_SMALL: "Raise the pitch or narrow the traces so neighbouring lanes keep clearance",
   LAYER_MISMATCH: "Set the bundle's layer to one its pads are on",
+  UNKNOWN_LAYER: "Name a copper layer the board has (top, inner1, …, bottom); a one-layer board can't change layer",
   MISSING_PAIR_GAP: "Set pcbTraceGap on the <differentialpair>, or in the bundle config",
   UNCOUPLED_TOO_LONG: "Move the path end closer to the pads",
   OBSTACLE_COLLISION: "Move the centerline",
@@ -20,6 +21,7 @@ export const ERROR_CODES = {
   LENGTH_OUT_OF_BOUNDS: "Shorten the path (tuning only adds length), give the short lanes' stubs room or a larger maxUncoupled, or relax the bound",
   BUNDLE_DOES_NOT_FIT: "Draw the guide where there is room, move it by the shift given, narrow the pitch or the lane count, or split the bundle across two layers",
   INVALID_STACKUP: "Fix the stackup: copper top, inner1, …, bottom from top to bottom, a dielectric between each two, every thickness above zero",
+  FANOUT_EXITS_CROSS: "Start the bundle in front of the fanout edge its exits are on, or set the <fanout>'s busFanoutDirections so the exits face the bundle",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
