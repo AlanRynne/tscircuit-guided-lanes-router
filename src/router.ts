@@ -1107,6 +1107,22 @@ function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry
   }
 }
 
+/**
+ * The detour measure's shortest free path, remembered per board: plan checks and relax rechecks route
+ * the same lanes between the same end points again and again. Keyed by the obstacle list (never changed in
+ * place) and everything else the search reads; bounds are the obstacle list's board's.
+ */
+const detourMemos = new WeakMap<object, Map<string, number | undefined>>()
+function detourMemo(srj: SimpleRouteJsonInput, key: string, solve: () => number | undefined) {
+  let m = detourMemos.get(srj.obstacles)
+  if (!m) detourMemos.set(srj.obstacles, (m = new Map()))
+  const k = `${srj.bounds.minX},${srj.bounds.maxX},${srj.bounds.minY},${srj.bounds.maxY}|${key}`
+  if (m.has(k)) return m.get(k)
+  const v = solve()
+  m.set(k, v)
+  return v
+}
+
 /** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
 let diagnosing = false
 
@@ -2923,7 +2939,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const lanesReport: LaneReport[] = built.flatMap((x, i) => {
     if (!isSig[i]) return []
     const pts = lanesPts[i]!
-    const direct = freePathLength(pts[0]!, pts[pts.length - 1]!, x.name, metricObstacles, w / 2 + rb.clearance, srj.bounds, cell)
+    const direct = detourMemo(srj, `${rb.layer}|${rb.clearance}|${srj.minTraceToHoleEdgeClearance}|${x.name}|${pts[0]!.x},${pts[0]!.y}|${pts[pts.length - 1]!.x},${pts[pts.length - 1]!.y}|${w / 2 + rb.clearance}|${cell}`, () =>
+      freePathLength(pts[0]!, pts[pts.length - 1]!, x.name, metricObstacles, w / 2 + rb.clearance, srj.bounds, cell),
+    )
     return [{
       connection: x.name,
       length: lengths[i]!,
