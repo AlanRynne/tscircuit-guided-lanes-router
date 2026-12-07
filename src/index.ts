@@ -6,6 +6,16 @@ import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
 import { resolveStackup } from "./stackup"
+export {
+  solveImpedance,
+  analyzeImpedance,
+  delayPerMm,
+  meetsTarget,
+  parseImpedance,
+  type LineGeometry,
+  type ImpedanceInput,
+  type ImpedanceResult,
+} from "./impedance"
 import { addViaLengths } from "./viarow"
 
 export * from "./types"
@@ -88,9 +98,10 @@ export function solveGuidedLanes(
   declarations?: Declarations,
   autorouter?: UnguidedRouter,
 ) {
-  const bundles = applyDeclarations(srj, config, declarations)
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
+  // Impedance targets solve their widths from the stackup (src/impedance.ts).
+  const bundles = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
   const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup })
   solver.solve()
   if (solver.failed) {
