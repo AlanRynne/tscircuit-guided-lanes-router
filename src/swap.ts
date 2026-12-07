@@ -133,6 +133,51 @@ export function planSwapSections(target: number[]): SwapSection[] {
   return sections
 }
 
+/**
+ * Sections for a bundle with fixed slots (guard lanes): `fixed[k]` slots stay put, straight on the bundle's
+ * layer, and each group of slots between them sorts on its own (target must keep every lane in its group).
+ * The groups' sections run side by side, section i of each group together; a group that needs fewer sections
+ * holds its lanes straight for the rest. A lane that crosses under in a group passes no fixed slot.
+ */
+export function groupSections(target: number[], fixed: boolean[]): SwapSection[] {
+  const n = target.length
+  const groups: number[][] = []
+  let cur: number[] = []
+  for (let k = 0; k < n; k++) {
+    if (fixed[k]) {
+      if (target[k] !== k) throw new Error("groupSections: a fixed slot must keep its lane")
+      if (cur.length) groups.push(cur)
+      cur = []
+    } else cur.push(k)
+  }
+  if (cur.length) groups.push(cur)
+  const plans = groups.map((g) => {
+    const lo = g[0]!
+    const sub = g.map((k) => target[k]! - lo)
+    if (sub.some((v) => v < 0 || v >= g.length)) throw new Error("groupSections: a lane leaves its group")
+    return { lo, g, secs: planSwapSections(sub) }
+  })
+  const count = Math.max(0, ...plans.map((p) => p.secs.length))
+  const id = Array.from({ length: n }, (_, i) => i)
+  const out: SwapSection[] = []
+  for (let s = 0; s < count; s++) {
+    const from = [...(s ? out[s - 1]!.to : id)]
+    const to = [...from]
+    const under = id.map(() => false)
+    for (const p of plans) {
+      const sec = p.secs[s]
+      if (!sec) continue
+      p.g.forEach((k, j) => {
+        from[k] = sec.from[j]! + p.lo
+        to[k] = sec.to[j]! + p.lo
+        under[k] = sec.under[j]!
+      })
+    }
+    out.push({ from, to, under })
+  }
+  return out
+}
+
 export interface SwapBlockInput {
   /** Where the block starts, on the centreline, and the path direction. */
   at: Pt
@@ -391,4 +436,41 @@ export function cutAcross(core: Pt[], P: Pt, u: Pt, len: number, margin: number)
     if (!best || lat < best.lat) best = { j, A: add(a, mul(u, t)), B: add(a, mul(u, t + len)), lat }
   }
   return best && { j: best.j, A: best.A, B: best.B }
+}
+
+/**
+ * A differential pair's P/N crossover: both lines spread just enough to clear a via, cross in a symmetric X with
+ * the left line (slot 1) dropping to `under` for the diagonal, and close back to the pair's pitch. Both lines run
+ * the same planar length; the one that crosses under has two vias, which the router's skew correction balances.
+ * Same input and output as placeSwapBlock; `target` must be [1, 0] (the two lines trade sides).
+ *
+ *   slot 1 ──╮   ╭── slot 0        H: half the spread, so the via clears the other line's diagonal
+ *            ●╲ ╱                  (√2·H ≥ via/2 + width/2 + viaToTrace) and the two vias each other.
+ *              ╳
+ *            ╱ ╲●
+ *   slot 0 ──╯   ╰── slot 1
+ */
+export function placePairCross(input: SwapBlockInput): SwapBlock {
+  if (input.target.length !== 2 || input.target[0] !== 1 || input.target[1] !== 0) throw new Error("placePairCross: target must be [1, 0]")
+  const u = norm(input.dir)
+  const nrm = perpLeft(u)
+  const [s0, s1] = input.slots as [number, number]
+  const mid = (s0 + s1) / 2
+  const h = Math.abs(s1 - s0) / 2
+  const r = input.via.pad / 2
+  const H = Math.max(
+    (r + input.width / 2 + input.clearance.viaToTrace) / Math.SQRT2,
+    (input.via.pad + input.clearance.viaToVia) / (2 * Math.SQRT2),
+    h + input.minSegment / Math.SQRT2,
+  )
+  const d = H - h
+  const P = (t: number, y: number) => add(input.at, add(mul(u, t), mul(nrm, mid + y)))
+  const L = 2 * d + 2 * H
+  // Slot 0 is the lower offset (right of dir); it rises across on the bundle's layer.
+  const lo = s0 <= s1 ? 0 : 1
+  const hi = 1 - lo
+  const lanes: SwapLane[] = []
+  lanes[lo] = { pts: [P(0, -h), P(d, -H), P(d + 2 * H, H), P(L, h)], layers: [input.layer, input.layer, input.layer], vias: [] }
+  lanes[hi] = { pts: [P(0, h), P(d, H), P(d + 2 * H, -H), P(L, -h)], layers: [input.layer, input.under, input.layer], vias: [1, 2] }
+  return { sections: [{ from: [0, 1], to: [1, 0], under: [lo !== 0, lo === 0] }], lanes, length: L, viaCount: 2 }
 }

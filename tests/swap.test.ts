@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test"
-import { placeSwapBlock, planSwapSections } from "../src/swap"
+import { describe, expect, test } from "bun:test"
+import { groupSections, placeSwapBlock, planSwapSections, type SwapSection } from "../src/swap"
 
 const perms = (n: number): number[][] => (n === 0 ? [[]] : perms(n - 1).flatMap((p) => Array.from({ length: n }, (_, i) => [...p.slice(0, i), n - 1, ...p.slice(i)])))
 
@@ -39,4 +39,32 @@ test("bend skew follows lanes through a swap: two opposite bends cancel, unless 
   // Lanes trade slots after the first bend: the second bend's gain goes to the other lane, so the skews add.
   const swapped = bendSkews(centerline, cores, offsets, (k) => (k >= 2 ? [1, 0] : [0, 1]))
   expect(swapped[1]!.cumulative).toBeCloseTo(2 * plain[0]!.skew, 9)
+})
+
+describe("groupSections (guard lanes stay put)", () => {
+  const apply = (secs: SwapSection[], n: number) => {
+    let slot = Array.from({ length: n }, (_, i) => i)
+    for (const s of secs) {
+      expect(s.from).toEqual(slot)
+      slot = s.to
+    }
+    return slot
+  }
+  test("each group sorts on its own; fixed slots never move or cross under", () => {
+    // G S S S S G S S S S G, both groups reversed.
+    const fixed = [true, false, false, false, false, true, false, false, false, false, true]
+    const target = [0, 4, 3, 2, 1, 5, 9, 8, 7, 6, 10]
+    const secs = groupSections(target, fixed)
+    expect(apply(secs, 11)).toEqual(target)
+    for (const s of secs) for (const k of [0, 5, 10]) expect([s.from[k], s.to[k], s.under[k]]).toEqual([k, k, false])
+    // No lane moves past a fixed slot within a section.
+    for (const s of secs) s.from.forEach((f, id) => [0, 5, 10].forEach((g) => expect(Math.sign(f - g)).toBe(Math.sign(s.to[id]! - g) || Math.sign(f - g))))
+  })
+  test("a group that needs fewer sections holds still; a lane leaving its group throws", () => {
+    const fixed = [false, false, true, false, false, false, false]
+    const target = [1, 0, 2, 6, 5, 4, 3]
+    const secs = groupSections(target, fixed)
+    expect(apply(secs, 7)).toEqual(target)
+    expect(() => groupSections([2, 1, 0], [false, true, false])).toThrow()
+  })
 })

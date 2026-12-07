@@ -17,12 +17,12 @@ export const SPLIT_N = 16
 const HOLE_GAP = 4.4
 const HOLE_D = 3
 
-export const splitBoard = (o: { holes?: boolean } = {}) => (phase: ReactElement) => (
+export const splitBoard = (o: { holes?: boolean; map?: (k: number) => number } = {}) => (phase: ReactElement) => (
   <board width="80mm" height="30mm">
     {phase}
     <PadRow name="J1" n={SPLIT_N} pitch={0.8} padLength={1.2} padWidth={0.4} x={-30} y={0} />
     <PadRow name="J2" n={SPLIT_N} pitch={0.8} padLength={1.2} padWidth={0.4} x={30} y={0} />
-    {laneTraces("D", SPLIT_N, "J1", "J2")}
+    {laneTraces("D", SPLIT_N, "J1", "J2", o.map)}
     <bus name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.15mm" connections={laneNames("D", SPLIT_N)} />
     {o.holes !== false && <hole name="H1" diameter={`${HOLE_D}mm`} pcbX={0} pcbY={HOLE_GAP / 2 + HOLE_D / 2} />}
     {o.holes !== false && <hole name="H2" diameter={`${HOLE_D}mm`} pcbX={0} pcbY={-(HOLE_GAP / 2 + HOLE_D / 2)} />}
@@ -53,4 +53,20 @@ export const splitDetourFixture: Fixture = {
   title: "Split bundle on a drawn detour: relax pulls both halves taut",
   bundles: [{ bus: "DATA", layers: ["top", "bottom"], path: [{ x: -26, y: 0 }, { x: -16, y: 0 }, { x: -12, y: -4 }, { x: -7, y: -4 }, { x: -3, y: 0 }, { x: 26, y: 0 }] }],
   board: splitBoard(),
+}
+
+/** Lane swaps on a split bus: the far connector's pins are swapped in pairs (2-1, 9-8, 16-15). */
+export const splitSwapFixture: Fixture = {
+  id: "SWAP-SPLIT",
+  title: "Split bus with pins swapped at the far connector: the lanes that drop are picked so neither layer crosses (no extra vias)",
+  bundles: splitBundles({ layers: ["top", "bottom"] }),
+  board: splitBoard({ map: (k) => ({ 1: 2, 2: 1, 8: 9, 9: 8, 15: 16, 16: 15 })[k] ?? k }),
+}
+
+/** The far connector interleaves the two halves (pins 1-8 on odd pins, 9-16 on even): each layer spreads its lanes out. */
+export const splitRiffleFixture: Fixture = {
+  id: "SWAP-SPLIT-RIFFLE",
+  title: "Split bus into a far connector that interleaves the two halves: each layer fans its lanes out to every other pin",
+  bundles: splitBundles({ layers: ["top", "bottom"] }),
+  board: splitBoard({ map: (k) => (k <= 8 ? 2 * k - 1 : 2 * (k - 8)) }),
 }

@@ -6,7 +6,7 @@ import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 import { fanoutFixtures } from "./fanout"
 import { dualRowFixtures } from "./dualrow"
-import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
+import { splitDetourFixture, splitFixture, splitOneLayerFixture, splitRiffleFixture, splitSwapFixture } from "./split"
 import { layerFixtures } from "./layers"
 import { layerTreeFixtures } from "./layers-anywhere"
 import { delayFixtures } from "./delay"
@@ -274,10 +274,26 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
   },
   {
     id: "D6",
-    title: "Swapped ends",
+    title: 'Swapped ends with swaps: "off"',
     expect: "PAIR_POLARITY_SWAP",
-    bundles: [{ pair: "USB", path: pairStraight }],
+    bundles: [{ pair: "USB", path: pairStraight, swaps: "off" }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
+  // The designer's own GND vias beside the pair where SWAP-PAIR crosses over: the router adds none, and its
+  // crossover moves along the pair to keep clear of them.
+  {
+    id: "SWAP-PAIR-GND",
+    title: "Pair polarity with hand-placed GND vias where the crossover would go: it moves clear of them",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({
+      a: { x: -20, y: 0 },
+      b: { x: 20, y: 0 },
+      swap: true,
+      extra: [
+        <net key="gnd" name="GND" />,
+        ...[0.75, -0.75].map((y) => <via key={y} pcbX={14} pcbY={y} fromLayer="top" toLayer="bottom" holeDiameter="0.3mm" outerDiameter="0.6mm" connectsTo="net.GND" />),
+      ],
+    }),
   },
 ]
 
@@ -440,6 +456,14 @@ integrationFixtures.push(
   { id: "SWAP-REV", title: "Lane swaps: far header mirrored, all 8 lanes reversed in swap blocks", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: (k) => 9 - k }) },
   { id: "SWAP-FAR", title: "Lane swaps: the two edge lanes exchanged (lanes 1 and 8)", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: swapFar }) },
   { id: "SWAP-LATE", title: 'Lane swaps placed near the far end (swaps: { place: "late" })', bundles: [{ bus: "BUS", path: straight, swaps: { place: "late" } }], board: busBoard({ n: 8, map: swapFar }) },
+  // A pair whose P and N land on the far part's pins the other way round (D6's board): one crossover near the far
+  // end, two vias, and bumps right beside it give back the vias' length.
+  {
+    id: "SWAP-PAIR",
+    title: "Pair polarity: P and N reversed at the far part, crossed over once near it",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
+  },
   // A reversed bus with two bends and a 1 mm maxLengthSkew. The lanes cross under 0 to 2 times (each crossing is
   // two vias, which tscircuit's DRC counts as 1.6 mm each), so the router tunes them in a zone on the long straight.
   {
@@ -453,7 +477,7 @@ integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture,
 
 integrationFixtures.push(...fanoutFixtures)
 
-integrationFixtures.push(splitFixture, splitDetourFixture)
+integrationFixtures.push(splitFixture, splitDetourFixture, splitSwapFixture, splitRiffleFixture)
 errorFixtures.push(splitOneLayerFixture)
 
 integrationFixtures.push(crossFixture)

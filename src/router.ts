@@ -35,7 +35,7 @@ import { parseLength, parseSpacing } from "./units"
 import { LayerIndex, obstacleIndex, obstacleShapeOf, segBox, traceIndex, type TraceSeg } from "./spatial"
 import { boardRules, DRC_DEFAULTS, edgeClearance, outlineBox, type BoardRules } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
-import { along, laneLayers, locateTap, nodeOrders, treeParents } from "./order"
+import { along, laneLayers, locateTap, nodeOrders, splitChains, treeParents } from "./order"
 import { defaultViaRow, type ViaRowFn } from "./split"
 import { diagnoseNoRoute } from "./diagnose"
 import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
@@ -49,7 +49,7 @@ import { checkZoneFit, type FitSpot } from "./fit"
 import { bendSkews, estimateLine } from "./skew"
 import { guardConnections, guardNetId, guardNetOf, guardOptions, isGuard, stitchTrace, stitchVias, type GuardOptions } from "./guard"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
-import { cutAcross, placeSwapBlock } from "./swap"
+import { cutAcross, groupSections, placePairCross, placeSwapBlock } from "./swap"
 import type {
   BundleConfig,
   GuidedPt,
@@ -1043,9 +1043,9 @@ export interface BumpPlan {
  * sloped leg at least the minimum segment (see README: the spec's 3 × width leg rule can't be met
  * together with the 2 × gap height cap for any common USB stackup).
  */
-export function planBumps(needed: number, tol: number, width: number, gap: number, pitch: number): BumpPlan | null {
+export function planBumps(needed: number, tol: number, width: number, gap: number, pitch: number, maxHeight = 2 * gap): BumpPlan | null {
   const lmin = minSegmentLength(width)
-  const hMax = 2 * gap
+  const hMax = maxHeight
   const hMin = lmin / Math.SQRT2
   if (hMin > hMax + EPS) return null
   const top = Math.max(3 * width, lmin)
@@ -2197,16 +2197,28 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // the far-end slot of that order (virtual ends), and splice swap blocks in after stage 1's lanes are built.
   const swapCfg = cfg.swaps === undefined || cfg.swaps === "auto" ? {} : cfg.swaps === "off" ? undefined : cfg.swaps
   const noSwap =
-    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? "" : rb.layers ? "split bundles (layers) don't swap lanes yet" : rb.guards ? "a bus with guard lanes doesn't swap lanes yet" : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
-  let swapEnds: { real: Map<string, { end: Pad; endPads: Pad[] }>; endOrder: string[] } | undefined
+    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? (rb.rules.layerCount < 2 ? "" : undefined) : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
+  let swapEnds: { real: Map<string, { end: Pad; endPads: Pad[] }>; endOrder: string[]; splitBlocks?: (0 | 1)[] } | undefined
   if (startOrder.join("|") !== endOrder.join("|") && noSwap === undefined) {
     const real = new Map(lanes.map((l) => [l.conn.name, { end: l.end, endPads: l.endPads }]))
     startOrder.forEach((name, i) => Object.assign(lanes.find((l) => l.conn.name === name)!, real.get(endOrder[i]!)!))
     swapEnds = { real, endOrder: [...endOrder] }
+    // A split bus swaps by choosing which lanes drop: each layer's lanes must keep their order at both ends.
+    if (rb.layers) {
+      const blocks = splitChains(startOrder.map((k) => swapEnds!.endOrder.indexOf(k)))
+      if (!blocks)
+        fail(
+          "LANE_ORDER_MISMATCH",
+          rb,
+          `lane order at the start (${startOrder.join(", ")}) differs from the far end (${swapEnds.endOrder.join(", ")}), and no choice of lanes for ${rb.layers.join(" and ")} keeps each layer's lanes in order at both ends (three lanes arrive in reversed order). A split bus swaps lanes only by choosing which lanes drop; wire the far end so no three lanes are reversed`,
+        )
+      swapEnds.splitBlocks = blocks
+    }
     endOrder.splice(0, endOrder.length, ...startOrder)
   }
   if (startOrder.join("|") !== endOrder.join("|")) {
-    if (rb.kind === "pair") fail("PAIR_POLARITY_SWAP", rb, "the positive and negative traces swap sides between the ends")
+    if (rb.kind === "pair")
+      fail("PAIR_POLARITY_SWAP", rb, `the positive and negative traces swap sides between the ends${swapCfg === undefined ? ' (swaps is "off": with swaps on, the pair crosses over once, through two vias)' : " (a one-layer board has no layer to cross over on)"}`)
     // The far end has to take the lanes in the start's order: lane startOrder[i] goes to the pad endOrder[i] holds now.
     // Listed by pin label (pin1, pin2, ...), so the message needs no notion of which side is "first".
     const endPad = new Map(lanes.map((l) => [l.conn.name, l.end]))
@@ -2549,7 +2561,17 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Split bundles (layers): the lanes leave their pads at full width as usual; the half on the far layer
   // changes layer in a via row, then each half shifts onto the guide as a block (exact pitch through the jog).
   // Its vias join the lanes' row vias, so copper, output and the report treat them alike.
-  const split = rb.layers ? splitLanes(ctx, rb, cfg, centerline, ordered, offsets, built, lmin) : undefined
+  const split = rb.layers
+    ? splitLanes(ctx, rb, cfg, centerline, ordered, offsets, built, lmin, swapEnds && { blocks: swapEnds.splitBlocks!, endOrder: swapEnds.endOrder, real: swapEnds.real })
+    : undefined
+  if (split && swapEnds) {
+    // Each lane now ends in its own far slot: it takes that slot's end stub and its real far pad.
+    const eStubs = built.map((x) => x.eStub)
+    built.forEach((x) => {
+      x.eStub = eStubs[swapEnds!.endOrder.indexOf(x.name)]!
+      Object.assign(x.lane, swapEnds!.real.get(x.name)!)
+    })
+  }
   if (split) {
     checkCores(split.cores)
     split.cores.forEach((c, li) => (cores[li] = c))
@@ -2563,8 +2585,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // lane arriving in slot i leaves in slot target[i], on the tail of the lane that was built there.
   const swapsReport: SwapReport[] = []
   const trunkMoves: { s: number; occ: Map<string, string> }[] = []
-  if (swapEnds) {
-    const late = swapCfg!.place === "late"
+  if (swapEnds && !split) {
+    // A pair crosses over nearest its far end unless told otherwise; a bus sorts nearest the leaves.
+    const late = swapCfg!.place === "late" || (rb.kind === "pair" && swapCfg!.place === undefined)
     const endIdx = new Map(swapEnds.endOrder.map((k, i) => [k, i]))
     /** Natural lane (whose geometry a slot is) -> the connection now running in it. */
     const occ = new Map(startOrder.map((k) => [k, k]))
@@ -2591,6 +2614,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const rank = [...occupants].sort((a, b) => endIdx.get(a)! - endIdx.get(b)!)
       if (occupants.every((x, i) => rank[i] === x)) return "sorted"
       const rankOf = new Map(rank.map((x, i) => [x, i]))
+      // Guard lanes stay where they are, straight on the bundle's layer: each group of signals between two
+      // guards sorts on its own, and a signal wired into another group would cross under a guard.
+      const groupOf = (i: number) => names.slice(0, i + 1).filter((k) => isGuard(k)).length
+      const across = names.flatMap((k, i) => (!isGuard(k) && groupOf(i) !== groupOf(rankOf.get(occupants[i]!)!) ? [occupants[i]!] : []))
+      if (across.length)
+        fail(
+          "SWAP_ACROSS_GUARD",
+          rb,
+          `the far end is wired in another order than the lanes arrive in, and ${across.join(", ")} would have to cross under a guard lane into another group: a swap keeps each signal between the same two guards`,
+        )
       const V = ni === 0 ? centerline : virtualOf(ni)
       const rowSpans = rowSpansOf(ni, V)
       const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), lineLayer[ni]!.base)
@@ -2626,7 +2659,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           const key = `${u.x.toFixed(6)},${u.y.toFixed(6)}|${slots.map((v) => v.toFixed(6)).join(",")}|${target.join(",")}|${layer}`
           let blk = blockCache.get(key)
           if (!blk) {
-            blk = placeSwapBlock({
+            const sections = rb.guards ? groupSections(target, order.map((i) => isGuard(names[i]!))) : undefined
+            blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
+              ...(sections ? { sections } : {}),
               at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
               via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
               clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
@@ -2783,15 +2818,24 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Pair skew correction.
   let bumps = 0
   if (rb.kind === "pair" && rb.skewLimit !== undefined) {
-    const totals = cum.map((c) => c[c.length - 1]!)
+    // As the DRC measures: each via on a line (a crossover's, a via row's) counts DRC_VIA_LENGTH from where it is.
+    const pcum = cum.map((c, li) => {
+      const core = built[li]!.core
+      const at = (rowVias.get(built[li]!.name) ?? []).map((v) => core.findIndex((q) => dist(q, v.at) < 1e-9)).filter((j) => j >= 0)
+      return c.map((x, k) => x + at.filter((j) => j <= k).length * DRC_VIA_LENGTH)
+    })
+    const totals = pcum.map((c) => c[c.length - 1]!)
     const skew = Math.abs(totals[0]! - totals[1]!)
     if (skew > rb.skewLimit + 1e-9) {
       const si = totals[0]! < totals[1]! ? 0 : 1
       const oi = 1 - si
-      const plan = planBumps(skew, rb.skewLimit, w, rb.gap!, p)
+      // A crossover's two vias (3.2 mm to the DRC) take bumps up to a tuning zone's default height (6 × (width +
+      // clearance), at most 2 mm), the pair being uncoupled there anyway; a bend's skew keeps the 2 × gap cap.
+      const crossing = swapsReport.length > 0
+      const plan = planBumps(skew, rb.skewLimit, w, rb.gap!, p, crossing ? Math.max(2 * rb.gap!, Math.min(2, 6 * (w + rb.clearance))) : undefined)
       if (!plan) fail("SKEW_UNCORRECTABLE", rb, `skew ${skew.toFixed(3)} mm can't be corrected within the bump height and leg limits`)
       // The bend that caused the skew: the first vertex after which the deficit stays over the limit.
-      const deficit = cum[0]!.map((_, k) => cum[oi]![k]! - cum[si]![k]!)
+      const deficit = pcum[0]!.map((_, k) => pcum[oi]![k]! - pcum[si]![k]!)
       let kStar = 0
       for (let k = 0; k < deficit.length; k++)
         if (deficit[k]! > rb.skewLimit) {
@@ -2811,13 +2855,38 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       if (isCut(seg)) seg++
       // Nor on an arc: bumps go on the straight after it.
       while (seg < core.length - 2 && arcChord(core[seg]!, core[seg + 1]!)) seg++
+      const usableOf = (k: number) => Math.min(dist(core[k]!, core[k + 1]!) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
+      // A crossover (a pair's lane swap): the bumps go on the straight right before or after it that has room,
+      // the end nearest the crossover, on the side away from the other line (which has changed sides there).
+      let nearEnd = false
+      let outSign = Math.sign(offsets[si]!)
+      const cross = crossing ? swapsReport[0] : undefined
+      if (cross) {
+        let best: { k: number; d: number; end: boolean } | undefined
+        for (let k = 0; k < core.length - 1; k++) {
+          if (usableOf(k) + 1e-9 < bumpSpan(plan!)) continue
+          const dA = dist(core[k]!, cross.at)
+          const dB = dist(core[k + 1]!, cross.at)
+          const dd = Math.min(dA, Math.max(0, dA - cross.length), dB, Math.max(0, dB - cross.length))
+          if (!best || dd < best.d - 1e-9) best = { k, d: dd, end: dB < dA }
+        }
+        if (best) {
+          seg = best.k
+          nearEnd = best.end
+          const M = mul(add(core[seg]!, core[seg + 1]!), 0.5)
+          const other = built[oi]!.core
+          const Q = other.reduce((a, q) => (dist(q, M) < dist(a, M) ? q : a), other[0]!)
+          const side = dot(sub(Q, core[seg]!), perpLeft(dir(core[seg]!, core[seg + 1]!)))
+          outSign = side > 0 ? -1 : 1
+        }
+      }
       const A = core[seg]!
       const B = core[seg + 1]!
-      const usable = Math.min(dist(A, B) - lmin, BUMP_MAX_DISTANCE_FROM_BEND) - lmin
+      const usable = usableOf(seg)
       if (bumpSpan(plan!) > usable + 1e-9)
-        fail("SKEW_UNCORRECTABLE", rb, `${plan!.count} bump(s) need ${bumpSpan(plan!).toFixed(2)} mm of straight; ${Math.max(0, usable).toFixed(2)} mm is free within ${BUMP_MAX_DISTANCE_FROM_BEND} mm of the bend`, `lane ${built[si]!.name}, segment ${seg}`)
-      const outward = mul(perpLeft(dir(A, B)), Math.sign(offsets[si]!))
-      core.splice(seg + 1, 0, ...insertBumps([A, B], plan!, outward, lmin))
+        fail("SKEW_UNCORRECTABLE", rb, `${plan!.count} bump(s) need ${bumpSpan(plan!).toFixed(2)} mm of straight; ${Math.max(0, usable).toFixed(2)} mm is free within ${BUMP_MAX_DISTANCE_FROM_BEND} mm of the ${cross ? "crossover" : "bend"}`, `lane ${built[si]!.name}, segment ${seg}`)
+      const outward = mul(perpLeft(dir(A, B)), outSign)
+      core.splice(seg + 1, 0, ...(nearEnd ? insertBumps([B, A], plan!, outward, lmin).reverse() : insertBumps([A, B], plan!, outward, lmin)))
       bumps = plan!.count
     }
   }
@@ -3210,7 +3279,15 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const counts = built.map((x, li) => ({ name: x.name, n: laneVias[li]!.length })).filter((_, li) => isSig[li])
     const lo = Math.min(...counts.map((c) => c.n))
     const hi = Math.max(...counts.map((c) => c.n))
-    if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
+    if (rb.kind === "pair" && swapsReport.length)
+      rb.warnings.push(
+        `P and N cross over once (${counts.find((c) => c.n === hi)!.name} through 2 vias, its partner matched beside it). Many receivers can invert a pair's polarity themselves (PCIe, USB 3, some MIPI PHYs): swapping the pins in the schematic saves the vias`,
+      )
+    else if (counts.length > 1 && hi > lo && swapsReport.length && (rb.skewLimit !== undefined || matchDelay))
+      rb.warnings.push(
+        `lanes take ${lo} to ${hi} vias where they cross under in swap blocks; lengths are matched with the vias counted as the DRC counts them (${DRC_VIA_LENGTH} mm each)`,
+      )
+    else if (counts.length > 1 && hi > lo && (rb.skewLimit !== undefined || matchDelay))
       rb.warnings.push(
         `lanes take ${lo} to ${hi} vias (${counts.filter((c) => c.n === hi).map((c) => c.name).join(", ")} take ${hi}); a matched bus usually keeps via counts even. Move the layer change past the last tap, or change layer on every line`,
       )
@@ -3591,16 +3668,23 @@ function splitLanes(
   offsets: number[],
   built: { lane: LanePlan; name: string; core: Pt[]; sStub: Stub; eStub: Stub }[],
   lmin: number,
+  swap?: { blocks: (0 | 1)[]; endOrder: string[]; real: Map<string, { end: Pad }> },
 ): SplitResult {
   const layers = rb.layers!
   const p = rb.pitch
   const w = rb.width
-  const place = laneLayers(ordered.map((l) => l.conn.name), layers, cfg.split)
+  const place = laneLayers(ordered.map((l) => l.conn.name), layers, cfg.split, swap?.blocks)
   const blocks = [0, 1].map((k) => {
     const idx = ordered.map((_, i) => i).filter((i) => place.get(ordered[i]!.conn.name)!.block === k)
-    const cF = idx.length ? idx.reduce((s, i) => s + offsets[i]!, 0) / idx.length : 0
-    return { idx, cF, dM: ((idx.length - 1) * p) / 2, layer: layers[k]! }
+    return { idx, dM: ((idx.length - 1) * p) / 2, layer: layers[k]! }
   })
+  // Lane swaps: a lane leaves its start slot and reaches its own far slot (each layer keeps its lanes' order at
+  // both ends, so it only gathers them into its block and spreads them out again, no crossings).
+  const slotAt = (i: number, start: boolean) => (start || !swap ? i : swap.endOrder.indexOf(ordered[i]!.conn.name))
+  // Each slot's join point at full width, before any lane's core changes.
+  const joinAt = built.map((x) => ({ s: x.core[0]!, e: x.core[x.core.length - 1]! }))
+  const builtIx = new Map(built.map((x, k) => [x.name, k]))
+  const need = w + rb.clearance
   const placer = ctx.viaRow ?? defaultViaRow
   const rules = rb.rules
   const rows: ViaRowReport[] = []
@@ -3621,17 +3705,27 @@ function splitLanes(
     for (const [k, b] of blocks.entries()) {
       const groups = new Map<string, number[]>()
       for (const i of b.idx) {
-        const pad = start ? ordered[i]!.start : ordered[i]!.end
+        const pad = start ? ordered[i]!.start : (swap?.real.get(ordered[i]!.conn.name)?.end ?? ordered[i]!.end)
         const from = padLayer(pad, b.layer)
         if (from !== b.layer) groups.set(from, [...(groups.get(from) ?? []), i])
       }
+      // A via row takes lanes side by side at the pitch: with lane swaps a layer's lanes may sit apart at this
+      // end, so each run of neighbouring slots gets its own row.
+      const runs: [string, number[]][] = []
       for (const [from, idx] of groups) {
-        const cG = idx.reduce((s, i) => s + offsets[i]!, 0) / idx.length
+        const bySlot = [...idx].sort((a, b) => slotAt(a, start) - slotAt(b, start))
+        bySlot.forEach((i, k) => {
+          if (k > 0 && slotAt(i, start) === slotAt(bySlot[k - 1]!, start) + 1) runs[runs.length - 1]![1].push(i)
+          else runs.push([from, [i]])
+        })
+      }
+      for (const [from, idx] of runs) {
+        const cG = idx.reduce((s, i) => s + offsets[slotAt(i, start)]!, 0) / idx.length
         const input = {
           at: add(P, mul(nF, cG)),
           dir: u,
           // Offsets + left of u (at the far end, the guide's right), listed right to left as placeViaRow takes them.
-          lanes: idx.map((i) => ({ name: ordered[i]!.conn.name, offset: (offsets[i]! - cG) * (start ? 1 : -1) })).sort((a, b) => a.offset - b.offset),
+          lanes: idx.map((i) => ({ name: ordered[i]!.conn.name, offset: (offsets[slotAt(i, start)]! - cG) * (start ? 1 : -1) })).sort((a, b) => a.offset - b.offset),
           pitch: p,
           via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
           clearance: { viaToVia: rules.viaToVia, holeToHole: rules.viaHoleToViaHole, viaToTrace: rules.viaToTrace },
@@ -3663,22 +3757,46 @@ function splitLanes(
         })
       }
     }
-    // Where each block's 45° shift starts (its centre line): past the stubs, and past any via row.
+    // Each block's centre at this end: its lanes' slots' mean (the halves' centres when nobody swaps).
+    const cF = blocks.map((b) => (b.idx.length ? b.idx.reduce((s, i) => s + offsets[slotAt(i, start)]!, 0) / b.idx.length : 0))
+    // Where each block's lanes gather at pitch (lane swaps only), and where its 45° shift starts (its centre
+    // line): past the stubs, past any via row, and past the gathering.
+    const gather = new Map<number, { t: number; o: number; b: number }>()
     const shiftAt = blocks.map((b, k) => {
       const hasRow = b.idx.some((i) => rowOf.has(i))
       // A half that stays on its layer shifts over the other half's vias: only once its copper clears them.
-      const base = hasRow ? rowEnd + lmin : Math.max(jMax + lmin, viaEnd + rules.viaToTrace + w / 2 + 1e-3)
-      void k
+      let base = hasRow ? rowEnd + lmin : Math.max(jMax + lmin, viaEnd + rules.viaToTrace + w / 2 + 1e-3)
+      // Gathering: each lane jogs at 45° from its slot to its place in the block, the smallest moves first;
+      // a lane starts its jog where its copper clears the jogs already placed (same layer, so `need` apart).
+      const moves = b.idx
+        .map((i, j) => ({ i, o: offsets[slotAt(i, start)]!, b: cF[k]! + laneOffset(j, b.idx.length, p) }))
+        .filter((m) => Math.abs(m.b - m.o) > 1e-9)
+        .sort((x, y) => Math.abs(x.b - x.o) - Math.abs(y.b - y.o))
+      if (moves.length) {
+        const far = base + 1e4
+        const pl = (o: number, bb: number, t: number): Pt[] => [{ x: base - 1e4, y: o }, { x: t, y: o }, { x: t + Math.abs(bb - o), y: bb }, { x: far, y: bb }]
+        const placed: Pt[][] = b.idx.filter((i) => !moves.some((m) => m.i === i)).map((i) => pl(offsets[slotAt(i, start)]!, offsets[slotAt(i, start)]!, base))
+        let end = base
+        for (const m of moves) {
+          let t = base
+          const clear = (q: Pt[]) => placed.every((o) => q.slice(0, -1).every((a, x) => o.slice(0, -1).every((c, y) => segSegDist(a, q[x + 1]!, c, o[y + 1]!) >= need - 1e-7)))
+          while (!clear(pl(m.o, m.b, t))) t += 0.02
+          placed.push(pl(m.o, m.b, t))
+          gather.set(m.i, { t, o: m.o, b: m.b })
+          end = Math.max(end, t + Math.abs(m.b - m.o))
+        }
+        base = end + lmin
+      }
       return base + TAN_22_5 * b.dM
     })
-    return { P, u, nF, shiftAt, rowOf }
+    return { P, u, nF, shiftAt, rowOf, cF, gather }
   })
 
   // Room: the shifts must end before the guide's first bend (and, on a single straight, before each other).
   const [S, E] = ends as [(typeof ends)[number], (typeof ends)[number]]
   const L0 = dist(centerline[0]!, centerline[1]!)
   const LN = dist(centerline[last - 1]!, centerline[last]!)
-  const need = (e: (typeof ends)[number]) => Math.max(...blocks.map((b, k) => e.shiftAt[k]! + Math.abs(b.cF) + TAN_22_5 * b.dM + lmin))
+  const needAt = (e: (typeof ends)[number]) => Math.max(...blocks.map((b, k) => e.shiftAt[k]! + Math.abs(e.cF[k]!) + TAN_22_5 * b.dM + lmin))
   const tooShort = (at: string, needs: number, has: number): never =>
     fail(
       "SEGMENT_TOO_SHORT",
@@ -3687,15 +3805,18 @@ function splitLanes(
       `${at}`,
     )
   if (last === 1) {
-    if (need(S) + need(E) > L0 + 1e-9) tooShort("along the path", need(S) + need(E), L0)
+    if (needAt(S) + needAt(E) > L0 + 1e-9) tooShort("along the path", needAt(S) + needAt(E), L0)
   } else {
-    if (need(S) > L0 + 1e-9) tooShort("from the path's start to its first bend", need(S), L0)
-    if (need(E) > LN + 1e-9) tooShort("from the path's last bend to its end", need(E), LN)
+    if (needAt(S) > L0 + 1e-9) tooShort("from the path's start to its first bend", needAt(S), L0)
+    if (needAt(E) > LN + 1e-9) tooShort("from the path's last bend to its end", needAt(E), LN)
   }
 
-  const lines = blocks.map((b, k) => {
-    if (Math.abs(b.cF) < 1e-9) return centerline
-    const head = (e: (typeof ends)[number]) => [add(e.P, mul(e.nF, b.cF)), add(add(e.P, mul(e.u, e.shiftAt[k]!)), mul(e.nF, b.cF)), add(e.P, mul(e.u, e.shiftAt[k]! + Math.abs(b.cF)))]
+  const lines = blocks.map((_, k) => {
+    const head = (e: (typeof ends)[number]) => {
+      const c = e.cF[k]!
+      if (Math.abs(c) < 1e-9) return [e.P]
+      return [add(e.P, mul(e.nF, c)), add(add(e.P, mul(e.u, e.shiftAt[k]!)), mul(e.nF, c)), add(e.P, mul(e.u, e.shiftAt[k]! + Math.abs(c)))]
+    }
     return [...head(S), ...centerline.slice(1, -1), ...head(E).reverse()]
   })
   const cores: Pt[][] = []
@@ -3708,15 +3829,20 @@ function splitLanes(
     const core = offsetPolyline(lines[pl.block]!, laneOffset(pl.index, b.idx.length, p))
     cores.push(core)
     byLayer[b.layer]!.push(name)
-    const x = built.find((y) => y.name === name)!
-    const Js = x.core[0]!
-    const Je = x.core[x.core.length - 1]!
+    const x = built[builtIx.get(name)!]!
+    const Js = joinAt[slotAt(i, true)]!.s
+    const Je = joinAt[slotAt(i, false)]!.e
     const rs = S.rowOf.get(i)
     const re = E.rowOf.get(i)
     const from = (r: Pt[], J: Pt) => (r.length && dist(r[0]!, J) < 1e-9 ? r.slice(1) : r)
     const headPts = rs ? from(rs.pts, Js) : []
     const tailPts = re ? from(re.pts, Je).reverse() : []
-    x.core = [Js, ...headPts, ...core.slice(1, -1), ...tailPts, Je]
+    // A gathering jog (lane swaps): along its slot to the jog, then at 45° to its place in the block.
+    const jog = (e: (typeof ends)[number]) => {
+      const g = e.gather.get(i)
+      return g ? [add(add(e.P, mul(e.u, g.t)), mul(e.nF, g.o)), add(add(e.P, mul(e.u, g.t + Math.abs(g.b - g.o))), mul(e.nF, g.b))] : []
+    }
+    x.core = [Js, ...headPts, ...jog(S), ...core.slice(1, -1), ...jog(E).reverse(), ...tailPts, Je]
     const vias: LaneLayers["vias"] = []
     if (rs) vias.push({ at: rs.via, from: rs.from, to: b.layer })
     if (re) vias.push({ at: re.via, from: b.layer, to: re.from })
