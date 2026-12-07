@@ -38,7 +38,6 @@ import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, locateTap, nodeOrders, treeParents } from "./order"
 import { diagnoseNoRoute } from "./diagnose"
 import { TREE_SEEDS, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
-import { copperLayers, layerChanges, placeViaRow } from "./viarow"
 import { viaBarrelLength, type Stackup } from "./stackup"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
 import { bendSkews, estimateLine } from "./skew"
@@ -856,8 +855,16 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
   const lmin = minSegmentLength(w)
   const jog = Math.max(lmin, p)
   const clusterRadius = Math.max(3 * p, 2.5)
-  // tree.layers: the layers the plan may use (the bundle's alone unless asked), the bundle's layer first-class.
-  const planLayers = treeLayerNames(srj, opts, rb)
+  // Guides that name layers (shared contract): the drawn path's last layer is where the bundle ends.
+  const rawGuides: GuidedPt[][] = [cfg.path!, ...(cfg.branches ?? [])]
+  const layeredGuides = rawGuides.some((g) => g.some((q) => q.layer !== undefined && q.layer !== rb.layer))
+  const endLayer = layerChanges(cfg.path!, rb.layer).layers[cfg.path!.length - 1]!
+  // tree.layers: the layers the plan may use (the bundle's alone unless asked). The search planner also
+  // plans on every layer its guides name, so a drawn layer change is one it can follow.
+  const guideNames = [...new Set([rb.layer, ...rawGuides.flatMap((g) => layerChanges(g, rb.layer).layers)])]
+  const planLayers =
+    treeLayerNames(srj, opts, rb) ?? (layeredGuides && planner === "search" ? copperLayers(srj.layerCount).filter((l) => guideNames.includes(l)) : undefined)
+  if (planLayers && !planLayers.includes(endLayer)) fail("LAYER_MISMATCH", rb, `tree.layers (${planLayers.join(", ")}) leaves out ${endLayer}, where the path ends`, "tree.layers")
   const layerIx = (l: string) => planLayers?.indexOf(l) ?? (l === rb.layer ? 0 : -1)
   const onPlanLayer = (o: SrjObstacle) => o.isNonPlatedHole || (planLayers ? o.layers.some((l) => planLayers.includes(l)) : o.layers.includes(rb.layer))
   const obstacles = srj.obstacles.filter((o) => !o.isCopperPour && onPlanLayer(o))
@@ -896,13 +903,14 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         ),
     }
   }
-  // Guides that name layers (shared contract): cleaning keeps each layer change as a vertex, and every
-  // vertex says its layer, so the guides planner's tree hands stage 1 the layers as drawn.
-  const rawGuides: GuidedPt[][] = [cfg.path!, ...(cfg.branches ?? [])]
-  const layeredGuides = rawGuides.some((g) => g.some((q) => q.layer !== undefined && q.layer !== rb.layer))
+  // Cleaning keeps each layer change as a vertex, and every vertex says its layer, so the guides planner's
+  // tree hands stage 1 the layers as drawn.
   const cleanGuides = [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))]
   const guides: GuidedPt[][] = layeredGuides ? cleanGuides.map((g, gi) => withGuideLayers(rawGuides[gi]!, g, rb.layer)) : cleanGuides
   const straightLayers = layeredGuides || planLayers ? guides.map((g, gi) => guideSegmentLayers(rawGuides[gi]!, g, rb.layer)) : undefined
+  // Stage 1 changes layer only on the trunk past every tap and merge: no tap from the trunk's first layer change on.
+  const firstChange = straightLayers?.[0]?.findIndex((l) => l !== rb.layer) ?? -1
+  const tapClosed = firstChange >= 0 ? (node: number, i: number) => node === 0 && i >= firstChange : undefined
   /** Nets with several pads away from the end (the guides planner): the candidates for the tap, nearest a guide first. */
   const merged = new Map<string, { cands: Pad[]; keep: SrjPoint[]; at: number }>()
   const startFor = (conn: SrjConnection, pad: Pad): TreeStart => {
@@ -910,13 +918,15 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     obstacles.forEach((o, oi) => {
       if (o.connectedTo.some((x) => sameNetOf(x, conn.name))) own.add(oi)
     })
-    const layers = planLayers ? [...new Set([...pad.layers, pad.point.layer])].map(layerIx).filter((l) => l >= 0) : undefined
+    // Lines leave on the bundle's (first) layer: stage 1 changes layer only on the trunk, past every tap and merge.
+    const layers = planLayers ? [layerIx(rb.layer)] : undefined
     const layerNames = [...new Set([...pad.layers, pad.point.layer])]
     return { key: conn.name, pos: pad.pos, half: (e: Pt) => padHalfExtent(pad, e), own, via: cfg.vias === "auto" ? viaSite(conn.name, pad) : undefined, layers, layerNames }
   }
   const starts: TreeStart[] = rb.connections.map((conn) => {
-    // With layers a start pad may be on any of them (its line leaves on its own layer); the end pads are checked below.
-    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !planLayers && !layeredGuides)
+    // With layers the end pads are on the path's last layer (checked below), the start pads on the bundle's.
+    const splitEnds = endLayer !== rb.layer
+    const pads = padsOf(srj, conn, rb, "taps", cfg.vias !== "auto" && !splitEnds)
     // mergeNets: every other pad on this layer of the connection's net is one more pad of the lane.
     if (opts.planner === "guides" && opts.mergeNets && conn.netConnectionName)
       for (const o of srj.obstacles)
@@ -925,8 +935,11 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
           pads.push({ point: { x: o.center.x, y: o.center.y, layer: rb.layer, pcb_port_id: id } as SrjPoint, pos: { ...o.center }, shape: obstacleShape(o), layers: o.layers, label: id ?? fmt(o.center) })
         }
     const term = pads.reduce((m, x) => (dist(x.pos, end) < dist(m.pos, end) ? x : m))
-    if ((planLayers || layeredGuides) && !term.layers.includes(rb.layer) && term.point.layer !== rb.layer)
-      fail("LAYER_MISMATCH", rb, `pad ${term.label} is on ${term.layers.join("/")}, the bundle ends on ${rb.layer}`, term.label)
+    if (splitEnds) {
+      if (!term.layers.includes(endLayer) && term.point.layer !== endLayer) fail("LAYER_MISMATCH", rb, `pad ${term.label} is on ${term.layers.join("/")}, the bundle ends on ${endLayer}`, term.label)
+      if (cfg.vias !== "auto")
+        for (const x of pads) if (x !== term && !x.layers.includes(rb.layer) && x.point.layer !== rb.layer) fail("LAYER_MISMATCH", rb, `pad ${x.label} is on ${x.layers.join("/")}, the bundle is on ${rb.layer}`, x.label)
+    }
     endPads.push({ key: conn.name, pos: term.pos })
     const away = pads.filter((x) => dist(x.pos, term.pos) > clusterRadius)
     // A net with several pads away from the end (the guides planner): one lane that taps at the pad
@@ -994,7 +1007,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     let result: TreePlan
     for (;;) {
       try {
-        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
+        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, tapClosed, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
         break
       } catch (err) {
         // A merged net whose tap pad no straight can take: tap at its next pad.
@@ -1073,7 +1086,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         }
       },
       bounds: srj.bounds,
-      layers: planLayers ? treeLayers(ctx, cfg, rb, planLayers, obstacles, copperLayer, [cfg.path!, ...(cfg.branches ?? [])], [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))], lmin) : undefined,
+      layers: planLayers ? treeLayers(ctx, cfg, rb, planLayers, endLayer, obstacles, copperLayer, [cfg.path!, ...(cfg.branches ?? [])], [guide, ...(cfg.branches ?? []).map((b) => cleanPath(b, rb))], lmin) : undefined,
       merge: opts.merge ?? 0.5,
       guideWeight: opts.guideWeight ?? 0.5,
       bendCost: parseLength(opts.bendCost ?? 2, "bendCost"),
@@ -1124,7 +1137,7 @@ function treeLayerNames(srj: SimpleRouteJsonInput, opts: TreeOptions, rb: Resolv
  * takes, from `placeViaRow` (src/viarow.ts), so the planner sizes rows as stage 1 builds them.
  */
 function treeLayers(
-  ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, names: string[], obstacles: SrjObstacle[], copperLayer: number[],
+  ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, names: string[], endLayer: string, obstacles: SrjObstacle[], copperLayer: number[],
   rawGuides: GuidedPt[][], guides: Pt[][], lmin: number,
 ): TreeLayers {
   const all = (1 << names.length) - 1
@@ -1149,7 +1162,10 @@ function treeLayers(
   const shapes = ctx.srj.obstacles.filter((o) => !o.isCopperPour).map((o) => ({ shape: obstacleShape(o), clear: o.isNonPlatedHole ? rules.traceToHole : rules.viaToPad }))
   return {
     names,
-    base: names.indexOf(rb.layer),
+    base: names.indexOf(endLayer),
+    start: names.indexOf(rb.layer),
+    // Stage 1 changes layer only on the trunk past every tap and merge (src/viarow.ts).
+    trunkOnly: true,
     obstacleMask,
     copperLayer,
     guideLayers,
@@ -1202,6 +1218,8 @@ function guidesPlan(
     cornerFor: (n: number) => number; lmin: number; jog: number; N: number; slots: string[]; skewLimit?: number
     /** Each straight's layer (per line, per segment), when the guides name layers or `tree.layers` is set. */
     straightLayers?: string[][]
+    /** Straights no line may tap (the trunk from its first layer change on: stage 1 has no taps there). */
+    tapClosed?: (node: number, i: number) => boolean
     /** A tap onto a straight on another layer than its pad's: what its via costs, in mm. */
     viaCost?: number
   },
@@ -1265,6 +1283,7 @@ function guidesPlan(
       if (L < 1e-9 || banned.has(`${s.key}|${node}|${i}`)) continue
       // Layers: a straight on one of the pad's layers costs its way in; one on another layer a via more
       // (the stub runs on the pad's layer and drops through a via beside the lanes, as vias: "auto" does).
+      if (k.tapClosed?.(node, i)) continue
       const sl = k.straightLayers?.[node]?.[i]
       const via = sl !== undefined && s.layerNames !== undefined && !s.layerNames.includes(sl) ? k.viaCost ?? 3 : 0
       const u = dir(C, D)

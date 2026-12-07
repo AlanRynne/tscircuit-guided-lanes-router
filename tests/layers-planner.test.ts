@@ -159,3 +159,28 @@ describe("planBundle with tree.layers", () => {
     expect(both.order).toEqual(plain.order)
   }, 60_000)
 })
+
+describe("end to end: the search planner's via rows route through stage 1", () => {
+  const { planBundle, solveGuidedLanes } = require("../src") as typeof import("../src")
+  const { renderBoard, minGap } = require("./helpers/plan") as typeof import("./helpers/plan")
+  const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+  // A wall across the board on top only (renderBoard's obstacles are top-only), between the taps and the end.
+  const spec = { starts: [{ name: "a", at: [-14, -6] as [number, number] }, { name: "b", at: [-8, -6] as [number, number] }, { name: "c", at: [-2, 6] as [number, number] }], obstacles: [{ at: [12, 0] as [number, number], w: 1, h: 59 }] }
+  const cfg = (tree: object) => ({ bus: "BUS", path: trunk, entry: "taps" as const, maxUncoupled: "10mm", tree: { planner: "search", ...tree } as any })
+
+  test("a wall on top: the trunk drops under it and comes back, every lane routed and clear", () => {
+    const order = [...planBundle(renderBoard(spec), cfg({ layers: "all", pins: "free" })).order].reverse()
+    const srj = renderBoard({ ...spec, endOrder: { BUS: order } })
+    const plan = planBundle(srj, cfg({ layers: "all" }))
+    expect(changesOf(plan.path).map((c) => `${c.from}>${c.to}`)).toEqual(["top>bottom", "bottom>top"])
+    expect(plan.branches.flat().every((q) => q.layer === "top")).toBe(true)
+    const { traces, report } = solveGuidedLanes(srj, { bundles: [cfg({ layers: "all" })] })
+    expect(traces.length).toBe(3)
+    expect(minGap(traces)).toBeGreaterThan(0.15 - 1e-6)
+    // Each lane crosses the wall on bottom through two vias.
+    for (const t of traces) expect(t.route.filter((r: any) => r.route_type === "via").length).toBe(2)
+    expect(report.bundles[0]!.viaRows?.length).toBe(2)
+    // Single-layer planning can't get past the wall.
+    expect(() => planBundle(srj, cfg({}))).toThrow()
+  }, 120_000)
+})

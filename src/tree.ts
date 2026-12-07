@@ -65,6 +65,14 @@ export interface TreeLayers {
   row: (lanes: number) => { length: number; halfWidth: number }
   /** Extra check at a via row's centre, e.g. clear of pads and other nets' vias on every layer. */
   ok?: (at: Pt, lanes: number) => boolean
+  /** The layer lines leave their pads on, when a start says none (and vias sites' layer). Default `base`. */
+  start?: number
+  /**
+   * Layer changes only on the trunk past every tap and merge (what stage 1 routes today): only the first line
+   * placed (it makes the trunk) may change layer, and nothing joins or taps downstream of a via row or
+   * within half a row before it.
+   */
+  trunkOnly?: boolean
 }
 
 export interface TreeProblem {
@@ -571,7 +579,7 @@ function buildGrid(P: TreeProblem) {
   const sites: Site[][] = P.starts.map((s) => {
     if (!s.via) {
       // One site per layer the pad is on (a through-hole pad may leave on either).
-      const ls = (s.layers ?? [base]).filter((l) => l >= 0 && l < NL)
+      const ls = (s.layers ?? [LY?.start ?? base]).filter((l) => l >= 0 && l < NL)
       if (!ls.length) throw new TreePlanError(s.key, `pad ${s.key} is on none of the layers the tree may use`)
       return ls.map((l) => {
         const id = nodeAt(s.pos, l)
@@ -585,7 +593,8 @@ function buildGrid(P: TreeProblem) {
     const onCopper = (q: Pt) => V.segs.some((g) => pointSegDist(q, g.a, g.b) < 1e-3)
     const out: Site[] = []
     const half = () => V.d / 2
-    for (let id = 0; id < n; id++) {
+    const vl = LY?.start ?? base
+    for (let id = vl * cells; id < (vl + 1) * cells; id++) {
       const q = pos(id)
       const aligned = Math.abs(q.x - s.pos.x) < 1e-6 || Math.abs(q.y - s.pos.y) < 1e-6
       const len = dist(q, s.pos)
@@ -964,6 +973,22 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         const j = next[id]!
         viaNode[id] = viaNode[j] = 1
         viaMarked.push(id, j)
+        if (LY.trunkOnly) {
+          // Nothing joins downstream of the row, or within half a row before it.
+          for (let z = j; z !== root && !viaNode[next[z]!]; z = next[z]!) {
+            viaNode[next[z]!] = 1
+            viaMarked.push(next[z]!)
+          }
+          let back = 0
+          for (let z = id; back < rowOf(Math.max(1, flow[id]!)).length / 2 + 1e-9; ) {
+            const c = (kids.get(z) ?? []).find((k) => outDir(k) === outDir(z) && !isVia(k, z))
+            if (c === undefined) break
+            back += edgeLen(c, z)
+            z = c
+            viaNode[z] = 1
+            viaMarked.push(z)
+          }
+        }
         const o = outDir(id)
         const r = rowOf(Math.max(1, flow[id]!))
         const u = { x: DX[o]!, y: DY[o]! }
@@ -1172,6 +1197,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const routeSized = (si: number): Line | undefined => {
     if (enforce && --budget < 0) throw new TreePlanError(P.starts[si]!.key, "ran out of reroutes fitting the tree to the pins", "order")
     rebuild()
+    // Trunk-only layer changes: only a line placed alone (it makes the trunk) may take a via row.
+    viaOK = !LY?.trunkOnly || lines.every((L, i) => !L || i === si)
     rejected.order = rejected.tap = rejected.tree = 0
     // Taps already broken stay someone else's problem; a candidate mustn't break any others.
     const broken = new Set<number>()
@@ -1340,7 +1367,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
      * and a minimum run before turning or joining. The row's footprint must be clear on every layer.
      */
     const viaJump = (from: number, id: number, d: number, g: number) => {
-      if (!LY || NL < 2) return
+      if (!LY || NL < 2 || !viaOK) return
       const row = rowOf(cornerLanes)
       const half = Math.max(h, row.length / 2)
       const rowNeed = row.halfWidth + clr
@@ -1452,6 +1479,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     return found?.line
   }
   const rejected = { order: 0, tap: 0, tree: 0 }
+  let viaOK = true
 
   /**
    * Taking a line out can leave another line's merge or tap on a bend, or too close to one. Find the
