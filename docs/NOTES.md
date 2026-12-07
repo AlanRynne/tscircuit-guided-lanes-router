@@ -91,6 +91,18 @@ The router reads each exit's layer from its point. An exit on another layer than
 - **Barrel length.** `length` and `skew` stay planar, the DRC's measure, so the length rules (skew, `lengthMatchTo`, bounds) still agree with tscircuit. With a stackup, `viaLength` (each lane's barrels) and `skewWithVias` are reported beside them; equal via counts per lane cancel.
 - **Relax.** Each layer change is a vertex relaxTree keeps; the pipeline also pins a vertex half the row's length plus a corner cut either side, so the straight through the row survives, gives those segments the row's half width, and blocks each segment only by obstacles on its layer.
 
+## Split bundles (Phase 3, brief I)
+
+`layers: [a, b]` on a bus runs half its lanes on each layer along one guide (`src/router.ts` `splitLanes`, `src/order.ts` `laneLayers`).
+
+- **Halves, not alternating.** The default (and only) split is halves: the first ceil(n/2) lanes in lane order on `layers[0]`. Each half then shifts onto the guide as one block, so the shift is a 45° bend of the block's own centre line and every lane keeps its exact pitch (lanes are offsets of that line). Alternating lanes would compress each layer's lanes by different amounts, so the jogs would differ per lane, and the vias would sit between the other layer's traces.
+- **Stage 1 builds the lanes at full width first** (stubs as on one layer), then rebuilds each lane's core: full width to past the farthest stub join, the via row (`placeViaRow` from src/viarow.ts, injected through `pipeline.viaRow`; its lanes' polylines are spliced in as they come), the block's 45° shift, the guide, and the same mirrored at the far end. The half that stays shifts once its copper clears the other half's vias by `viaToTrace`. A row the placer widens (rowPitch over the bundle pitch) beside the staying half is refused with PITCH_TOO_SMALL rather than routed into it.
+- **Corner cuts** are sized for the larger half (`dMax` of ceil(n/2) lanes), since the guide's bends only ever carry one half per layer.
+- **Fit check** measures each half on its own layer between `T` from each end, `T` an upper bound on stubs (`maxUncoupled`), the via row, clearance and the shift: never stricter than stage 1. A guide too short for any such stretch is skipped, and the report says so.
+- **Relax** sees obstacles on both layers and counts lanes per straight per layer, so the envelope is one half's width.
+- **Barrels.** tscircuit's DRC measures planar length, so `skew` stays planar; with a stackup, `viaLength` per lane and `skewWithVias` add the barrels (`addViaLengths`, as for via rows). A split with SMD pads on both ends gives the far-layer half two barrels more than the other: about 3 mm on a 1.6 mm board, which `skewWithVias` shows.
+- A split's vias go into the same per-lane via list as H's rows (flagged `viaRow`), so copper on every layer, the via-rule clearance checks, the output route and the report are shared code. A split bundle refuses `layer` on its path's vertices.
+
 ## Layer-aware planners (Phase 3, brief K)
 
 - `tree.layers` (`TreeOptions.layers`) turns it on; unset, both planners are single-layer and unchanged (a test plans the same tree with `layers: ["top"]` and without, and with two layers when nothing is in the way).

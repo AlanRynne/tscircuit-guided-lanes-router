@@ -141,6 +141,20 @@ export interface BundleConfig {
    */
   path?: GuidedPt[]
   layer?: string
+  /**
+   * Buses only (direct or fanout entry, no tree): route the bus on two layers along the one guide, half of
+   * its lanes on each, so it takes half the width (broadside). Both halves keep the bundle's pitch and are
+   * centred on the guide. Near each end the lanes run at full width as usual; the half on the far layer
+   * changes layer there in a via row, then each half shifts onto the guide with one 45° jog. A lane whose
+   * pad is on its own layer (a through-hole pin) needs no via. `layer` (if set) must be `layers[0]`.
+   */
+  layers?: [string, string]
+  /**
+   * With `layers`: which lanes run on which layer. "halves" (default, the only one so far): the first half
+   * of the lanes in lane order (the larger half, when the count is odd) on `layers[0]`, the rest on
+   * `layers[1]`. Each half shifts as a block, so every lane keeps its exact pitch through the shift.
+   */
+  split?: "halves"
   /** Buses only: longest stretch a lane may run outside the bundle at each end. Default 5 mm. Left unset, the guides planner retries wider (14, 20, 30 mm) on TREE_NO_ROUTE before falling back to search; set explicitly, it is never widened. */
   maxUncoupled?: Length
   /** "auto", or the expected lane order as connection names; checked against the pads. */
@@ -406,6 +420,8 @@ export interface LaneReport {
   vias?: { at: Pt; from: string; to: string }[]
   /** With a stackup: the vias' barrel length summed (mm), from the stackup (src/stackup.ts). Not in `length`, which is planar as tscircuit's DRC measures it. */
   viaLength?: number
+  /** Split bundles (`layers`): the layer the lane runs on along the guide. */
+  layer?: string
 }
 
 /** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
@@ -475,6 +491,8 @@ export interface BundleReport {
   viaRows?: ViaRowReport[]
   /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
   skewWithVias?: number
+  /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
+  split?: { layers: [string, string]; lanes: Record<string, string[]> }
 }
 
 export interface RelaxReport {

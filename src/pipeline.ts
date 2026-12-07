@@ -52,6 +52,8 @@ export const reserveTuningRoom = (input: RelaxInput, _stage1: RoutedBundle): Rel
 export interface PipelineOptions {
   relax?: RelaxFn
   tune?: TuneStep
+  /** Places split bundles' via rows (src/split.ts). Default `placeViaRow` (src/viarow.ts). */
+  viaRow?: import("./split").ViaRowFn
 }
 
 export interface ResolvedRelaxOptions {
@@ -312,11 +314,13 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
   const obstacles: RelaxObstacle[] = []
   // The layers the guide runs on (a via row changes it); each obstacle blocks only the segments on its layers.
   const pathLayers = layerChanges(guide.path, rb.layer).layers
-  const used = new Set([rb.layer, ...pathLayers])
+  const used = new Set([rb.layer, ...pathLayers, ...(rb.layers ?? [])])
+  // A split bundle (layers) runs the whole guide on both of its layers: what blocks either blocks every segment.
+  const blocksOn = (ls: string[]) => (rb.layers && ls.some((l) => rb.layers!.includes(l)) ? [...new Set([...ls, ...rb.layers])] : ls)
   for (const o of srj.obstacles) {
     if (o.isCopperPour || o.connectedTo.some(mine)) continue
     if (!o.layers.some((l) => used.has(l)) && !o.isNonPlatedHole) continue
-    obstacles.push({ shape: obstacleShape(o), clearance: o.isNonPlatedHole ? holeClear : rb.clearance, layers: o.layers, net: o.connectedTo })
+    obstacles.push({ shape: obstacleShape(o), clearance: o.isNonPlatedHole ? holeClear : rb.clearance, layers: blocksOn(o.layers), net: o.connectedTo })
   }
   // Earlier phases' traces and earlier bundles' copper, as thin rotated rectangles.
   const segs: { a: Pt; b: Pt; width: number; layer: string; connection: string }[] = [...ctx.routed]
@@ -326,11 +330,13 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
   }
   for (const s of segs) {
     if (!used.has(s.layer) || mine(s.connection)) continue
-    obstacles.push({ shape: segmentShape(s.a, s.b, s.width), clearance: rb.clearance, layers: [s.layer], net: [s.connection] })
+    obstacles.push({ shape: segmentShape(s.a, s.b, s.width), clearance: rb.clearance, layers: blocksOn([s.layer]), net: [s.connection] })
   }
   // Lanes per straight, counted where stage 1's lanes cross the straight's midpoint square to it.
   const lines = [guide.path, ...guide.branches]
   const lanes = stage1.copper.filter((c) => c.role === "lane")
+  // Counted per layer: a split bundle's halves overlap, one on each layer.
+  const laneSets = [...new Set(lanes.map((c) => c.layer))].map((l) => lanes.filter((c) => c.layer === l))
   const N = rb.connections.length
   const reach = ((N - 1) * rb.pitch) / 2 + rb.pitch / 2
   const counts = lines.map((line) =>
@@ -340,7 +346,8 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
       const n = perpLeft(dir(a, b))
       const p = { x: m.x + n.x * reach, y: m.y + n.y * reach }
       const q = { x: m.x - n.x * reach, y: m.y - n.y * reach }
-      return new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size
+      // Per layer: a split bundle's halves overlap, each on its own layer.
+      return Math.max(0, ...laneSets.map((lanes) => new Set(lanes.filter((c) => segSegDist(c.a, c.b, p, q) < 1e-9).map((c) => c.connection)).size))
     }),
   )
   // A straight no lane crosses at its midpoint (a corner cut took it) carries what its neighbours do.
@@ -370,7 +377,7 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     geometry: opts.geometry ?? cfg.geometry ?? "45",
     // Every straight of the guide must stay long enough for the innermost lane after two 45° turns, as stage 1's
     // corner cut is: a shorter one leaves a lane segment under the minimum (SEGMENT_TOO_SHORT on the recheck).
-    minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.connections.length - 1) * rb.pitch) / 2, rb.width),
+    minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.layers ? Math.ceil(rb.connections.length / 2) - 1 : rb.connections.length - 1) * rb.pitch) / 2, rb.width),
     maxIterations: opts.maxIterations,
   }
 }
