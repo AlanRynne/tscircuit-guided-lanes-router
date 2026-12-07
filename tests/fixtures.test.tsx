@@ -346,6 +346,22 @@ describe("router fixtures: integration", () => {
     expect(b.warnings.some((w) => /invert a pair's polarity/.test(w))).toBe(true)
   })
 
+  test("SWAP-PAIR-GND: the designer's GND vias stay as placed; the crossover moves clear of them and adds no GND via", async () => {
+    const r = await render("SWAP-PAIR-GND")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBe(1)
+    const sw = b.swaps![0]!
+    // SWAP-PAIR's spot (by the far end) is taken: the block ends before the GND vias' keep-out.
+    expect(sw.at.x + sw.length).toBeLessThan(14 - 0.3)
+    // Only the two hand-placed vias and the crossover's two: the router adds no GND vias.
+    const routeVias = r.traces.flatMap((t) => t.route.filter((p: any) => p.route_type === "via"))
+    expect(routeVias.length).toBe(2)
+    const vias = r.circuitJson.filter((e: any) => e.type === "pcb_via")
+    expect(vias.length).toBe(4)
+    for (const y of [0.75, -0.75]) expect(vias.some((v: any) => Math.abs(v.x - 14) < 1e-6 && Math.abs(v.y - y) < 1e-6)).toBe(true)
+  })
+
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")
     const others = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))

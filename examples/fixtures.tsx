@@ -279,6 +279,22 @@ export const pairFixtures: (Fixture & { expect?: string })[] = [
     bundles: [{ pair: "USB", path: pairStraight, swaps: "off" }],
     board: pairBoard({ a: { x: -20, y: 0 }, b: { x: 20, y: 0 }, swap: true }),
   },
+  // The designer's own GND vias beside the pair where SWAP-PAIR crosses over: the router adds none, and its
+  // crossover moves along the pair to keep clear of them.
+  {
+    id: "SWAP-PAIR-GND",
+    title: "Pair polarity with hand-placed GND vias where the crossover would go: it moves clear of them",
+    bundles: [{ pair: "USB", path: pairStraight }],
+    board: pairBoard({
+      a: { x: -20, y: 0 },
+      b: { x: 20, y: 0 },
+      swap: true,
+      extra: [
+        <net key="gnd" name="GND" />,
+        ...[0.75, -0.75].map((y) => <via key={y} pcbX={14} pcbY={y} fromLayer="top" toLayer="bottom" holeDiameter="0.3mm" outerDiameter="0.6mm" connectsTo="net.GND" />),
+      ],
+    }),
+  },
 ]
 
 export const integrationFixtures: Fixture[] = [
