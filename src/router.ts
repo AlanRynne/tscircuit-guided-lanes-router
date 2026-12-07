@@ -78,6 +78,8 @@ export const MAX_UNCOUPLED_LADDER = [14, 20, 30]
 /** Clearance when the routing data has none: the DRC's own default (see rules.ts). */
 export const DEFAULT_CLEARANCE = DRC_DEFAULTS.traceToPad
 export const BUMP_MAX_DISTANCE_FROM_BEND = 15
+/** Length tscircuit's DRC adds for each via on a trace (@tscircuit/checks getPcbTraceLength), in mm. */
+export const DRC_VIA_LENGTH = 1.6
 /** Each bump adds 2h(√2 − 1) ≈ 0.83·h of length. */
 export const BUMP_GAIN = 2 * (Math.SQRT2 - 1)
 /** Aim this fraction inside the skew limit, never at it. */
@@ -2559,6 +2561,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // A block cuts every lane of its line square across one straight and splices in the block's lanes: the
   // lane arriving in slot i leaves in slot target[i], on the tail of the lane that was built there.
   const swapsReport: SwapReport[] = []
+  const trunkMoves: { s: number; occ: Map<string, string> }[] = []
   if (swapEnds) {
     const late = swapCfg!.place === "late"
     const endIdx = new Map(swapEnds.endOrder.map((k, i) => [k, i]))
@@ -2567,6 +2570,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const cur = new Map(built.map((x) => [x.name, x.core.slice()]))
     const swapVias = new Map<string, LayerChange[]>(built.map((x) => [x.name, []]))
     const lineNames = taps ? nodeOrder : [startOrder]
+    // Who runs in each trunk slot after each block, by distance along the trunk: for the bend skew report.
+    trunkMoves.length = 0
     const depth = (ni: number): number => (ni === 0 ? 0 : 1 + depth(parentOf[ni]!))
     const nodes = lineNames.map((_, ni) => ni).sort((a, b) => depth(b) - depth(a) || a - b)
     const boardLayers = copperLayers(srj.layerCount)
@@ -2662,6 +2667,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         occ.set(names[dest]!, conn)
         if (dest !== i) moved.push(conn)
       })
+      if (ni === 0) trunkMoves.push({ s: along(centerline, P).s, occ: new Map(occ) })
       swapsReport.push({ at: P, length: blk.length, line: ni, sections: blk.sections.length, vias: blk.viaCount, under: found.under, lanes: moved })
       return "sorted"
     }
@@ -2760,7 +2766,18 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   }
 
   // The skew each bend of the centerline adds, measured on the lanes (src/skew.ts); a later opposite bend cancels it.
-  const bendSkew = branchPaths.length || split || swapEnds ? [] : bendSkews(centerline, cores.filter((_, li) => isSig[li]), offsets.filter((_, li) => isSig[li]))
+  // A swapped bus: each bend's gain goes to the lane in that slot there (lanes change slots at swap blocks).
+  const sigIdx = built.map((_, li) => li).filter((li) => isSig[li])
+  const swapLaneAt = (k: number) => {
+    const sk = polylineLength(centerline.slice(0, k + 1))
+    const last = [...trunkMoves].reverse().find((m) => m.s < sk)
+    const slotName = sigIdx.map((li) => ordered[li]!.conn.name)
+    return slotName.map((nm) => sigIdx.findIndex((li) => ordered[li]!.conn.name === (last?.occ.get(nm) ?? nm)))
+  }
+  const bendSkew =
+    branchPaths.length || split || (swapEnds && taps)
+      ? []
+      : bendSkews(centerline, cores.filter((_, li) => isSig[li]), offsets.filter((_, li) => isSig[li]), swapEnds ? swapLaneAt : undefined)
 
   // Pair skew correction.
   let bumps = 0
@@ -2977,13 +2994,29 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Length rules, as tscircuit's DRC checks them (pad to pad, planar): maxLengthSkew over the lanes and
   // the lengthMatchTo connections routed in earlier phases, and min/max length (targetLength ± tolerance).
   const signal = <T,>(xs: T[]) => xs.filter((_, li) => isSig[li])
-  const lengthsOf = (pts: Pt[][]) => pts.map((q, li) => polylineLength(q) + lead[li]!)
+  // tscircuit's DRC adds DRC_VIA_LENGTH per via to a trace's length (@tscircuit/checks getPcbTraceLength), so
+  // the length rules count each lane's vias the same way: a lane that crosses under in a swap block or changes
+  // layer in a via row is that much longer to the DRC. Reported lane lengths stay planar.
+  const viaLeadOf = (bs: Built[]) => bs.map((x) => viasOf(x).length * DRC_VIA_LENGTH)
+  let viaLead = viaLeadOf(built)
+  const planarOf = (pts: Pt[][]) => pts.map((q, li) => polylineLength(q) + lead[li]!)
+  const lengthsOf = (pts: Pt[][]) => planarOf(pts).map((l, li) => l + viaLead[li]!)
   let lengths = lengthsOf(lanesPts)
   const busData = rb.kind === "bus" && !rb.single ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
   const matchNames = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
-  const earlier = earlierLengths(srj)
-  // Bundles routed earlier in this phase count too (a strobe pair before the bus that matches it).
-  for (const c of ctx.routed) if (c.role === "lane" || c.role === "stub") earlier.set(c.connection, (earlier.get(c.connection) ?? 0) + dist(c.a, c.b))
+  const earlier = earlierLengths(srj, true)
+  // Bundles routed earlier in this phase count too (a strobe pair before the bus that matches it). A via is
+  // copper on every layer it spans, all at one point: it counts once.
+  const seenVias = new Set<string>()
+  for (const c of ctx.routed) {
+    if (c.role === "lane" || c.role === "stub") earlier.set(c.connection, (earlier.get(c.connection) ?? 0) + dist(c.a, c.b))
+    else if (c.role === "via") {
+      const key = `${c.connection}|${c.a.x.toFixed(6)},${c.a.y.toFixed(6)}`
+      if (seenVias.has(key)) continue
+      seenVias.add(key)
+      earlier.set(c.connection, (earlier.get(c.connection) ?? 0) + DRC_VIA_LENGTH)
+    }
+  }
   const fixed = matchNames.flatMap((n) => (earlier.has(n) ? [earlier.get(n)!] : []))
   const rules = { skewLimit: rb.skewLimit, minLength: rb.minLength, maxLength: rb.maxLength, fixed }
   const broken = (ls: number[]) => {
@@ -3020,7 +3053,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
     // Only signal lanes are tuned; guards keep their stubs (expand puts them back in lane order).
     const sigBuilt = built.filter((_, li) => isSig[li])
-    const sigLead = lead.filter((_, li) => isSig[li])
+    const sigLead = lead.map((l, li) => l + viaLead[li]!).filter((_, li) => isSig[li])
     const lanesIn: TuneLane[] = sigBuilt.map((x, i) => ({ name: x.name, start: tuneEnd(x, "start"), end: tuneEnd(x, "end"), inner: x.core.slice(1, -1), ...(sigLead[i] ? { lead: sigLead[i] } : {}) }))
     const expand = (stubs: { start: Pt[]; end: Pt[] }[]) => {
       let k = 0
@@ -3086,6 +3119,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const bs = withStubs(expand(result.lanes))!
       ;({ lanesPts, copper, extraTraces } = assemble(bs))
       built.splice(0, built.length, ...bs)
+      viaLead = viaLeadOf(built)
       lengths = lengthsOf(lanesPts)
       delays = delaysOf(built)
       uncoupled.splice(0, uncoupled.length, ...bs.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) })))
@@ -3098,7 +3132,10 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
   }
   // Tuning zone: what the stubs couldn't absorb (src/meander.ts).
-  const zoneCfg = typeof cfg.tune === "object" ? cfg.tune : undefined
+  // A swapped bus whose lanes cross under different numbers of times (each crossing is two vias, which the DRC
+  // counts as length) tries a zone on its longest straight when the stubs can't absorb the difference.
+  const zoneCfg: TuneZoneConfig | undefined =
+    typeof cfg.tune === "object" ? cfg.tune : cfg.tune === undefined && swapsReport.length && rb.kind === "bus" && !split && !rb.guards ? { at: "auto" } : undefined
   let zoneShortfall: { name: string; need: number; reason: string }[] = []
   if (zoneCfg && broken(signal(lengths))) {
     if (rb.guards) fail("TUNE_ZONE_UNSUPPORTED", rb, "a bus with guard lanes doesn't take a tuning zone yet: its guards would have to fan out with it")
@@ -3126,6 +3163,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     else {
       built.splice(0, built.length, ...z.bs)
       ;({ lanesPts, copper, extraTraces } = z)
+      viaLead = viaLeadOf(built)
       lengths = lengthsOf(lanesPts)
       // The zone tunes planar length; a bus matched by delay is rechecked by delay below.
       delays = delaysOf(built)
@@ -3151,7 +3189,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   if (matchDelay && delaySkew! > delayLimit! + 1e-8)
     fail("DELAY_SKEW_EXCEEDED", rb, `the lanes' delays differ by ${delaySkew!.toFixed(3)} ps, over the ${+delayLimit!.toFixed(4)} ps maxDelaySkew${why()}`)
   if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-8)
-    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${why()}`)
+    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${viaLead.some((v) => v > 0) ? ` (as tscircuit's DRC measures it: each via counts ${DRC_VIA_LENGTH} mm)` : ""}${why()}`)
   lengths.forEach((len, li) => {
     const name = built[li]!.name
     if (!isSig[li]) return
@@ -3249,7 +3287,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     )
     return [{
       connection: x.name,
-      length: lengths[i]!,
+      length: lengths[i]! - viaLead[i]!,
       uncoupledStart: uncoupled[i]!.s,
       uncoupledEnd: uncoupled[i]!.e,
       ...(lead[i] ? { fanoutLength: lead[i] } : {}),
@@ -3294,9 +3332,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       ...(swapsReport.length ? { swaps: swapsReport } : {}),
       ...(rows.length || split?.rows.length ? { viaRows: [...rows.map((r) => ({ at: r.at, from: r.from, to: r.to, rows: r.rows, length: r.length, halfWidth: r.halfWidth, rowPitch: r.rowPitch })), ...(split?.rows ?? [])] } : {}),
       ...(split ? { split: { layers: rb.layers!, lanes: split.byLayer } } : {}),
-      totalLength: signal(lengths).reduce((a, b) => a + b, 0),
+      totalLength: signal(planarOf(lanesPts)).reduce((a, b) => a + b, 0),
       bends: signal(lanesPts).reduce((a, pts) => a + countBends(pts, 1, arcs.length ? arcChord : undefined), 0),
-      longestLine: Math.max(...signal(lengths)),
+      longestLine: Math.max(...signal(planarOf(lanesPts))),
       ...(guardsReport ? { guards: guardsReport } : {}),
       rules: {
         clearance: rb.clearance,
@@ -3436,11 +3474,12 @@ function placeTuningZone<T extends { lanesPts: Pt[][] }>(o: {
 }
 
 /** Planar length of every connection earlier phases routed, summed over its traces (as the solver's lengthMatchTo check measures it). */
-function earlierLengths(srj: SimpleRouteJsonInput): Map<string, number> {
+/** Earlier traces' lengths by connection; with `vias`, each via counts DRC_VIA_LENGTH, as tscircuit's DRC measures. */
+function earlierLengths(srj: SimpleRouteJsonInput, vias = false): Map<string, number> {
   const lengths = new Map<string, number>()
   for (const t of srj.traces ?? []) {
     const wires = t.route.filter((r): r is SrjWire => r.route_type === "wire")
-    let L = 0
+    let L = vias ? t.route.filter((r) => r.route_type === "via").length * DRC_VIA_LENGTH : 0
     for (let i = 1; i < wires.length; i++) L += Math.hypot(wires[i]!.x - wires[i - 1]!.x, wires[i]!.y - wires[i - 1]!.y)
     const name = t.connection_name ?? t.pcb_trace_id
     lengths.set(name, (lengths.get(name) ?? 0) + L)

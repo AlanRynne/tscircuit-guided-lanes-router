@@ -575,7 +575,7 @@ export interface GuidedLanesConfig {
 
 export interface LaneReport {
   connection: string
-  /** Pin to pin, planar, as tscircuit's DRC measures it: a fanout's trace before the lane is in it (`fanoutLength`). */
+  /** Pin to pin, planar: a fanout's trace before the lane is in it (`fanoutLength`). tscircuit's DRC adds 1.6 mm (DRC_VIA_LENGTH) per via in `vias` on top; length rules count that too. */
   length: number
   /** The fanout trace from the pin to the exit this lane starts (or ends) at, mm; included in `length`. */
   fanoutLength?: number
@@ -650,7 +650,7 @@ export interface BundleReport {
   /** With `corners: "arc"`: the centerline radius used at every corner (mm). */
   cornerRadius?: number
   lanes: LaneReport[]
-  /** Longest minus shortest lane, pad to pad (stubs included). */
+  /** Longest minus shortest lane, pad to pad (stubs included), as tscircuit's DRC measures it: planar length plus 1.6 mm (DRC_VIA_LENGTH) per via. */
   skew: number
   /** Longest minus shortest lane along the guide path alone, from bends; stubs excluded. */
   pathSkew: number
@@ -721,7 +721,7 @@ export interface BundleReport {
   viaRows?: ViaRowReport[]
   /** Lane swaps (custom pin mappings): one entry per swap block, in the order they were placed (leaves first). */
   swaps?: SwapReport[]
-  /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
+  /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` counts each via as the DRC does (a fixed 1.6 mm). */
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
