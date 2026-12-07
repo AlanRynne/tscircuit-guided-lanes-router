@@ -352,7 +352,7 @@ function bench(site: Site) {
 <td class="num">${r.bends} / ${r.default.bends ?? "–"}${r.checks.bends === undefined ? "" : ` ${mark(r.checks.bends)}`}</td>
 <td class="num">${r.vias} / ${r.default.vias ?? "–"}</td>
 <td class="num">${r.layerChanges || r.viaRows ? `${r.viaRows} / ${r.layerChanges}` : "–"}</td>
-<td class="num">${r.ms} ${mark(r.checks.runtime)}</td></tr>`
+<td class="num">${r.ms}${r.routerMs === undefined ? "" : ` (routing ${r.routerMs})`} ${mark(r.checks.runtime)}</td></tr>`
     })
     .join("")
   const gates = b.gates

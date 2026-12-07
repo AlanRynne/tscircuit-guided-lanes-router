@@ -547,7 +547,10 @@ export interface GuidedLanesConfig {
 
 export interface LaneReport {
   connection: string
+  /** Pin to pin, planar, as tscircuit's DRC measures it: a fanout's trace before the lane is in it (`fanoutLength`). */
   length: number
+  /** The fanout trace from the pin to the exit this lane starts (or ends) at, mm; included in `length`. */
+  fanoutLength?: number
   uncoupledStart: number
   uncoupledEnd: number
   /** Routed length / shortest obstacle-free path length, first point to last (see src/metrics.ts). 1 is a straight run. */

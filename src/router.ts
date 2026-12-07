@@ -783,7 +783,8 @@ function padsOf(srj: SimpleRouteJsonInput, conn: SrjConnection, rb: ResolvedBund
     const exitVia = entry === "fanout" && !p.pcb_port_id && rb.rules.layerCount >= 2
     if (checkLayer && !exitVia && !layers.includes(rb.layer) && p.layer !== rb.layer)
       fail("LAYER_MISMATCH", rb, `${p.pcb_port_id ? "pad" : "fanout exit"} ${label} is on ${layers.join("/")}, the bundle is on ${rb.layer}`, label)
-    return { point: p, pos, shape: entry !== "fanout" && ob ? obstacleShape(ob) : undefined, layers, label }
+    // A fanout exit is a point on the region's edge, no pad; the pads at a fanout bundle's other end keep their shapes.
+    return { point: p, pos, shape: ob && !(entry === "fanout" && !p.pcb_port_id) ? obstacleShape(ob) : undefined, layers, label }
   })
 }
 
@@ -1125,6 +1126,22 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     if (explicit || (typeof cfg.tree === "object" && cfg.tree.mergeNets)) throw e
     return planForWith(ctx, cfg, rb, entry, index, "search")
   }
+}
+
+/**
+ * The detour measure's shortest free path, remembered per board: plan checks and relax rechecks route
+ * the same lanes between the same end points again and again. Keyed by the obstacle list (never changed in
+ * place) and everything else the search reads; bounds are the obstacle list's board's.
+ */
+const detourMemos = new WeakMap<object, Map<string, number | undefined>>()
+function detourMemo(srj: SimpleRouteJsonInput, key: string, solve: () => number | undefined) {
+  let m = detourMemos.get(srj.obstacles)
+  if (!m) detourMemos.set(srj.obstacles, (m = new Map()))
+  const k = `${srj.bounds.minX},${srj.bounds.maxX},${srj.bounds.minY},${srj.bounds.maxY}|${key}`
+  if (m.has(k)) return m.get(k)
+  const v = solve()
+  m.set(k, v)
+  return v
 }
 
 /** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
@@ -2715,10 +2732,20 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const { lane } = bs[li]!
       const exitJog = entry === "fanout" ? [lane.start, lane.end].flatMap((pad, k) => (isFanoutExit(pad) ? [k ? bs[li]!.eStub.pts : bs[li]!.sStub.pts] : [])) : []
       const onExitJog = (a: Pt, b: Pt) => exitJog.some((st) => st.some((q) => dist(q, a) < 1e-9) && st.some((q) => dist(q, b) < 1e-9))
+      // A pair fans out to its pads' pitch: each line leaves its pad straight and jogs in onto the coupled pitch.
+      // At a connector a little wider than the pair (0.65 mm pads, 0.4 mm pitch) that jog is as short as the pads
+      // are off the lane, so it may be under the minimum (the last, diagonal segment of a pad's stub, and only that).
+      const fanIn = rb.kind === "pair" ? [bs[li]!.sStub.pts, bs[li]!.eStub.pts].filter((st) => st.length >= 3) : []
+      const onFanIn = (a: Pt, b: Pt) =>
+        fanIn.some((st) => {
+          const n = st.length
+          const [P, J] = [st[n - 2]!, st[n - 1]!]
+          return ((dist(P, a) < 1e-9 && dist(J, b) < 1e-9) || (dist(P, b) < 1e-9 && dist(J, a) < 1e-9)) && Math.abs(Math.abs(dir(P, J).x) - Math.abs(dir(P, J).y)) < 1e-6
+        })
       for (let s = 0; s < pts.length - 1; s++) {
         const L = dist(pts[s]!, pts[s + 1]!)
         const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
-        if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!) && !arcChord(pts[s]!, pts[s + 1]!))
+        if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!) && !onFanIn(pts[s]!, pts[s + 1]!) && !arcChord(pts[s]!, pts[s + 1]!))
           tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${bs[li]!.name}, near ${fmt(pts[s]!)}`))
       }
     })
@@ -2812,10 +2839,18 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     if (!dpmCache.has(layer)) dpmCache.set(layer, dpmFn(layer, ctx.stackup!, Math.min(w, rb.impedance?.byLayer[layer]?.width ?? w)))
     return dpmCache.get(layer)!
   }
+  // A lane that starts or ends at a fanout exit continues the fanout's trace from the pin; tscircuit's DRC
+  // measures the connection pin to pin, so that trace's length (`lead`) counts in every length rule here
+  // (and its delay, at the lane's start layer, in a delay match).
+  const own = earlierLengths(srj)
+  const leadOf = new Map(built.map((x) => [x.name, entry === "fanout" && (isFanoutExit(x.lane.start) || isFanoutExit(x.lane.end)) ? own.get(x.name) ?? 0 : 0]))
+  const lead = built.map((x) => leadOf.get(x.name)!)
   /** A lane's delay with these stubs (ps). */
   const delayOf = (x: Built, start: Pt[] = x.sStub.pts, end: Pt[] = x.eStub.pts) => {
     const y = start === x.sStub.pts && end === x.eStub.pts ? x : { ...x, sStub: { ...x.sStub, pts: start }, eStub: { ...x.eStub, pts: end } }
-    return laneDelay(laneRuns(y, rawOf(y, start, end)).map((r) => ({ length: dist(r.a, r.b), layer: r.layer })), viasOf(y), ctx.stackup!, dpm)
+    const runs = laneRuns(y, rawOf(y, start, end)).map((r) => ({ length: dist(r.a, r.b), layer: r.layer }))
+    const l0 = leadOf.get(x.name)!
+    return laneDelay(l0 ? [{ length: l0, layer: runs[0]!.layer }, ...runs] : runs, viasOf(y), ctx.stackup!, dpm)
   }
   /** The lanes' delays, or undefined when the stackup can't give them (no stackup, or no Dk) and the bundle doesn't need them. */
   const delaysOf = (bs: Built[]): number[] | undefined => {
@@ -2850,7 +2885,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Length rules, as tscircuit's DRC checks them (pad to pad, planar): maxLengthSkew over the lanes and
   // the lengthMatchTo connections routed in earlier phases, and min/max length (targetLength ± tolerance).
   const signal = <T,>(xs: T[]) => xs.filter((_, li) => isSig[li])
-  let lengths = lanesPts.map((pts) => polylineLength(pts))
+  const lengthsOf = (pts: Pt[][]) => pts.map((q, li) => polylineLength(q) + lead[li]!)
+  let lengths = lengthsOf(lanesPts)
   const busData = rb.kind === "bus" && !rb.single ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
   const matchNames = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
   const earlier = earlierLengths(srj)
@@ -2892,7 +2928,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     }
     // Only signal lanes are tuned; guards keep their stubs (expand puts them back in lane order).
     const sigBuilt = built.filter((_, li) => isSig[li])
-    const lanesIn: TuneLane[] = sigBuilt.map((x) => ({ name: x.name, start: tuneEnd(x, "start"), end: tuneEnd(x, "end"), inner: x.core.slice(1, -1) }))
+    const sigLead = lead.filter((_, li) => isSig[li])
+    const lanesIn: TuneLane[] = sigBuilt.map((x, i) => ({ name: x.name, start: tuneEnd(x, "start"), end: tuneEnd(x, "end"), inner: x.core.slice(1, -1), ...(sigLead[i] ? { lead: sigLead[i] } : {}) }))
     const expand = (stubs: { start: Pt[]; end: Pt[] }[]) => {
       let k = 0
       return built.map((x, li) => (isSig[li] ? stubs[k++]! : { start: x.sStub.pts, end: x.eStub.pts }))
@@ -2957,7 +2994,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const bs = withStubs(expand(result.lanes))!
       ;({ lanesPts, copper, extraTraces } = assemble(bs))
       built.splice(0, built.length, ...bs)
-      lengths = lanesPts.map((pts) => polylineLength(pts))
+      lengths = lengthsOf(lanesPts)
       delays = delaysOf(built)
       uncoupled.splice(0, uncoupled.length, ...bs.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) })))
     }
@@ -2997,7 +3034,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     else {
       built.splice(0, built.length, ...z.bs)
       ;({ lanesPts, copper, extraTraces } = z)
-      lengths = lanesPts.map((pts) => polylineLength(pts))
+      lengths = lengthsOf(lanesPts)
       // The zone tunes planar length; a bus matched by delay is rechecked by delay below.
       delays = delaysOf(built)
       // The zone's window is planar length (mm). Under match "delay" the stubs' window is in ps and stays as
@@ -3104,13 +3141,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   const lanesReport: LaneReport[] = built.flatMap((x, i) => {
     if (!isSig[i]) return []
     const pts = lanesPts[i]!
-    const direct = freePathLength(pts[0]!, pts[pts.length - 1]!, x.name, metricObstacles, w / 2 + rb.clearance, srj.bounds, cell)
+    const direct = detourMemo(srj, `${rb.layer}|${rb.clearance}|${srj.minTraceToHoleEdgeClearance}|${x.name}|${pts[0]!.x},${pts[0]!.y}|${pts[pts.length - 1]!.x},${pts[pts.length - 1]!.y}|${w / 2 + rb.clearance}|${cell}`, () =>
+      freePathLength(pts[0]!, pts[pts.length - 1]!, x.name, metricObstacles, w / 2 + rb.clearance, srj.bounds, cell),
+    )
     return [{
       connection: x.name,
       length: lengths[i]!,
       uncoupledStart: uncoupled[i]!.s,
       uncoupledEnd: uncoupled[i]!.e,
-      detour: direct && direct > 1e-9 ? lengths[i]! / direct : 1,
+      ...(lead[i] ? { fanoutLength: lead[i] } : {}),
+      detour: direct && direct > 1e-9 ? polylineLength(pts) / direct : 1,
       grouped: groupedShare(x.name, metricSegs, p * 1.5),
       ...(laneVias[i]!.length ? { vias: laneVias[i]!.map((v) => ({ at: v.at, from: v.from, to: v.to })) } : {}),
       ...(split ? { layer: split.lanes.get(x.name)!.layer } : {}),

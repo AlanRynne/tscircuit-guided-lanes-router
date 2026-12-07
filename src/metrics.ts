@@ -94,31 +94,50 @@ export function freePathLength(
   // Dijkstra with a binary heap.
   const D = new Float64Array(W * H).fill(Infinity)
   const prev = new Int32Array(W * H).fill(-1)
-  const heap: [number, number][] = []
+  // A binary heap in two parallel arrays (no tuple per entry); the same sift steps as a heap of pairs.
+  const hd: number[] = []
+  const hv: number[] = []
   const push = (d: number, v: number) => {
-    heap.push([d, v])
-    let k = heap.length - 1
+    hd.push(d)
+    hv.push(v)
+    let k = hd.length - 1
     while (k > 0) {
       const u = (k - 1) >> 1
-      if (heap[u]![0] <= heap[k]![0]) break
-      ;[heap[u], heap[k]] = [heap[k]!, heap[u]!]
+      if (hd[u]! <= hd[k]!) break
+      const td = hd[u]!
+      hd[u] = hd[k]!
+      hd[k] = td
+      const tv = hv[u]!
+      hv[u] = hv[k]!
+      hv[k] = tv
       k = u
     }
   }
+  let popped = 0
+  /** Take the cheapest entry: returns its vertex; its distance is `popped`. */
   const pop = () => {
-    const top = heap[0]!
-    const last = heap.pop()!
-    if (heap.length) {
-      heap[0] = last
+    popped = hd[0]!
+    const top = hv[0]!
+    const ld = hd.pop()!
+    const lv = hv.pop()!
+    const n = hd.length
+    if (n) {
+      hd[0] = ld
+      hv[0] = lv
       let k = 0
       for (;;) {
         const l = 2 * k + 1
         const r = l + 1
         let m = k
-        if (l < heap.length && heap[l]![0] < heap[m]![0]) m = l
-        if (r < heap.length && heap[r]![0] < heap[m]![0]) m = r
+        if (l < n && hd[l]! < hd[m]!) m = l
+        if (r < n && hd[r]! < hd[m]!) m = r
         if (m === k) break
-        ;[heap[m], heap[k]] = [heap[k]!, heap[m]!]
+        const td = hd[m]!
+        hd[m] = hd[k]!
+        hd[k] = td
+        const tv = hv[m]!
+        hv[m] = hv[k]!
+        hv[k] = tv
         k = m
       }
     }
@@ -128,8 +147,9 @@ export function freePathLength(
   const t = ti + tj * W
   D[s] = 0
   push(0, s)
-  while (heap.length) {
-    const [d, v] = pop()
+  while (hd.length) {
+    const v = pop()
+    const d = popped
     if (d > D[v]!) continue
     if (v === t) break
     const vi = v % W

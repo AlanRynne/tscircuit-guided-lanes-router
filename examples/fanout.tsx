@@ -26,7 +26,8 @@ export const fanoutBoard =
     </board>
   )
 
-export const fanoutBundle = (layer?: string): BundleConfig => ({ bus: "BUS", entry: "fanout", layer, path: [{ x: -8, y: 0 }, { x: 18, y: 0 }] })
+// The outer lanes jog 2.7 mm from J2's 1.27 mm pitch to the bus's, after leaving their pads: just over the default 5 mm uncoupled.
+export const fanoutBundle = (layer?: string): BundleConfig => ({ bus: "BUS", entry: "fanout", layer, maxUncoupled: "6mm", path: [{ x: -8, y: 0 }, { x: 18, y: 0 }] })
 
 export const fanoutFixtures: Fixture[] = [
   { id: "F1", title: "Fanout exits: a <fanout> region escapes U1, the bus starts at its exits", bundles: [fanoutBundle()], board: fanoutBoard() },

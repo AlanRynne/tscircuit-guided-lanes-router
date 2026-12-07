@@ -49,8 +49,8 @@ export const usbEthBundles: BundleConfig[] = [
 ]
 
 /** A two-pin pad group at the pair pitch: pin 1 at the bottom. */
-const PairPads = (p: { name: string; x: number; y: number; n?: number; rotation?: number }) => (
-  <PadRow name={p.name} n={p.n ?? 2} pitch={PAIR_PITCH} padLength={1.2} padWidth={0.5} x={p.x} y={p.y} rotation={p.rotation} />
+const PairPads = (p: { name: string; x: number; y: number; n?: number; rotation?: number; pitch?: number }) => (
+  <PadRow name={p.name} n={p.n ?? 2} pitch={p.pitch ?? PAIR_PITCH} padLength={1.2} padWidth={Math.min(0.5, 0.6 * (p.pitch ?? PAIR_PITCH))} x={p.x} y={p.y} rotation={p.rotation} />
 )
 
 type PairDecl = { name: string; p: string; n: string; impedance: string; skew: string }
@@ -64,17 +64,18 @@ const pairs: PairDecl[] = [
  * The board. `gap` writes a pcbTraceGap on every pair: only for checking the board's geometry before the
  * impedance solve (Phase 4 O) fills the gap in; the gate board itself leaves it out.
  */
-export const usbEthBoardWith = (o: { gap?: string } = {}) => (phase: ReactElement, lanes?: GuidedLanesAlgorithm) => (
+/** `padPitch`: every pair's pads at this pitch (default 1 mm); at a connector's 0.65 mm each line necks in with a short jog. */
+export const usbEthBoardWith = (o: { gap?: string; padPitch?: number } = {}) => (phase: ReactElement, lanes?: GuidedLanesAlgorithm) => (
   <board width="100mm" height="40mm" layers={4} fabricatorPreset="jlcpcb_standard">
     {phase}
     {/* J1 (USB connector) and the MCU's USB pins, facing each other. */}
-    <PairPads name="J1" x={J1.x} y={J1.y} />
-    <PairPads name="U1A" x={U1.x - 6} y={U1.y} />
+    <PairPads name="J1" x={J1.x} y={J1.y} pitch={o.padPitch} />
+    <PairPads name="U1A" x={U1.x - 6} y={U1.y} pitch={o.padPitch} />
     {/* The MCU's PHY pins and the magnetics. */}
-    <PairPads name="U1B" x={U1.x + 6} y={U1.y + TX.at} />
-    <PairPads name="U1C" x={U1.x + 6} y={U1.y + RX.at} />
-    <PairPads name="J2A" x={J2.x} y={TX.to} />
-    <PairPads name="J2B" x={J2.x} y={RX.to} />
+    <PairPads name="U1B" x={U1.x + 6} y={U1.y + TX.at} pitch={o.padPitch} />
+    <PairPads name="U1C" x={U1.x + 6} y={U1.y + RX.at} pitch={o.padPitch} />
+    <PairPads name="J2A" x={J2.x} y={TX.to} pitch={o.padPitch} />
+    <PairPads name="J2B" x={J2.x} y={RX.to} pitch={o.padPitch} />
     <trace name="USB_DP" from=".J1 > .pin2" to=".U1A > .pin2" routingPhaseIndex={1} />
     <trace name="USB_DM" from=".J1 > .pin1" to=".U1A > .pin1" routingPhaseIndex={1} />
     <trace name="TX_P" from=".U1B > .pin2" to=".J2A > .pin2" routingPhaseIndex={1} />

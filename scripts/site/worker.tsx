@@ -166,9 +166,20 @@ function parseImpedance(v: number | string): { nominal: number; min: number; max
 }
 
 let srj: any
+/** Time inside our routing phases alone (start to complete), apart from the rest of tscircuit's render. */
+let routerMs = 0
 const capture = (fn: (s: any) => Promise<any>) => async (s: any) => {
   srj ??= s
-  return fn(s)
+  const r: any = await fn(s)
+  if (r && typeof r.start === "function" && typeof r.on === "function") {
+    let t0 = 0
+    const start = r.start.bind(r)
+    r.start = () => ((t0 = performance.now()), start())
+    const stop = () => (routerMs += performance.now() - t0)
+    r.on("complete", stop)
+    r.on("error", stop)
+  }
+  return r
 }
 const phase = (i: number, b: BundleConfig[]) => {
   if (kind === "mixer") bundles = b
@@ -186,7 +197,7 @@ await c.renderUntilSettled().catch((e: any) => (crashed = String(e?.message ?? e
 const ms = Math.round(performance.now() - t0)
 const cj = c.getCircuitJson() as any[]
 
-const out: any = { id, variant, ms }
+const out: any = { id, variant, ms, ...(variant === "guided" ? { routerMs: Math.round(routerMs) } : {}) }
 if (variant === "unrouted") {
   out.lines = (srj?.connections ?? []).map((x: any) => x.source_trace_id ?? x.name)
   // The reference tree: the drawn path (trunk) and branches, as the designer gave them.
