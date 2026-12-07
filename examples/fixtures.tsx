@@ -6,7 +6,7 @@ import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
 import { fanoutFixtures } from "./fanout"
 import { dualRowFixtures } from "./dualrow"
-import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
+import { splitDetourFixture, splitFixture, splitOneLayerFixture, splitRiffleFixture, splitSwapFixture } from "./split"
 import { layerFixtures } from "./layers"
 import { layerTreeFixtures } from "./layers-anywhere"
 import { delayFixtures } from "./delay"
@@ -461,7 +461,7 @@ integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture,
 
 integrationFixtures.push(...fanoutFixtures)
 
-integrationFixtures.push(splitFixture, splitDetourFixture)
+integrationFixtures.push(splitFixture, splitDetourFixture, splitSwapFixture, splitRiffleFixture)
 errorFixtures.push(splitOneLayerFixture)
 
 integrationFixtures.push(crossFixture)
