@@ -1,6 +1,7 @@
 import { add, dir, dist, dot, mul, perpLeft, polylineLength, rotate, sub, type Pt } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
-import { bundleLabel, offsetPolyline, resolveBundle } from "./router"
+import { bundleLabel, resolveBundle } from "./bundle"
+import { offsetPolyline } from "./path"
 import { boardRules } from "./rules"
 import { parseLength } from "./units"
 import { placeViaRow } from "./viarow"

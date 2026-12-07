@@ -5,15 +5,14 @@ import { pointInPolygon } from "./rules"
 import {
   type ResolvedBundle,
   bundleLabel,
-  chamferPath,
-  cleanPath,
   defaultCornerLength,
   laneOffset,
   minSegmentLength,
   netMatcher,
   obstacleShape,
   resolveBundle,
-} from "./router"
+} from "./bundle"
+import { chamferPath, cleanPath } from "./path"
 import { obstacleIndex, traceIndex } from "./spatial"
 import { parseLength } from "./units"
 import { layerChanges, placeViaRow } from "./viarow"

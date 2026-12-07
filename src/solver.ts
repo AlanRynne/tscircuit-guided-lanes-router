@@ -8,7 +8,7 @@ import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
-import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
+import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
 import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 /** Everything the solver takes: the routing data, the bundles, and the phase's options. */

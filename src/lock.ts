@@ -1,6 +1,7 @@
 import { GuidedLanesError } from "./errors"
 import { segShapeDist, type Pt } from "./geometry"
-import { clearanceViolations, netMatcher, resolveBundle, type CopperSeg, type RouteContext, type RoutedBundle } from "./router"
+import { netMatcher, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
+import { clearanceViolations, type RouteContext } from "./router"
 import { obstacleShapeOf } from "./spatial"
 import type { BundleConfig, BundleReport, LockedBundle, LockedPad, SimpleRouteJsonInput, SrjObstacle } from "./types"
 
