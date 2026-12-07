@@ -309,6 +309,24 @@ guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }]
 
 [SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`.
 
+## Two-row connectors: reaching the far row (`farRow`)
+
+A dual-row connector whose pads sit too close to pass a trace between them can't be reached past its near row on one layer. `farRow` routes it as one bus:
+
+```ts
+{ bus: "DATA", path: [{ x: -17, y: 0 }, { x: 12, y: 0 }], farRow: true }
+// or: farRow: { escape: "outside", viaToPad: "0.2mm", viaDiameter: "0.6mm", viaHoleDiameter: "0.3mm", layer: "bottom" }
+```
+
+- **The dip is as short as it can be.** Both rows' lines run side by side on the bundle's layer along the guide. Just before the connector the far row's half drops to the other layer in a via row, slides under the near row's half with one 45° jog, passes under the near row and comes straight back up through an escape via next to its pad. The near row's lines go straight into their pads.
+- **`escape`.** `"inside"` (default): the escape vias sit between the two rows, as close to the far pad as the via-to-pad gap allows, and the stub enters the pad from its inner end. When one column of vias doesn't fit the pitch they stagger in columns, nearest the pad first. `"outside"`: the vias sit behind the far row and the stub enters the pad from its outer end. That works however close the rows are, but it needs free board behind the connector.
+- **Rules.** The via sizes default to the bundle's vias (the board's smallest), and `viaToPad` to the board's via-to-pad clearance. Raise `viaToPad` for a wider solder-mask dam between pad and via; escape vias next to SMD pads should be tented. `layer` defaults to the other outer layer.
+- **Lines.** Each row's lines must sit side by side at the start (lane swaps reorder lines within a row). Rows are told apart along the approach: the lines must end on exactly two rows.
+- **Report.** The bus routes as two internal buses, `<bus>~near` and `<bus>~far`, which are two entries in `report.bundles`. A far lane's `length` includes its escape stub, and its `vias` include the escape via.
+- **Refusals.** `ROWS_TOO_CLOSE` when the escape vias don't fit between the rows (it suggests `"outside"`). `PITCH_TOO_SMALL` when a via beside the next lane breaks the via clearance. `SEGMENT_TOO_SHORT` when the guide's last straight has no room for the dip. `LANE_ORDER_MISMATCH` when the rows' lines are interleaved at the start. `CONFIG_CONFLICT` with `layers`, taps, trees, `lock`, `guardLanes` or an explicit `order`.
+
+[ROW2-IN](examples/ROW2-IN.circuit.tsx) is a 16-line bus into a 2x8 connector at 0.5 mm pitch whose pads are 0.2 mm apart. Without `farRow` it is refused ([ROW2-PLAIN](examples/ROW2-PLAIN.circuit.tsx)). [ROW2-STAGGER](examples/ROW2-STAGGER.circuit.tsx) uses 0.6 mm escape vias in two staggered columns, [ROW2-OUT](examples/ROW2-OUT.circuit.tsx) uses `escape: "outside"`, and [ROW2-CLOSE](examples/ROW2-CLOSE.circuit.tsx) has rows too close for vias between them.
+
 ## Guard lanes, reference planes and crosstalk
 
 **Guard lanes.** `guardLanes` puts lanes of a ground net inside a bus, at the bus pitch: beside the outermost lanes (`edges`, default on) and after every `every` lanes. Each guard is routed as a lane of the bundle, from a pad of its net at the start to one at the far end, so it keeps the exact pitch, corners, fit check and relaxation of the signal lanes. `stitch` adds stitching vias along each guard.
@@ -693,6 +711,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 - A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may find a trunk via row itself; a branch stays on the bundle's layer.
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
+- `farRow` handles two rows at the far end only, on direct buses along one guide, with each row's lines side by side at the start (no interleaved pinouts yet). Each row is matched on its own: the far row's lines are longer than the near row's by the dip, and a bus `maxLengthSkew` isn't checked across the two rows. With `escape: "outside"` and staggered vias, the far row's lines differ by two via columns.
 - A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).
 - Guard lanes run on direct buses along one guide on one layer; their pads must sit in their slots at both ends. The reference-plane check sees only unbroken pours. Lanes of one bundle share a width on each layer (it may differ between layers, for [impedance](#impedance)); a lane's width follows its layer only where the bundle has an impedance target.
 - Impedance is closed form and quasi-static (no dispersion, loss or roughness); a pair's coupling to the bus's other lanes and to other bundles isn't counted, and an inner layer's neighbours are taken as planes.

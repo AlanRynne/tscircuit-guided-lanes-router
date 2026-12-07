@@ -8,6 +8,7 @@ export const ERROR_CODES = {
   SEGMENT_TOO_SHORT: "Raise cornerLength (cornerRadius with arc corners) or space the path points",
   AMBIGUOUS_PAD_EXIT: 'Use entry: "fanout"',
   ENTRY_PITCH_TOO_SMALL: 'Use entry: "fanout", or narrow the pitch',
+  ROWS_TOO_CLOSE: 'Use farRow: { escape: "outside" } (vias behind the far row), smaller escape vias, or a smaller farRow.viaToPad',
   PITCH_TOO_SMALL: "Raise the pitch or narrow the traces so neighbouring lanes keep clearance",
   LAYER_MISMATCH: "Set the bundle's layer to one its pads are on",
   UNKNOWN_LAYER: "Name a copper layer the board has (top, inner1, …, bottom); a one-layer board can't change layer",
