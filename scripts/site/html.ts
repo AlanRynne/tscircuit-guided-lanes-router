@@ -187,7 +187,7 @@ export function metricsTable(r: Result) {
     // Match groups (Phase 4 N): pass or fail per group, as tscircuit's DRC measures length.
     ...((g?.report?.matchGroups ?? []) as any[]).map(
       (m) =>
-        `<tr><th scope="row">Match group ${esc(m.bundle)}</th><td class="num ${m.pass ? "win" : "lose"}">${m.pass ? "pass" : "fail"}: spread ${fmt(m.spread, 3)}${m.tolerance !== undefined ? ` / ${fmt(m.tolerance, 3)}` : ""} mm${m.target ? `, lengths ${m.target.min !== undefined ? fmt(m.target.min, 2) : "–"} to ${m.target.max !== undefined ? fmt(m.target.max, 2) : "–"} mm` : ""} (${m.members} lines${m.unmeasured ? `, ${m.unmeasured} not routed yet` : ""})</td><td class="num">not measured</td></tr>`,
+        `<tr><th scope="row">Match group ${esc(m.name ?? "")}</th><td class="num ${m.pass ? "win" : "lose"}">${m.pass ? "pass" : "fail"}: spread ${fmt(m.spread, 3)}${m.tolerance ? ` / ${fmt(m.tolerance, 3)}` : ""} mm${m.target !== undefined ? `, target ${fmt(m.target, 2)} mm` : ""} (${Array.isArray(m.members) ? m.members.length : m.members} lines${m.unmeasured ? `, ${m.unmeasured} not routed yet` : ""})</td><td class="num">not measured</td></tr>`,
     ),
     ...((g?.report?.zones ?? []) as any[]).map(
       (z) => `<tr><th scope="row">Tuning zone ${esc(z.bundle)}</th><td class="num">${fmt(z.length, 1)} mm long, ${fmt(z.width, 1)} mm wide, ${z.lanes} lines tuned</td><td class="num">–</td></tr>`,

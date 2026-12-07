@@ -1,5 +1,6 @@
 import { errorFixtures, geometryFixtures, integrationFixtures, pairFixtures } from "../../examples/fixtures"
 import { layerFixtures } from "../../examples/layers"
+import { phase4Fixtures } from "../../examples/phase4"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -97,6 +98,7 @@ export const mixerEntries: Entry[] = [
 const isSplit = (f: { id: string }) => f.id.startsWith("SPLIT")
 const isCross = (f: { id: string }) => f.id.startsWith("CROSS")
 const isZone = (f: { id: string }) => f.id.startsWith("TZ")
+const isImp = (f: { id: string }) => f.id.startsWith("IMP")
 
 export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] = [
   {
@@ -110,12 +112,21 @@ export const fixtureGroups: { name: string; blurb: string; entries: Entry[] }[] 
   },
   { name: "Geometry (G)", blurb: "Straight and bent buses: lane counts, 45° and 90° bends, S-bends, U-turns, path cleanup, two-row headers.", entries: fixtureEntries("Geometry (G)", geometryFixtures) },
   { name: "Differential pairs (D)", blurb: "Pairs with a skew limit: straight, bends, bumps on the shorter trace, and the cases that cannot be fixed.", entries: fixtureEntries("Differential pairs (D)", pairFixtures) },
-  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region (on either layer: an exit on the other layer takes a via), and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures.filter((f) => !isSplit(f) && !isCross(f) && !isZone(f)), { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
+  { name: "Integration, key matrices and trees (I, MATRIX, DIRECT, F)", blurb: "Later routing around a bundle, two bundles in one phase, the 4 × 4 key matrices wired with taps, vias, hand-drawn trees and tree: \"auto\", buses starting from the exits of a tscircuit <fanout> region (on either layer: an exit on the other layer takes a via), and nets outside every bundle handed to the default router (unguided: \"pass\").", entries: fixtureEntries("Integration, key matrices and trees (I, MATRIX, DIRECT, F)", [...integrationFixtures.filter((f) => !isSplit(f) && !isCross(f) && !isImp(f) && !isZone(f)), { id: "HANDOFF", title: "Hand-off: a 3-line bus, and EN and PWR in no bundle handed to the default router (examples/handoff.tsx)" }]) },
   { name: "Layers (L)", blurb: "Buses and pairs that change layer part way along the guide: every lane drops through its own via, in one row, or staggered rows that fan out and back in at exact pitch when the pitch is tighter than a via.", entries: fixtureEntries("Layers (L)", layerFixtures) },
   { name: "Layers: crossing buses (CROSS)", blurb: "The Phase 3 gate board: two 16-line buses that must cross on a 2-layer board. Bus V's guide drops to the bottom layer before bus H and comes back up after it: one via row per layer change, pitch exact on both layers.", entries: fixtureEntries("Layers: crossing buses (CROSS)", integrationFixtures.filter(isCross)) },
   { name: "Layers: split buses (SPLIT)", blurb: "A 16-line bus too wide for its gap on one layer, split across top and bottom along one guide (layers): half the lanes drop through a via row near each connector, and both halves run the gap one above the other at the bus pitch.", entries: fixtureEntries("Layers: split buses (SPLIT)", [...integrationFixtures, ...errorFixtures].filter(isSplit).sort((a, b) => a.id.localeCompare(b.id))) },
+  { name: "Impedance (IMP)", blurb: "Width from the stackup: a 50 Ω bus and a 90 Ω pair on JLCPCB's 4-layer board (fabricatorPreset), with no width written anywhere. The bus runs top → inner1 → top and its lanes narrow on inner1 (stripline) and widen again on top (microstrip), pitch exact throughout. A <bus> width that misses the target is refused.", entries: fixtureEntries("Impedance (IMP)", [...integrationFixtures, ...errorFixtures].filter(isImp).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Length tuning: zones (TZ)", blurb: "Skew no stub can absorb, taken by a tuning zone on a straight of the guide: the bus fans out to a wider pitch, the short lanes meander, and the bus closes back to its exact pitch. Each board shows its match groups pass or fail.", entries: fixtureEntries("Length tuning: zones (TZ)", [...integrationFixtures, ...errorFixtures].filter(isZone).sort((a, b) => a.id.localeCompare(b.id))) },
-  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isZone(f))) },
+  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
 ]
 
 export const allEntries: Entry[] = [...fixtureGroups.flatMap((g) => g.entries), ...mixerEntries]
+
+/** The group of boards `bun run bench` renders for a gate but the site doesn't show yet. */
+export const BENCH_ONLY_GROUP = "Bench only"
+/**
+ * The Phase 4 gate boards (MEM32, USB-ETH-4L): rendered by `bun run bench` for gate 4, kept off the site and out
+ * of gate 1 until Phase 4 N and O merge. Phase 4 U moves them into a site group and BENCH_BOARDS.
+ */
+export const benchOnlyEntries: Entry[] = fixtureEntries(BENCH_ONLY_GROUP, phase4Fixtures)

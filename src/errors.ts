@@ -23,6 +23,8 @@ export const ERROR_CODES = {
   INVALID_STACKUP: "Fix the stackup: copper top, inner1, …, bottom from top to bottom, a dielectric between each two, every thickness above zero",
   FANOUT_EXITS_CROSS: "Start the bundle in front of the fanout edge its exits are on, or set the <fanout>'s busFanoutDirections so the exits face the bundle",
   TUNE_ZONE_UNSUPPORTED: "Tuning zones run on buses on one layer at a time (not split buses or pairs); drop tune.at, or tune a pair with its skew bumps",
+  NO_STACKUP_FOR_IMPEDANCE: 'Give the board a stackup: <board fabricatorPreset="jlcpcb_standard"> with circuit in the config, or the config\'s stackup, with a Dk on every dielectric',
+  IMPEDANCE_UNREACHABLE: "Move the bundle to a layer whose dielectric height suits the target, change the target, or change the pair's gap",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
