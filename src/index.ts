@@ -17,6 +17,7 @@ export {
   type ImpedanceResult,
 } from "./impedance"
 import { addViaLengths } from "./viarow"
+import { expandFarRows, finishFarRows } from "./dualrow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
@@ -104,8 +105,12 @@ export function solveGuidedLanes(
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
   // Impedance targets solve their widths from the stackup (src/impedance.ts).
-  const bundles = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
+  const declared = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
+  // Two-row parts (farRow): each such bus routes as a near and a far bus, the far row's lanes ending on escape vias.
+  const farRows = expandFarRows(srj, declared)
+  const routedSrj = farRows.srj
+  const bundles = farRows.bundles
+  const solver = new GuidedLanesSolver({ srj: routedSrj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
@@ -113,9 +118,9 @@ export function solveGuidedLanes(
     throw err
   }
   const report = solver.getReport()
+  let traces = finishFarRows(solver.getOutput(), farRows, report)
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
-  let traces = solver.getOutput()
   const handed = report.unguided
   if (handed?.connections.length && autorouter) {
     try {
