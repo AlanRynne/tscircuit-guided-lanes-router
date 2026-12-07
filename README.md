@@ -116,6 +116,48 @@ export default () => (
 
 A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phase prop of its own, and without one the pair doesn't reach the phase.
 
+## Single nets and power nets
+
+A bundle can be one line: a clock, a reset, an enable, routed along a guide with the same rules, planners, relaxing and checks as a bus. Name it as a `trace`:
+
+```tsx
+const circuit = new RootCircuit()
+const lanes = guidedLanes({ circuit, bundles: [{ trace: "CLK", path: [{ x: -27, y: -1.9 }, { x: -12, y: -1.9 }, { x: -12, y: 6 }, { x: 27, y: 6 }] }] })
+
+<trace name="CLK" from=".U1 > .pin1" to=".U2 > .pin4" routingPhaseIndex={1} thickness="0.25mm" />
+```
+
+- **Naming.** tscircuit hands the phase trace ids only (`source_trace_7`), so a `<trace name>` is found through `circuit` in the config. Without it, `trace` takes the routing data's connection name (the error lists them), or put the trace in a `<bus>` of one and name that with `bus`, which works from a board file too ([S1](examples/S1.circuit.tsx), [S2](examples/S2.circuit.tsx)).
+- **Width.** The trace's own (`thickness`), else the board's; a different `pcbTraceWidth` in the config is `CONFIG_CONFLICT`. `report.bundles[i].kind` is `"trace"`.
+- **Every planner.** A drawn path (relaxed as usual), taps on a drawn guide, `tree` with the guides or search planner, branches: each is tested with one line (`tests/single-net.test.tsx`).
+
+**Power nets.** `tree: { mergeNets: true }` (supported since Phase 4) makes a net with many pads one lane: it taps the guide at the pad nearest it, and every other pad of the net on the bundle's layer is joined to the net's copper at the lane's width (see [Same-net lanes](#planner-guides-the-drawn-tree-is-the-tree)). Route a ground or supply as a single net at its own trace width: one `<trace>` from a pad of the net to where it must go, in the guided phase, and the `<net>` itself on a phase that routes nothing, so tscircuit doesn't route the net again around the joins ([PWR1](examples/PWR1.circuit.tsx): a 0.4 mm ground joining four pads, DRC 0):
+
+```tsx
+<autoroutingphase name="gnd" phaseIndex={2} algorithmFn={noRouting} />   {/* routes nothing (examples/lib.tsx) */}
+<net name="GND" routingPhaseIndex={2} />
+<trace name="GND_LANE" from=".C1 > .pin2" to=".J1 > .pin1" routingPhaseIndex={1} thickness="0.4mm" />
+{/* every GND pin's trace to net.GND with routingPhaseIndex={2} */}
+// bundle: { trace: "GND_LANE", path, entry: "taps", tree: { planner: "guides", mergeNets: true } }
+```
+
+mergeNets needs the guides planner: with it the planner never falls back to the search planner (which has no joins), and `planner: "search"` or `vias: "auto"` beside it is refused. In a bus, a merged net's lane and joins take the bus's width; a wider lane inside a bus waits for mixed widths (Phase 4 O).
+
+## Locked routes and stable output
+
+**Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism.test.tsx` renders every fixture twice and compares the bytes).
+
+**Locking a route.** Every routed bundle's report carries `locked`, a plain JSON object holding its traces, its copper and the pads it was routed between. Pass it back as the bundle's `lock` (the object, or its JSON text) and the bundle is replayed unchanged: no planning, relaxing or tuning, the same traces byte for byte. Store it once you like a route, so later edits elsewhere on the board don't move it:
+
+```ts
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path, lock: readFileSync("data.lock.json", "utf8") }], onReport: (r) => writeFileSync("data.lock.json", JSON.stringify(r.bundles[0].locked)) })
+```
+
+- **Pads.** A lock replays only on the pads it was routed between: a pad the route ends on or touches that has moved, changed size or rotation, changed layer or gone is `LOCK_PAD_MOVED`, naming the pad and where it went. Route the bundle without its lock (and store the new one), or put the pad back.
+- **Rechecked.** Everything else may change, so the replayed copper is checked against the board as stage 1 checks its own (pads, holes, the board edge, earlier phases' traces and earlier bundles); a part placed on it since fails as `OBSTACLE_COLLISION`, saying the locked route no longer fits. Bundles after it route around it as usual.
+- **Stale locks.** A lock for another bundle, for other connections (a lane added or gone), of another version, or that isn't a lock is `LOCK_STALE`.
+- **Report.** A replayed bundle's report is the stored one, with `fromLock: true`, no `relax`, and `locked` again, so it can be passed on.
+
 ## How a bundle is routed
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
@@ -358,6 +400,8 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
+| `trace` | none | A single guided net: a `<trace name>` (with `circuit`), or the connection's name in the routing data ([Single nets](#single-nets-and-power-nets)) |
+| `lock` | none | Replay a stored route unchanged: a report's `bundles[i].locked`, or its JSON text ([Locked routes](#locked-routes-and-stable-output)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
 | `layer` | the path's first vertex's `layer`, else the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's (first) layer; one outside the bus's `pcbAllowedLayers` is refused. A path vertex's `layer` changes it there ([via rows](#changing-layer-via-rows)) |
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
@@ -449,7 +493,7 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 | `thorough` | `true` | Build the tree from several starting orders (farthest first, nearest first, nearest a guide first, and with free pins two seeded shuffles), keep the cheapest, and reroute in reverse build order. Deterministic. `false` for one build, farthest first |
 | `runs` | `"square"` | Search planner: `"45"` adds diagonal runs (turns of 45° and 90°, merges at 45° or square); `"square"` keeps runs horizontal and vertical |
 | `branchRounds` | 0 | Search planner: rounds of branch rip-up (reroute every line of a branch together, keep it if the tree is cheaper) |
-| `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
+| `mergeNets` | `false` | Guides planner only: same-net pads join one lane, for power nets (below; refused with `planner: "search"` or `vias: "auto"`) |
 | `layers` | the bundle's layer | `"all"` or a list of layer names the tree may use (Phase 3, below). Search planner: runs may change layer through a via row. Guides planner: a line may tap a straight on another layer through a via |
 
 ### `tree: "auto"`: the router finds the tree
@@ -548,7 +592,7 @@ The workflow: suggest, paste, edit, route. `bun tools/suggest-guides.tsx DIRECT-
 
 The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mixer/problems.tsx`; `MAXU=unset` leaves `maxUncoupled` to the planner's ladder): one strip (p1), two (p5), four (p6), and four plus the key column (p7, 32 lines to one breakout row).
 
-**Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
+**Same-net lanes (power nets).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
 
 ## Starting from a fanout
 
@@ -575,7 +619,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`.
 
 ## Limits
 
