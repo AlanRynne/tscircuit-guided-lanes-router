@@ -21,3 +21,4 @@ site/dist/
 site/.cache/
 # agent worktrees
 .claude/worktrees/
+bench/latest.json

@@ -200,6 +200,12 @@ export interface BundleConfig {
   pcbTraceGap?: Length
   maxLengthSkew?: Length
   maxUncoupledLength?: Length
+  /**
+   * Stub tuning (default on): when the lanes as routed break a length rule (maxLengthSkew, lengthMatchTo,
+   * min/max/target length), lengthen the short ones with meanders in their stubs, within maxUncoupled.
+   * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
+   */
+  tune?: boolean
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -356,6 +362,18 @@ export interface BundleReport {
   /** Worst length difference between lanes at any vertex of the guide path (stubs excluded). */
   localSkew: number
   bumps: number
+  /**
+   * Stub tuning, when the lanes as routed broke a length rule (maxLengthSkew, lengthMatchTo, min/max/target
+   * length): `window` is the length range [lo, hi] in mm every lane had to land in, `lanes` the length each
+   * tuned lane gained in meanders on its stubs, and `shortfall` the lanes tuning couldn't bring into it, and why.
+   */
+  /**
+   * The skew each vertex of the guide path adds (mm), measured on the lanes, and the running total from the
+   * path start: a left turn makes the left lanes shorter, a right turn the right ones, so opposite bends cancel.
+   * Absent for trees and straight paths.
+   */
+  bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
+  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines. */

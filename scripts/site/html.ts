@@ -16,6 +16,7 @@ export const NAV: [string, string][] = [
   ["examples.html", "Examples"],
   ["mixer.html", "Mixer boards"],
   ["compare.html", "Comparison"],
+  ["benchmark.html", "Benchmark"],
 ]
 
 export class Site {
@@ -208,7 +209,7 @@ export function exampleBlock(site: Site, r: Result, o: { headingLevel?: 2 | 3; e
   }
   const bundles = r.unrouted?.data?.bundles ?? []
   // Fixtures defined outside examples/fixtures.tsx, by the example file they mirror.
-  const own: Record<string, string> = { MINIMAL: "examples/minimal.tsx", KEYPAD: "examples/keypad.tsx", "KEYPAD-PLAIN": "examples/keypad.tsx" }
+  const own: Record<string, string> = { MINIMAL: "examples/minimal.tsx", KEYPAD: "examples/keypad.tsx", "KEYPAD-PLAIN": "examples/keypad.tsx", HANDOFF: "examples/handoff.tsx" }
   const src = e.kind === "fixture" && !own[e.id] ? fixtureSource(e.id) : undefined
   const files = e.kind === "mixer" ? ["mixer/problems.tsx", `mixer/${e.id}.tsx`] : own[e.id] ? ["scripts/site/extra.tsx", own[e.id]!] : [src?.file ?? "examples/fixtures.tsx", `examples/${e.id}.circuit.tsx`]
   const links = files.map((f) => `<a href="${blob(f)}">${f}</a>`).join(", ")

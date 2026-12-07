@@ -35,6 +35,8 @@ export {
   type PipelineOptions,
 } from "./pipeline"
 export { parseLength, parseSpacing } from "./units"
+export { tuneStubs, lengthWindow, type TuneInput, type TuneLane, type TuneEnd, type TuneResult } from "./tune"
+export { bendDelta, bendSkew, bendSkews, pathBendSkew, type BendSkew } from "./skew"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
 export { relaxTree, type RelaxInput, type RelaxResult, type RelaxPt, type RelaxObstacle } from "./relax"
 export { nameTraces } from "./names"
