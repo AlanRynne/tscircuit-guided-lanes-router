@@ -427,6 +427,8 @@ export interface RelaxReport {
   rechecks: number
   /** True when the first relaxed guide failed its recheck (or came out longer) and the pipeline backed off. */
   backedOff: boolean
+  /** Tap bundles: how many tap points were held in place on the guide that was kept (0: relaxed without them). */
+  tapsHeld?: number
   /** "relaxed": a relaxed guide routed and was kept; "stage1": stage 1's route was kept. */
   kept: "relaxed" | "stage1"
   /** Why stage 1's route was kept: nothing to relax, or why the last recheck failed. */

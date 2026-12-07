@@ -1,7 +1,8 @@
 import { GuidedLanesError } from "./errors"
 import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
-import { cleanPath, minSegmentLength, netMatcher, obstacleShape, resolveBundle, routeBundle, routePlan, type ResolvedBundle, type RouteContext, type RoutedBundle } from "./router"
+import { parseLength } from "./units"
+import { cleanPath, defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, routeBundle, routePlan, type ResolvedBundle, type RouteContext, type RoutedBundle } from "./router"
 import type { BundleConfig, RelaxConfig, RelaxReport, SrjWire } from "./types"
 
 /**
@@ -100,12 +101,15 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   }
 
   const rb = resolveBundle(ctx.srj, cfg, index)
-  const guide = stage1Guide(cfg, stage1, rb)
-  if ("skip" in guide) return keep(stage1, { reason: guide.skip })
-  const base = reserveTuningRoom(relaxInput(ctx, cfg, rb, stage1, guide, relax), stage1)
+  const found = stage1Guide(cfg, stage1, rb)
+  if ("skip" in found) return keep(stage1, { reason: found.skip })
+  // Lines tap into their straights where stage 1 joined them: first try with those points held (withTapPins), so
+  // the straights lines tap into stay put; if that doesn't route, relax the guide as it is.
+  const pinnedGuide = cfg.entry === "taps" ? withTapPins(found, stage1, rb) : found
+  const guides = pinnedGuide.taps.length ? [pinnedGuide, found] : [found]
 
   /** One relax → tune → recheck round. Returns the route, or why it can't be kept. */
-  const attempt = (input: RelaxInput): { routed: RoutedBundle } | { fail: string; error?: GuidedLanesError; unchanged?: boolean } => {
+  const attempt = (input: RelaxInput, guide: Stage1Guide): { routed: RoutedBundle } | { fail: string; error?: GuidedLanesError; unchanged?: boolean } => {
     let res: RelaxResult
     try {
       res = relaxFn(input)
@@ -132,32 +136,44 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
     return { routed }
   }
 
-  const first = attempt(base)
-  if ("routed" in first) return keep(first.routed, { kept: "relaxed" })
-  if (first.unchanged) return keep(stage1, { reason: first.fail })
-  report.backedOff = true
-  let last = first.fail
-
-  // Back-off 1: pin the stage-1 vertices nearest the failure where stage 1 had them.
-  const spots = failureSpots(first.error)
-  if (spots.length) {
-    const reach = PIN_REACH * Math.max(rb.pitch, ...guide.path.slice(1).map((_, k) => base.halfWidth("path", k)))
-    const near = [guide.path, ...guide.branches].flatMap((line) => line.slice(1, -1)).filter((v) => spots.some((s) => dist(s, v) <= reach))
-    if (near.length) {
-      const r = attempt({ ...base, pinned: [...base.pinned, ...near] })
-      if ("routed" in r) return keep(r.routed, { kept: "relaxed" })
-      last = r.fail
+  /** Relax one guide, backing off on failure. */
+  const run = (guide: Stage1Guide): { routed: RoutedBundle } | { fail: string; unchanged?: boolean } => {
+    const base = reserveTuningRoom(relaxInput(ctx, cfg, rb, stage1, guide, relax), stage1)
+    const first = attempt(base, guide)
+    if ("routed" in first || first.unchanged) return first
+    report.backedOff = true
+    let last = first.fail
+    // Back-off 1: pin the stage-1 vertices nearest the failure where stage 1 had them.
+    const spots = failureSpots(first.error)
+    if (spots.length) {
+      const reach = PIN_REACH * Math.max(rb.pitch, ...guide.path.slice(1).map((_, k) => base.halfWidth("path", k)))
+      const near = [guide.path, ...guide.branches].flatMap((line) => line.slice(1, -1)).filter((v) => spots.some((s) => dist(s, v) <= reach))
+      if (near.length) {
+        const r = attempt({ ...base, pinned: [...base.pinned, ...near] }, guide)
+        if ("routed" in r) return r
+        last = r.fail
+      }
     }
+    // Back-off 2: pull the guide back towards stage 1's, a little harder each time; the first that passes wins.
+    for (const stiffness of BACKOFF_STIFFNESS) {
+      if (stiffness <= relax.guideStiffness) continue
+      const r = attempt({ ...base, guide: { path: guide.path, branches: guide.branches, stiffness } }, guide)
+      if ("routed" in r) return r
+      last = r.fail
+      if (r.unchanged) break
+    }
+    return { fail: last }
   }
-  // Back-off 2: pull the guide back towards stage 1's, a little harder each time; the first that passes wins.
-  for (const stiffness of BACKOFF_STIFFNESS) {
-    if (stiffness <= relax.guideStiffness) continue
-    const r = attempt({ ...base, guide: { path: guide.path, branches: guide.branches, stiffness } })
-    if ("routed" in r) return keep(r.routed, { kept: "relaxed" })
-    last = r.fail
-    if (r.unchanged) break
+
+  let last: { fail: string; unchanged?: boolean } | undefined
+  for (const [i, guide] of guides.entries()) {
+    // The free guide after a pinned one that failed counts as backing off.
+    if (i > 0 && !last?.unchanged) report.backedOff = true
+    const r = run(guide)
+    if ("routed" in r) return keep(r.routed, { kept: "relaxed", tapsHeld: guide.taps.length })
+    last = r
   }
-  return keep(stage1, { reason: last })
+  return keep(stage1, { reason: last!.fail })
 }
 
 /* ---- Relax input from stage 1 ---- */
@@ -165,6 +181,8 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
 interface Stage1Guide {
   path: Pt[]
   branches: Pt[][]
+  /** Where lines tap into the guide: vertices of `path`/`branches`, pinned while relaxing. */
+  taps: Pt[]
   /** The drawn guide (as the user drew it), for the soft pull. */
   drawn: { path: Pt[]; branches: Pt[][] }
 }
@@ -173,13 +191,71 @@ interface Stage1Guide {
 function stage1Guide(cfg: BundleConfig, stage1: RoutedBundle, rb: ResolvedBundle): Stage1Guide | { skip: string } {
   if (stage1.tree) {
     const drawn = { path: cfg.path ? cleanPath(cfg.path, rb, cfg.geometry) : stage1.tree.path, branches: (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry)) }
-    return { path: stage1.tree.path.map(xy), branches: stage1.tree.branches.map((b) => b.map(xy)), drawn }
+    return { path: stage1.tree.path.map(xy), branches: stage1.tree.branches.map((b) => b.map(xy)), taps: [], drawn }
   }
   if (!cfg.path) return { skip: "no path drawn: stage 1 ran straight between the pad groups, which is already taut" }
   const path = cleanPath(cfg.path, rb, cfg.geometry)
   const branches = (cfg.branches ?? []).map((b) => cleanPath(b, rb, cfg.geometry))
   if (path.length < 3 && !branches.length) return { skip: "the path is one straight: nothing to relax" }
-  return { path, branches, drawn: { path, branches } }
+  return { path, branches, taps: [], drawn: { path, branches } }
+}
+
+/**
+ * A tap line joins its straight square to it, beside its pad, with a short stub; move that straight and the
+ * pad no longer sits beside it (TAP_OFF_PATH) or its stub gets too short. So each point where stage 1 joined a
+ * tap line to its lane, dropped square onto the guide, becomes a pinned vertex of the guide: the relaxer keeps
+ * it, and the direction of the guide for `minSegment` either side, and straightens what lies between taps.
+ */
+function withTapPins(guide: Stage1Guide, stage1: RoutedBundle, rb: ResolvedBundle): Stage1Guide {
+  const joins = tapJoins(stage1, rb)
+  if (!joins.length) return guide
+  const lines = [guide.path, ...guide.branches].map((l) => [...l])
+  const taps: Pt[] = []
+  for (const J of joins) {
+    // The straight it joins: the nearest whose square foot lands on it.
+    let best: { line: number; k: number; foot: Pt; d: number } | undefined
+    lines.forEach((line, li) => {
+      for (let k = 0; k < line.length - 1; k++) {
+        const a = line[k]!
+        const b = line[k + 1]!
+        const L = dist(a, b)
+        if (L < 1e-9) continue
+        const u = dir(a, b)
+        const t = dot(sub(J, a), u)
+        if (t < -1e-6 || t > L + 1e-6) continue
+        const foot = { x: a.x + u.x * t, y: a.y + u.y * t }
+        const d = dist(J, foot)
+        if (!best || d < best.d) best = { line: li, k, foot, d }
+      }
+    })
+    if (!best || best.d > ((rb.connections.length - 1) * rb.pitch) / 2 + 1e-6) continue
+    const line = lines[best.line]!
+    const near = line.find((v) => dist(v, best!.foot) < 1e-6)
+    if (near) {
+      if (!taps.some((q) => dist(q, near) < 1e-9)) taps.push(near)
+      continue
+    }
+    line.splice(best.k + 1, 0, best.foot)
+    taps.push(best.foot)
+  }
+  return { ...guide, path: lines[0]!, branches: lines.slice(1), taps }
+}
+
+/** Where stage 1 joined each tap line to its lane: the end of its start stub, where its lane begins. */
+function tapJoins(stage1: RoutedBundle, rb: ResolvedBundle): Pt[] {
+  const out: Pt[] = []
+  const bundleEnd = stage1.centerline[stage1.centerline.length - 1]!
+  for (const c of rb.connections) {
+    const mine = stage1.copper.filter((s) => s.connection === c.name && s.layer === rb.layer)
+    const lanes = mine.filter((s) => s.role === "lane")
+    if (!lanes.length) continue
+    // The lane's first point, and only where a stub leads into it (a tap); the far end is pinned anyway.
+    const first = lanes.reduce((m, s) => ((s.s0 ?? 0) < (m.s0 ?? 0) ? s : m)).a
+    if (!mine.some((s) => s.role === "stub" && dist(s.b, first) < 1e-6)) continue
+    if (dist(first, bundleEnd) < 1e-6) continue
+    out.push(first)
+  }
+  return out
 }
 
 function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, stage1: RoutedBundle, guide: Stage1Guide, opts: ResolvedRelaxOptions): RelaxInput {
@@ -226,7 +302,7 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     // The copper's half width; each obstacle carries its own clearance, which relaxTree adds (so it isn't counted twice).
     return ((n - 1) * rb.pitch) / 2 + rb.width / 2
   }
-  const pinned: Pt[] = [guide.path[0]!, guide.path[guide.path.length - 1]!, ...guide.branches.map((b) => b[0]!)]
+  const pinned: Pt[] = [guide.path[0]!, guide.path[guide.path.length - 1]!, ...guide.branches.map((b) => b[0]!), ...guide.taps]
   return {
     path: guide.path.map((p) => ({ ...p, layer: rb.layer })),
     branches: guide.branches.map((b) => b.map((p) => ({ ...p, layer: rb.layer }))),
@@ -237,7 +313,9 @@ function relaxInput(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, st
     boardEdge: rb.rules.boardEdge,
     guide: { path: guide.drawn.path, branches: guide.drawn.branches, stiffness: opts.guideStiffness },
     geometry: opts.geometry ?? cfg.geometry ?? "45",
-    minSegment: minSegmentLength(rb.width),
+    // Every straight of the guide must stay long enough for the innermost lane after two 45° turns, as stage 1's
+    // corner cut is: a shorter one leaves a lane segment under the minimum (SEGMENT_TOO_SHORT on the recheck).
+    minSegment: cfg.cornerLength !== undefined ? Math.max(parseLength(cfg.cornerLength, "cornerLength"), minSegmentLength(rb.width)) : defaultCornerLength(((rb.connections.length - 1) * rb.pitch) / 2, rb.width),
     maxIterations: opts.maxIterations,
   }
 }
