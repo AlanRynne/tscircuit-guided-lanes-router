@@ -119,17 +119,41 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 ## How a bundle is routed
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
-2. **Clean the path.** Remove duplicate and collinear points. Every segment must run at a multiple of 45° (any direction with `geometry: "any-angle"`), and turns sharper than 90° are refused.
+2. **Clean the path.** Remove duplicate and collinear points (a vertex where the layer changes is kept). Every segment must run at a multiple of 45° (any direction with `geometry: "any-angle"`), and turns sharper than 90° are refused.
 3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
 5. **Cut corners.** Each 90° bend becomes two 45° turns (any turn θ over 45° becomes two of θ/2). The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm). With `corners: "arc"` each corner is a set of concentric arcs instead ([Corners and angles](#corners-and-angles)).
 6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
 7. **Stubs.** Each pad gets one straight exit and one 45° jog onto its lane. The exit lengthens until the jog clears the other pads at that end (a second row of pins). Stub length counts against the uncoupled limit.
-8. **Clearance.** Each lane is checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
-9. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
-10. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, and what tuning added (`tuning`).
+8. **Via rows.** Where the path changes layer, every lane drops through its own via ([Changing layer](#changing-layer-via-rows)).
+9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
+10. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
+11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`), and each lane's vias and each via row (`vias`, `viaRows`).
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit.
+
+## Changing layer: via rows
+
+A path vertex may name a layer. The bundle changes to it there, and stays on it until a vertex names another; the bundle's `layer` is the first segment's. Every lane drops through its own via, in a row centred on that vertex:
+
+```ts
+guidedLanes({
+  bundles: [{
+    bus: "BUS",
+    // top until x = 0, bottom after: J2 sits on the bottom of the board
+    path: [{ x: -25, y: 0 }, { x: 0, y: 0, layer: "bottom" }, { x: 25, y: 0 }],
+  }],
+})
+```
+
+- **One row** when the pitch leaves room for a via beside the next (pitch ≥ via pad + via-to-via clearance, and a trace can pass a via at the pitch): the vias sit on the lane lines, square across the bundle.
+- **Fanned and staggered** when the pitch is tighter. The lanes fan out with 45° jogs (outermost first) to a wider row pitch, at least the via-to-trace spacing, pass their vias, and fan back in to the exact pitch. If the vias still can't sit side by side at that pitch, they stagger in two or three rows (lane *i* in row *i* mod *r*). Lane order never changes, and the pitch is exact on both layers.
+- **Rules from the board** (zero drift): the via pad and hole are the board's minimums (or the bundle's larger `viaDiameter`/`viaHoleDiameter`); via-to-via, hole-to-hole and via-to-trace come from tscircuit's rules. Each via is a through via, checked against everything on every layer.
+- **Where it can go.** The vertex must sit on a straight (a change at a corner, or at the path's last point, is `UNSUPPORTED_ANGLE`), with room for the row plus a minimum segment either side on every lane (`SEGMENT_TOO_SHORT` says how much it needs). A layer the board doesn't have, or any change on a one-layer board, is `UNKNOWN_LAYER`; one outside the bus's `pcbAllowedLayers` is `CONFIG_CONFLICT`. The far end's pads must be on the path's last layer (`LAYER_MISMATCH`). Tap bundles may change layer on the trunk past where every lane has joined; branches can't change layer yet.
+- **Report.** `report.bundles[i].viaRows` gives each row (`at`, `from`, `to`, `rows`, `length`, `halfWidth`, `rowPitch`), and each lane its `vias`. With a stackup, each lane's `viaLength` is its barrels' length, and `skewWithVias` the skew with them added; `length` and `skew` stay planar, as tscircuit's DRC measures them.
+- **Fit check and relax.** The fit check measures each stretch on its own layer and each line of vias on both; the fan-out and fan-in are left to stage 1, as corners are. Relaxing keeps every layer change where it is, holds the straight through the row, and the recheck places the row again.
+
+`placeViaRow(input)` (src/viarow.ts) is the row geometry on its own, for planners and tools. Fixtures: [L1](examples/L1.circuit.tsx) (one row), [L2](examples/L2.circuit.tsx) (8 lanes, two staggered rows), [L3](examples/L3.circuit.tsx) (a pair, barrels in the report), [L4](examples/L4.circuit.tsx) (relaxed around a row).
 
 ## Length tuning
 
@@ -255,7 +279,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
-| `layer` | the bus's `preferredLayer`, else its first allowed layer, else `"top"` | One layer per bundle; one outside the bus's `pcbAllowedLayers` is refused |
+| `layer` | the path's first vertex's `layer`, else the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's (first) layer; one outside the bus's `pcbAllowedLayers` is refused. A path vertex's `layer` changes it there ([via rows](#changing-layer-via-rows)) |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
 | `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
@@ -430,7 +454,7 @@ The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mix
 
 ## Starting from a fanout
 
-A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's own fanout, not by this router. Put the part in a `<fanout>` group (`<breakout>` is the same element); tscircuit routes the region before every phase, and hands the lanes phase each connection starting at the region's exit instead of the pad. Set `entry: "fanout"` on the bundle so it starts from those points (`examples/fanout.tsx`: fixtures F1–F4, and the benchmark board FANOUT-QFN, a 0.4 mm QFN-64 whose 16 escaped lines run on the bottom layer):
+A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's own fanout, not by this router. Put the part in a `<fanout>` group (`<breakout>` is the same element); tscircuit routes the region before every phase, and hands the lanes phase each connection starting at the region's exit instead of the pad. Set `entry: "fanout"` on the bundle so it starts from those points (`examples/fanout.tsx`: fixtures F1–F5, and the benchmark board FANOUT-QFN, a 0.4 mm QFN-64 whose 16 escaped lines run on the bottom layer):
 
 ```tsx
 <fanout name="FO" pcbX={-20} padding="1.5mm" busFanoutDirections={{ BUS: "rightside_center" }}>
@@ -443,8 +467,8 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 - **Use the group, not a phase preset.** `<autoroutingphase autorouter="fanout">` runs tscircuit's default router straight after the fanout, which routes the bus before the lanes phase sees it.
 - **Layer.** The exits are on the layer the fanout ends on (tscircuit puts every exit of one bus on one layer, the top unless `fanoutRoutingLayers` says otherwise; `fanoutRoutingLayers={["bottom"]}` puts them on the bottom, F2). The bundle may run on either layer. Where an exit is on the other layer, its lane changes layer through one via of the board's minimum size (`minViaPadDiameter`, `minViaHoleDiameter`):
   - exits at least a via and its clearance apart (`minViaPadDiameter` + `minPadEdgeToPadEdgeClearance`, and the via to the next exit's trace) take the via on the exit itself, and the whole lane runs on the bundle's layer (FANOUT-QFN: exits 0.4 mm apart, 0.3 mm vias);
-  - closer exits keep their stubs on the exit's layer and change layer where each stub joins its lane, at the bundle's pitch; the stubs' straight exits are lengthened until every via clears the other vias and stubs, so the vias stagger along the lanes (F3, F4: exits 0.25 mm apart). This needs a pitch of at least half a via, half a lane and the via clearance (0.325 mm for 0.3 mm vias and 0.15 mm lanes), else `PITCH_TOO_SMALL`.
-  - `report.bundles[].lanes[].vias` counts each lane's vias. When the fanout itself went to the other layer inside the region (its trace has a via) and the bundle comes back, the report warns that routing the fanout on the bundle's layer saves those vias (F3). A one-layer board can't change layer: `LAYER_MISMATCH` names the exit.
+  - closer exits keep their stubs on the exit's layer and change layer where each stub joins its lane, at the bundle's pitch; the stubs' straight exits are lengthened until every via clears the other vias and stubs, so the vias stagger along the lanes (F3, F4: exits 0.25 mm apart). This needs a pitch of at least half a via, half a lane and the via clearance (0.325 mm for 0.3 mm vias and 0.15 mm lanes). At a tighter pitch, when every exit is on the other layer, the bus leaves on the exits' layer and changes layer through a [via row](#changing-layer-via-rows) a few mm along its first straight (the guide gets that layer-change vertex; F5), with a report warning; if the row doesn't fit there either, `PITCH_TOO_SMALL` says why.
+  - `report.bundles[].lanes[].vias` lists each lane's vias (with their layers). When the fanout itself went to the other layer inside the region (its trace has a via) and the bundle comes back, the report warns that routing the fanout on the bundle's layer saves those vias (F3). A one-layer board can't change layer: `LAYER_MISMATCH` names the exit.
 - **Order.** The lanes keep the exits' order along the fanout's edge, which is the order the fanout delivers them in; a far end wired in another order is `LANE_ORDER_MISMATCH`, with the wiring that would fit. Exits on both sides of the bundle's start in an order a stub can't keep (one round the region's corner, behind the bundle, while others face it) are `FANOUT_EXITS_CROSS`, naming the two exits.
 - **Width.** tscircuit's fanout escapes at the board's trace width (0.15 mm by default), not the bus's `pcbTraceWidth`, and may space its exits as tightly as that allows (0.25 mm in F1). A bus wider than the gap between two exits can't start there and fails with `OBSTACLE_COLLISION` against the fanout's trace. Keep the bus at the board's width, or give the fanout more room (`padding`).
 - **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is.
@@ -453,12 +477,12 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `FANOUT_EXITS_CROSS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`.
 
 ## Limits
 
-- One layer per bundle. Vias only where a tap's start pad comes from the other layer, or a fanout exit is on the other layer; a bundle never changes layer itself (M4 in the spec).
-- `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them, and no via's barrel length.
+- A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); a branch stays on the bundle's layer, and a bus isn't yet split across two layers side by side.
+- `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
 - No guard lanes, no mixed-width lanes, no reference-plane gap warning.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 
@@ -486,7 +510,7 @@ Gate 3 (Layers) adds the crossing-buses board [`examples/cross.tsx`](examples/cr
 
 CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
-`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1–F4 and FANOUT-QFN (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), and FIT1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1–F5 and FANOUT-QFN (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), and FIT1 for the fit check; each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
 ## Notes and license
 

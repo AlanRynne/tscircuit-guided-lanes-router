@@ -82,7 +82,8 @@ describe("fanout exits on another layer than the bundle (Phase 3 J)", () => {
     expect(x.errors.map((e) => e.message)).toEqual([])
     expect(x.drc.map((e: any) => e.message)).toEqual([])
     const b = x.report!.bundles[0]!
-    expect(b.lanes.map((l) => l.vias)).toEqual(Array(FANOUT_N).fill(1))
+    expect(b.lanes.map((l) => l.vias?.length)).toEqual(Array(FANOUT_N).fill(1))
+    expect(b.viaRows).toBeUndefined()
     // The fanout already went top → bottom inside the region; the report says the lanes come back.
     expect(b.warnings.some((w) => /change layer inside the fanout region/.test(w))).toBe(true)
     for (const c of x.srj!.connections) {
@@ -108,6 +109,18 @@ describe("fanout exits on another layer than the bundle (Phase 3 J)", () => {
     for (let i = 0; i < vias.length; i++)
       for (let k = i + 1; k < vias.length; k++)
         expect(Math.hypot(vias[i].x - vias[k].x, vias[i].y - vias[k].y)).toBeGreaterThanOrEqual(rules.viaDiameter! + 0.1 - 1e-6)
+    for (const t of guided(x)) expect(runsOf(t).runs.map((r) => r.layer)).toEqual(["top", "bottom"])
+  })
+
+  test("F5: exits 0.25 mm apart and a 0.3 mm pitch: the bus leaves on the exits' layer and changes through one via row", async () => {
+    const f = (await import("../examples/fanout")).fanoutFixtures.find((x) => x.id === "F5")!
+    const x = await renderWithLanes(f.board, f.bundles)
+    expect(x.errors.map((e) => e.message)).toEqual([])
+    expect(x.drc.map((e: any) => e.message)).toEqual([])
+    const b = x.report!.bundles[0]!
+    expect(b.layer).toBe("top")
+    expect(b.viaRows!.length).toBe(1)
+    expect([b.viaRows![0]!.from, b.viaRows![0]!.to]).toEqual(["top", "bottom"])
     for (const t of guided(x)) expect(runsOf(t).runs.map((r) => r.layer)).toEqual(["top", "bottom"])
   })
 
@@ -183,19 +196,20 @@ describe("withFanoutExits", () => {
 describe("fanout exits: order and layer change (hand-built routing data)", () => {
   const keepout = { obstacleId: "fanout-source-keepout:FO", isFanoutSourceKeepout: true, type: "rect" as const, layers: ["top", "bottom"], center: { x: 0, y: 0 }, width: 4, height: 4, connectedTo: [] }
   /** Exits at the given points on `layer`; each lane ends on a pad row at x = 20, in the exits' order. */
-  const board = (exits: [number, number][], o: { layer?: string; layerCount?: number; farY?: (k: number) => number } = {}): SimpleRouteJsonInput => {
+  const board = (exits: [number, number][], o: { layer?: string; layerCount?: number; farY?: (k: number) => number; padH?: number } = {}): SimpleRouteJsonInput => {
     const obstacles: SimpleRouteJsonInput["obstacles"] = [keepout]
     const connections = exits.map(([x, y], k) => {
       // Far pads at the bundle's default pitch (3 × 0.15 mm), so the lanes run straight into them.
       const fy = o.farY ? o.farY(k) : (k - (exits.length - 1) / 2) * 0.45
-      obstacles.push({ type: "rect", layers: ["top"], center: { x: 20, y: fy }, width: 1.5, height: 0.3, connectedTo: [`c${k}`], circuitJsonMetadata: { pcb_port_id: `p${k}` } })
+      obstacles.push({ type: "rect", layers: ["top"], center: { x: 20, y: fy }, width: 1.5, height: o.padH ?? 0.3, connectedTo: [`c${k}`], circuitJsonMetadata: { pcb_port_id: `p${k}` } })
       return { name: `c${k}`, pointsToConnect: [{ x, y, layer: o.layer ?? "top", pointId: `pcb_breakout_point_${k}` }, { x: 20, y: fy, layer: "top", pcb_port_id: `p${k}`, pointId: `p${k}` }] }
     })
     return { layerCount: o.layerCount ?? 2, minTraceWidth: 0.15, minTraceToPadEdgeClearance: 0.1, obstacles, connections, bounds: { minX: -10, maxX: 30, minY: -15, maxY: 15 }, buses: [{ busId: "B", name: "B", connectionNames: connections.map((c) => c.name), traceWidth: 0.15 }] as any }
   }
+  let lastReport: any
   const code = (srj: SimpleRouteJsonInput, cfg: Partial<BundleConfig> = {}) => {
     try {
-      solveGuidedLanes(srj, { bundles: [{ bus: "B", entry: "fanout", path: [{ x: 5, y: 0 }, { x: 15, y: 0 }], relax: false, ...cfg }] })
+      lastReport = solveGuidedLanes(srj, { bundles: [{ bus: "B", entry: "fanout", path: [{ x: 5, y: 0 }, { x: 15, y: 0 }], relax: false, ...cfg }] }).report
       return "routed"
     } catch (e) {
       if (process.env.DEBUG) console.log((e as Error).message)
@@ -244,9 +258,21 @@ describe("fanout exits: order and layer change (hand-built routing data)", () =>
     expect(code(board(row(4, 0.8), { layer: "bottom", layerCount: 1 }))).toBe("LAYER_MISMATCH")
   })
 
-  test("exits too close for a via each, and a pitch too tight for vias on the lanes: PITCH_TOO_SMALL", () => {
-    // 0.3 mm via + 0.15 mm trace + 0.1 mm clearance need 0.325 mm; a 0.3 mm pitch leaves less.
-    expect(code(board(row(4, 0.25), { layer: "bottom" }), { pcbTraceSpacing: "0.3mm" })).toBe("PITCH_TOO_SMALL")
+  test("exits too close for a via each, and a pitch too tight for a via on each lane: the bundle changes layer through a via row", () => {
+    // 0.3 mm via + 0.15 mm trace + 0.1 mm clearance need 0.325 mm; a 0.3 mm pitch leaves less, so the lanes
+    // stay on the exits' layer for a stretch, then fan out through a row of vias (Phase 3 H) and back in.
+    const srj = board(row(4, 0.25), { layer: "bottom", farY: (k) => (k - 1.5) * 0.3, padH: 0.15 })
+    expect(code(srj, { pcbTraceSpacing: "0.3mm" })).toBe("routed")
+    const b = lastReport.bundles[0]
+    expect(b.layer).toBe("bottom")
+    expect(b.viaRows.length).toBe(1)
+    expect([b.viaRows[0].from, b.viaRows[0].to]).toEqual(["bottom", "top"])
+    expect(b.warnings.some((w: string) => /changes layer through a via row/.test(w))).toBe(true)
+  })
+
+  test("no room for that via row on the guide's first straight: PITCH_TOO_SMALL, saying why", () => {
+    const srj = board(row(4, 0.25), { layer: "bottom", farY: (k) => (k - 1.5) * 0.3, padH: 0.15 })
+    expect(code(srj, { pcbTraceSpacing: "0.3mm", path: [{ x: 5, y: 0 }, { x: 6.5, y: 0 }, { x: 8, y: 1.5 }, { x: 15, y: 1.5 }] })).toBe("PITCH_TOO_SMALL")
   })
 
   test("exits on both sides of the bundle's start in an order that would cross: FANOUT_EXITS_CROSS", () => {

@@ -43,6 +43,12 @@ export const fanoutFixtures: Fixture[] = [
     bundles: [fanoutBundle("bottom")],
     board: fanoutBoard({ headerLayer: "bottom" }),
   },
+  {
+    id: "F5",
+    title: "F4 at a 0.3 mm pitch, too tight for a via on each lane: the bus leaves on top and changes layer through a fanned via row",
+    bundles: [{ ...fanoutBundle("bottom"), pcbTraceSpacing: "0.3mm", maxUncoupled: "6mm" }],
+    board: fanoutBoard({ headerLayer: "bottom" }),
+  },
 ]
 
 /**

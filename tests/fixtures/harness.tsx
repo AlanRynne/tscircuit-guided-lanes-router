@@ -2,7 +2,7 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import type { ReactElement } from "react"
 import { guidedLanes } from "../../src"
-import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesReport, SimpleRouteJsonInput } from "../../src"
+import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput } from "../../src"
 
 export interface RenderResult {
   circuitJson: any[]
@@ -19,10 +19,11 @@ export interface RenderResult {
 export async function renderWithLanes(
   board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement,
   bundles: BundleConfig[],
+  options: Omit<GuidedLanesConfig, "bundles"> = {},
 ): Promise<RenderResult> {
   let report: GuidedLanesReport | undefined
   let srj: SimpleRouteJsonInput | undefined
-  const lanes = guidedLanes({ bundles, onReport: (r) => (report = r) })
+  const lanes = guidedLanes({ ...options, bundles, onReport: (r) => (report = r) })
   const algorithmFn = (s: any) => ((srj = s), lanes(s))
   const phase = <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />
   const c = new RootCircuit()

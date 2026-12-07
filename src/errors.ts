@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   ENTRY_PITCH_TOO_SMALL: 'Use entry: "fanout", or narrow the pitch',
   PITCH_TOO_SMALL: "Raise the pitch or narrow the traces so neighbouring lanes keep clearance",
   LAYER_MISMATCH: "Set the bundle's layer to one its pads are on",
+  UNKNOWN_LAYER: "Name a copper layer the board has (top, inner1, …, bottom); a one-layer board can't change layer",
   MISSING_PAIR_GAP: "Set pcbTraceGap on the <differentialpair>, or in the bundle config",
   UNCOUPLED_TOO_LONG: "Move the path end closer to the pads",
   OBSTACLE_COLLISION: "Move the centerline",
