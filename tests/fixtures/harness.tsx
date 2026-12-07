@@ -20,13 +20,13 @@ export async function renderWithLanes(
   board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement,
   bundles: BundleConfig[],
   options: Omit<GuidedLanesConfig, "bundles"> = {},
-  /** passCircuit: hand the router the circuit (`config.circuit`), so a bundle can name a `<trace name>`. */
-  how: { passCircuit?: boolean } = {},
+  /** Pass the circuit as the config's `circuit` (tscircuit's stackup and pair names reach the router). */
+  withCircuit = false,
 ): Promise<RenderResult> {
   let report: GuidedLanesReport | undefined
   let srj: SimpleRouteJsonInput | undefined
   const c = new RootCircuit()
-  const lanes = guidedLanes({ ...options, ...(how.passCircuit ? { circuit: c } : {}), bundles, onReport: (r) => (report = r) })
+  const lanes = guidedLanes({ ...options, ...(withCircuit ? { circuit: c } : {}), bundles, onReport: (r) => (report = r) })
   const algorithmFn = (s: any) => ((srj = s), lanes(s))
   const phase = <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />
   c.add(board(phase, lanes))

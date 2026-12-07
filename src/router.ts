@@ -41,6 +41,8 @@ import { diagnoseNoRoute } from "./diagnose"
 import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
 import { TREE_SEEDS, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
 import { viaBarrelLength, type Stackup } from "./stackup"
+import { defaultDelayPerMm, laneDelay, parseTime, type DelayPerMmFn } from "./delay"
+import { analyzeImpedance, meetsTarget, parseImpedance, solveImpedance, type ImpedanceResult } from "./impedance"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
 import { bendSkews, estimateLine } from "./skew"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
@@ -134,6 +136,12 @@ export interface ResolvedBundle {
   viaDiameter: number
   viaHoleDiameter: number
   targetImpedance?: number | string
+  /**
+   * With an impedance target and a stackup: the geometry on each layer the bundle plans to use. `width` (above)
+   * is the widest of them, so pitch and clearance are planned at the wider width; each wire is narrowed to its
+   * layer's width once routed (applyLaneWidths).
+   */
+  impedance?: BundleImpedance
   /** Pad-to-pad planar length bounds per lane (tscircuit's DRC checks them). */
   minLength?: number
   maxLength?: number
@@ -148,6 +156,20 @@ export interface ResolvedBundle {
   /** A single guided net (`trace`): one line, routed as a bus of one. */
   single?: boolean
   warnings: string[]
+}
+
+/** A bundle's impedance target and the geometry the stackup gives for it on each layer. */
+export interface BundleImpedance {
+  /** Ω: single-ended for a bus, differential for a pair. */
+  target: number
+  /** Ω either side (from "50±5ohm"; default 10 % of the target). */
+  tolerance: number
+  kind: "single" | "differential"
+  /** "solved": widths from the stackup; "tscircuit": the width tscircuit sets meets the target on every layer, so it is kept. */
+  source: "solved" | "tscircuit"
+  /** Per layer the bundle plans to use. */
+  byLayer: Record<string, ImpedanceResult>
+  stackup: Stackup
 }
 
 interface LanePlan {
@@ -386,6 +408,15 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     const dup = names.find((n, i) => names.indexOf(n) !== i)
     if (dup !== undefined) fail("UNKNOWN_BUNDLE", b, `connection ${dup} is listed twice`)
   }
+  /**
+   * The width the traces were given (`<trace thickness>`), when it isn't just the board's default: tscircuit
+   * gives every connection the board's nominal width, which an impedance target overrides as a more specific value.
+   */
+  const setWidth = (conns: SrjConnection[]) => {
+    const w = connWidth(conns)
+    const board = srj.nominalTraceWidth ?? srj.minTraceWidth
+    return w !== undefined && Math.abs(w - board) > 1e-9 ? w : undefined
+  }
   /** The connections' own width, as tscircuit routes them (the widest, when they differ). */
   const connWidth = (conns: SrjConnection[]) => {
     const ws = conns.map((c) => c.nominalTraceWidth ?? c.width).filter((w): w is number => w !== undefined)
@@ -442,13 +473,29 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       )
     const connections = pickConns(bus.connectionNames)
     checkMembers(bus.connectionNames, 1)
-    const width =
-      fromTscircuit(
-        "pcbTraceWidth",
-        bus.traceWidth ?? connWidth(connections),
-        bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : "the traces' width",
-        cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
-      ) ?? srj.minTraceWidth
+    const allowed = bus.allowedLayers
+    if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
+      fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
+    checkVertexLayers(allowed)
+    const split = cfg.layers ? splitLayersOf(srj, cfg, b, allowed) : undefined
+    const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
+    const layer = split?.[0] ?? cfg.layer ?? firstLayer ?? preferred ?? allowed?.[0] ?? "top"
+    if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
+    const givenWidth = fromTscircuit(
+      "pcbTraceWidth",
+      bus.traceWidth ?? connWidth(connections),
+      bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : "the traces' width",
+      cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+    )
+    const impedance = bundleImpedance(srj, cfg, b, {
+      kind: "single",
+      target: declared?.targetImpedance,
+      layers: plannedLayers(srj, cfg, layer, split),
+      givenWidth: bus.traceWidth ?? setWidth(connections) ?? cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+      givenSource: bus.traceWidth !== undefined ? "the <bus> pcbTraceWidth" : cfg.pcbTraceWidth !== undefined ? "the bundle config's pcbTraceWidth" : "the traces' width",
+      rules,
+    })
+    const width = impedance ? Math.max(...Object.values(impedance.byLayer).map((r) => r.width)) : givenWidth ?? srj.minTraceWidth
     widthForSpacing = width
     const declaredPitch = declared?.pcbTraceSpacing !== undefined ? parseSpacing(declared.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined
     const pitch =
@@ -458,14 +505,6 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         "the <GuidedBus> pcbTraceSpacing",
         cfg.pcbTraceSpacing !== undefined ? parseSpacing(cfg.pcbTraceSpacing, width, "pcbTraceSpacing") : undefined,
       ) ?? parseSpacing("3w", width)
-    const allowed = bus.allowedLayers
-    if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
-      fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)
-    checkVertexLayers(allowed)
-    const split = cfg.layers ? splitLayersOf(srj, cfg, b, allowed) : undefined
-    const preferred = bus.preferredLayer ?? bus.preferredLayers?.[0]
-    const layer = split?.[0] ?? cfg.layer ?? firstLayer ?? preferred ?? allowed?.[0] ?? "top"
-    if (preferred !== undefined && layer !== preferred) warnings.push(`routed on ${layer}, not the <bus> preferredLayer ${preferred}`)
     const skewLimit = fromTscircuit("maxLengthSkew", bus.maxLengthSkew, "the <bus> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew"))
     return {
       label: cfg.bus ?? bus.busId,
@@ -475,6 +514,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       pitch,
       ...common,
       targetImpedance: declared?.targetImpedance,
+      ...(impedance ? { impedance } : {}),
       minLength: bus.minLength,
       maxLength: bus.maxLength,
       layer,
@@ -507,11 +547,24 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     )
   const connections = pickConns(pair.connectionNames)
   checkMembers(pair.connectionNames, 2)
-  const width =
-    fromTscircuit("pcbTraceWidth", connWidth(connections) ?? srj.nominalTraceWidth, "the traces' width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth")) ??
-    srj.minTraceWidth
+  checkVertexLayers()
+  const pairLayer = cfg.layer ?? firstLayer ?? "top"
+  const theirWidth = setWidth(connections)
+  const givenWidth = fromTscircuit("pcbTraceWidth", connWidth(connections) ?? srj.nominalTraceWidth, "the traces' width", cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"))
+  const givenGap = fromTscircuit("pcbTraceGap", pair.traceGap, "the <differentialpair> pcbTraceGap", cfgLength(cfg.pcbTraceGap, "pcbTraceGap"))
+  const impedance = bundleImpedance(srj, cfg, b, {
+    kind: "differential",
+    target: declared?.targetDifferentialImpedance,
+    layers: plannedLayers(srj, cfg, pairLayer),
+    // A board-wide nominal width isn't a width set for this pair: the solve gives it.
+    givenWidth: theirWidth ?? cfgLength(cfg.pcbTraceWidth, "pcbTraceWidth"),
+    givenSource: theirWidth !== undefined ? "the traces' width" : "the bundle config's pcbTraceWidth",
+    gap: givenGap,
+    rules,
+  })
+  const width = impedance ? Math.max(...Object.values(impedance.byLayer).map((r) => r.width)) : givenWidth ?? srj.minTraceWidth
   widthForSpacing = width
-  const gap = fromTscircuit("pcbTraceGap", pair.traceGap, "the <differentialpair> pcbTraceGap", cfgLength(cfg.pcbTraceGap, "pcbTraceGap"))
+  const gap = impedance ? impedance.byLayer[pairLayer]!.gap! : givenGap
   if (gap === undefined) return fail("MISSING_PAIR_GAP", b, "a pair needs a gap and none was given")
   const maxUncoupled =
     fromTscircuit(
@@ -528,14 +581,155 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
     pitch: width + gap,
     ...common,
     targetImpedance: declared?.targetDifferentialImpedance,
+    ...(impedance ? { impedance } : {}),
     ...pairLengthBounds(declared, b),
-    layer: (checkVertexLayers(), cfg.layer ?? firstLayer ?? "top"),
+    layer: pairLayer,
     maxUncoupled,
     // tscircuit always sends a pair's lengthTolerance (its maxLengthSkew, 0.1 mm when unset).
     skewLimit: fromTscircuit("maxLengthSkew", pair.lengthTolerance, "the <differentialpair> maxLengthSkew", cfgLength(cfg.maxLengthSkew, "maxLengthSkew")),
     gap,
     polarity: pair.connectionNames,
     warnings,
+  }
+}
+
+/** The copper layers a bundle plans to run on: its layer, a split's two, the guide's vertex layers and a tree's `layers`. */
+function plannedLayers(srj: SimpleRouteJsonInput, cfg: BundleConfig, layer: string, split?: [string, string]): string[] {
+  const board = copperLayers(srj.layerCount)
+  const tl = typeof cfg.tree === "object" ? cfg.tree.layers : undefined
+  const all = [layer, ...(split ?? []), ...[...(cfg.path ?? []), ...(cfg.branches ?? []).flat()].flatMap((q) => (q?.layer ? [q.layer] : [])), ...(tl === "all" ? board : tl ?? [])]
+  return [...new Set(all)].filter((l) => board.includes(l))
+}
+
+/**
+ * A bundle's geometry for its impedance target, per planned layer, from the stackup. Undefined without a target.
+ * A width tscircuit (or the config) sets is kept when it meets the target on every planned layer (zero drift);
+ * otherwise it is CONFIG_CONFLICT. A pair keeps one pitch across layers: its first layer takes tscircuit's gap
+ * (else gap = width), and the other layers solve the width at that pitch.
+ */
+function bundleImpedance(
+  srj: SimpleRouteJsonInput,
+  cfg: BundleConfig,
+  b: { label: string },
+  o: { kind: "single" | "differential"; target?: number | string; layers: string[]; givenWidth?: number; givenSource: string; gap?: number; rules: BoardRules },
+): BundleImpedance | undefined {
+  if (o.target === undefined) return undefined
+  let parsed: { target: number; tolerance?: number }
+  try {
+    parsed = parseImpedance(o.target, o.kind === "single" ? "targetImpedance" : "targetDifferentialImpedance")
+  } catch (e) {
+    return fail("CONFIG_CONFLICT", b, (e as Error).message.replace(/^guided-lanes: /, ""))
+  }
+  const { target } = parsed
+  const tolerance = parsed.tolerance ?? 0.1 * target
+  const stackup = cfg.resolvedStackup
+  const what = `${target} Ω ${o.kind === "single" ? "(targetImpedance)" : "differential (targetDifferentialImpedance)"}`
+  if (!stackup)
+    return fail(
+      "NO_STACKUP_FOR_IMPEDANCE",
+      b,
+      `the bundle has an impedance target of ${what} but the board has no stackup: give the <board> a fabricatorPreset and pass circuit in the config, or give the config a stackup`,
+    )
+  const rethrow = (e: unknown): never => {
+    if (e instanceof GuidedLanesError) fail(e.code, b, e.message.replace(/^[A-Z_]+ in bundle "[^"]*"(?: at [^:]*)?: /, "").replace(/\. Fix: .*$/, ""), e.at)
+    throw e
+  }
+  const byLayer: Record<string, ImpedanceResult> = {}
+  const layers = o.layers
+  const z = (r: ImpedanceResult) => (r.zdiff ?? r.z0).toFixed(1)
+  try {
+    if (o.givenWidth !== undefined) {
+      // Zero drift: tscircuit's width stands if it meets the target; the router doesn't override it.
+      const gap = o.kind === "differential" ? o.gap ?? o.givenWidth : undefined
+      for (const layer of layers) byLayer[layer] = analyzeImpedance({ kind: o.kind, layer, width: o.givenWidth, ...(gap !== undefined ? { gap } : {}) }, stackup)
+      const miss = layers.find((l) => !meetsTarget(byLayer[l]!, target, tolerance))
+      if (miss === undefined) return { target, tolerance, kind: o.kind, source: "tscircuit", byLayer, stackup }
+      const solved = solveImpedance({ target, kind: o.kind, layer: miss, stackup, ...(gap !== undefined ? { gap } : {}) }, o.rules)
+      return fail(
+        "CONFIG_CONFLICT",
+        b,
+        `${o.givenSource} is ${+o.givenWidth.toFixed(4)} mm, which gives ${z(byLayer[miss]!)} Ω on ${miss} (${byLayer[miss]!.model}), outside ${target} ± ${+tolerance.toFixed(2)} Ω; ` +
+          `the stackup gives ${solved.width} mm there. Remove the width and the router takes it from the stackup, or change the target`,
+      )
+    }
+    const [first, ...rest] = layers
+    let head = solveImpedance({ target, kind: o.kind, layer: first!, stackup, ...(o.gap !== undefined ? { gap: o.gap } : {}) }, o.rules)
+    // A pair free to choose its gap whose width (at gap = width) comes out under the board's minimum: the
+    // minimum width, and the gap that gives the target with it.
+    if (o.kind === "differential" && o.gap === undefined && head.width < srj.minTraceWidth - 1e-9)
+      head = solveImpedance({ target, kind: o.kind, layer: first!, stackup, width: srj.minTraceWidth }, o.rules)
+    byLayer[first!] = head
+    const pitch = head.gap !== undefined ? head.width + head.gap : undefined
+    for (const layer of rest) byLayer[layer] = solveImpedance({ target, kind: o.kind, layer, stackup, ...(pitch !== undefined ? { pitch } : {}) }, o.rules)
+  } catch (e) {
+    rethrow(e)
+  }
+  const thin = Object.values(byLayer).find((r) => r.width < srj.minTraceWidth - 1e-9)
+  if (thin)
+    fail(
+      "IMPEDANCE_UNREACHABLE",
+      b,
+      `${what} needs ${thin.width} mm traces on ${thin.layer}, under the board's minimum trace width of ${srj.minTraceWidth} mm`,
+      thin.layer,
+    )
+  return { target, tolerance, kind: o.kind, source: "solved", byLayer, stackup }
+}
+
+/**
+ * Narrow each wire of a routed bundle to its layer's impedance width. The bundle was planned at the widest
+ * layer's width (pitch exact centre to centre, clearance kept at the wider width), so a narrower wire only
+ * gains clearance. Adds each lane's per-layer geometry and the bundle's target to the report.
+ */
+export function applyLaneWidths(routed: RoutedBundle, rb: ResolvedBundle): RoutedBundle {
+  const imp = rb.impedance
+  if (!imp) return routed
+  const pairPitch = rb.kind === "pair" ? rb.pitch : undefined
+  const cache = new Map<string, ImpedanceResult | undefined>()
+  /** The geometry on a layer: the planned one, else solved there (a tap run, say), never wider than the bundle. */
+  const on = (layer: string): ImpedanceResult | undefined => {
+    if (cache.has(layer)) return cache.get(layer)
+    let r: ImpedanceResult | undefined = imp.byLayer[layer]
+    if (!r) {
+      try {
+        const s = solveImpedance({ target: imp.target, kind: imp.kind, layer, stackup: imp.stackup, ...(pairPitch !== undefined ? { pitch: pairPitch } : {}) }, rb.rules)
+        const width = Math.min(s.width, rb.width)
+        r = width === s.width ? s : analyzeImpedance({ kind: imp.kind, layer, width, ...(pairPitch !== undefined ? { gap: pairPitch - width } : {}) }, imp.stackup)
+      } catch {
+        r = undefined
+      }
+    }
+    cache.set(layer, r)
+    return r
+  }
+  const widthOn = (layer: string, w: number) => {
+    const r = on(layer)
+    return r && r.width < w ? r.width : w
+  }
+  const traces = routed.traces.map((t) => ({
+    ...t,
+    route: t.route.map((p) => (p.route_type === "wire" ? { ...p, width: widthOn((p as SrjWire).layer, (p as SrjWire).width) } : p)),
+  })) as SrjTrace[]
+  const copper = routed.copper.map((c) => (c.role === "via" ? c : { ...c, width: widthOn(c.layer, c.width) }))
+  const lanes = routed.report.lanes.map((l) => {
+    const seen: string[] = []
+    for (const c of copper) if (c.connection === l.connection && c.role !== "via" && c.role !== "extra" && !seen.includes(c.layer)) seen.push(c.layer)
+    const geo = seen.flatMap((layer) => {
+      const r = on(layer)
+      if (!r) return []
+      return [{ layer, width: r.width, ...(r.gap !== undefined ? { gap: r.gap } : {}), z0: r.z0, ...(r.zdiff !== undefined ? { zdiff: r.zdiff } : {}), model: r.model }]
+    })
+    return geo.length ? { ...l, impedance: geo } : l
+  })
+  const layers = Object.values(imp.byLayer)
+  return {
+    ...routed,
+    traces,
+    copper,
+    report: {
+      ...routed.report,
+      lanes,
+      impedance: { target: imp.target, tolerance: imp.tolerance, kind: imp.kind, source: imp.source, layers },
+    },
   }
 }
 
@@ -1058,7 +1252,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         // Always with the tree's own order on the end pads, so free and fixed pins refine the same
         // tree; whether the pins are wired for it is the final routing's check.
         const free = { freeEnds: { order: t.order, slots } }
-        accepted = routeBundle({ srj: withTaps(srj, netPoints()), routed: ctx.routed }, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
+        accepted = routeBundle({ ...ctx, srj: withTaps(srj, netPoints()) }, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
         return undefined
       } catch (err) {
         if (!(err instanceof GuidedLanesError)) throw err
@@ -1547,8 +1741,10 @@ export interface RouteContext {
   routed: CopperSeg[]
   /** Places a split bundle's via rows (src/split.ts); default `placeViaRow` (src/viarow.ts). */
   viaRow?: ViaRowFn
-  /** The phase's stackup, when known: via barrel lengths for the planners' via cost. */
+  /** The phase's stackup, when known: via barrel lengths for the planners' via cost, lane delays. */
   stackup?: Stackup
+  /** Delay per mm by layer (ps/mm); default src/delay.ts's `defaultDelayPerMm` (the impedance solver's). */
+  delayPerMm?: DelayPerMmFn
 }
 
 /**
@@ -1562,7 +1758,7 @@ export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, 
   const joins = plan.joins ?? {}
   const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
   const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-  const inner = routeBundle({ srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }), index)
+  const inner = routeBundle({ ...ctx, srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }), index)
   const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
   return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
 }
@@ -2316,15 +2512,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const nE = x.eStub.pts.length
       let s0 = 0
       const rv = layerVias(x)
-      let cur = split?.lanes.get(x.name)?.layer0 ?? exitVia.get(x.lane.start)?.layer ?? rb.layer
-      let vi = 0
-      for (let s = 0; s < pts.length - 1; s++) {
+      laneRuns(x, pts).forEach(({ a, b, layer }, s) => {
         const role = s < nS - 1 || s >= pts.length - nE ? "stub" : "lane"
-        if (vi < rv.length && dist(pts[s]!, rv[vi]!.at) < 1e-9) cur = rv[vi++]!.to
-        const layer = x.tap?.runLayers[s] ?? cur
-        copper.push({ a: pts[s]!, b: pts[s + 1]!, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
-        s0 += dist(pts[s]!, pts[s + 1]!)
-      }
+        copper.push({ a, b, width: w, layer, connection: x.name, bundle: rb.label, role, s0 })
+        s0 += dist(a, b)
+      })
       for (const v of x.tap?.vias ?? [])
         for (const layer of ["top", "bottom"])
           copper.push({ a: v, b: v, width: x.tap!.viaD, layer, connection: x.name, bundle: rb.label, role: "via" })
@@ -2358,6 +2550,79 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       ...(ev ? [{ at: end(x.eStub, ev), index: -1, from: endLayer, to: ev.layer, exit: true as const }] : []),
     ]
   }
+  /** A lane's segments with their layers, from its start pad (`pts` without repeated points). */
+  function laneRuns(x: Built, pts: Pt[]): { a: Pt; b: Pt; layer: string }[] {
+    const rv = layerVias(x)
+    let cur = split?.lanes.get(x.name)?.layer0 ?? exitVia.get(x.lane.start)?.layer ?? rb.layer
+    let vi = 0
+    const out: { a: Pt; b: Pt; layer: string }[] = []
+    for (let s = 0; s < pts.length - 1; s++) {
+      if (vi < rv.length && dist(pts[s]!, rv[vi]!.at) < 1e-9) cur = rv[vi++]!.to
+      out.push({ a: pts[s]!, b: pts[s + 1]!, layer: x.tap?.runLayers[s] ?? cur })
+    }
+    return out
+  }
+  /** Each via on a lane in order from its start pad: tap vias, then layer changes (via rows, fanout exits). */
+  function viasOf(x: Built) {
+    const tap = x.tap
+    const m = tap?.vias.length ?? 0
+    const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : rb.layer)
+    return [
+      ...(tap?.vias ?? []).map((v, i) => ({ at: v, from: layerAt(i), to: layerAt(i + 1), d: tap!.viaD, hole: tap!.viaHole })),
+      ...layerVias(x).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
+    ]
+  }
+  const rawOf = (x: Built, start: Pt[], end: Pt[]) => {
+    const raw = [...start, ...x.core.slice(1, -1), ...end.slice().reverse()]
+    return raw.filter((q, k) => k === 0 || dist(q, raw[k - 1]!) > 1e-9)
+  }
+
+  // Delay (Phase 4 R, src/delay.ts): each segment's length at its layer's ps/mm, plus via barrels. Reported
+  // whenever the stackup gives Dk; matched to (and tuned for) with `match: "delay"`.
+  if (cfg.match !== undefined && cfg.match !== "length" && cfg.match !== "delay") fail("UNKNOWN_BUNDLE", rb, `match is "length" or "delay", not ${JSON.stringify(cfg.match)}`)
+  const matchDelay = cfg.match === "delay"
+  if (cfg.maxDelaySkew !== undefined && !matchDelay) fail("UNKNOWN_BUNDLE", rb, 'maxDelaySkew only applies with match: "delay"')
+  if (matchDelay && !ctx.stackup)
+    fail("NO_STACKUP_FOR_DELAY", rb, 'match: "delay" needs the board\'s stackup: a <board fabricatorPreset> (pass the circuit as the config\'s `circuit`), or the config\'s `stackup`')
+  const dpmFn = ctx.delayPerMm ?? defaultDelayPerMm
+  const dpmCache = new Map<string, number>()
+  const dpm = (layer: string) => {
+    if (!dpmCache.has(layer)) dpmCache.set(layer, dpmFn(layer, ctx.stackup!, Math.min(w, rb.impedance?.byLayer[layer]?.width ?? w)))
+    return dpmCache.get(layer)!
+  }
+  /** A lane's delay with these stubs (ps). */
+  const delayOf = (x: Built, start: Pt[] = x.sStub.pts, end: Pt[] = x.eStub.pts) => {
+    const y = start === x.sStub.pts && end === x.eStub.pts ? x : { ...x, sStub: { ...x.sStub, pts: start }, eStub: { ...x.eStub, pts: end } }
+    return laneDelay(laneRuns(y, rawOf(y, start, end)).map((r) => ({ length: dist(r.a, r.b), layer: r.layer })), viasOf(y), ctx.stackup!, dpm)
+  }
+  /** The lanes' delays, or undefined when the stackup can't give them (no stackup, or no Dk) and the bundle doesn't need them. */
+  const delaysOf = (bs: Built[]): number[] | undefined => {
+    if (!ctx.stackup) return undefined
+    try {
+      return bs.map((x) => delayOf(x))
+    } catch (err) {
+      if (err instanceof GuidedLanesError && err.code === "NO_STACKUP_FOR_DELAY") {
+        if (matchDelay) fail("NO_STACKUP_FOR_DELAY", rb, err.message.replace(/^NO_STACKUP_FOR_DELAY in bundle "[^"]*": /, "").replace(/\. Fix:.*$/s, ""))
+        return undefined
+      }
+      throw err
+    }
+  }
+  let delays = delaysOf(built)
+  let delayLimit: number | undefined
+  if (matchDelay) {
+    if (cfg.maxDelaySkew !== undefined) {
+      try {
+        delayLimit = parseTime(cfg.maxDelaySkew, "maxDelaySkew")
+      } catch (e) {
+        fail("UNKNOWN_BUNDLE", rb, (e as Error).message.replace(/^guided-lanes: /, ""))
+      }
+      if (!(delayLimit! >= 0)) fail("UNKNOWN_BUNDLE", rb, `maxDelaySkew must be zero or more, not ${cfg.maxDelaySkew}`)
+    } else if (rb.skewLimit !== undefined) delayLimit = rb.skewLimit * dpm(rb.layer)
+    else fail("UNKNOWN_BUNDLE", rb, 'match: "delay" needs maxDelaySkew (a time such as "2ps"), or a maxLengthSkew to take it from')
+  }
+  const delayBroken = (ds: number[] | undefined) => matchDelay && ds !== undefined && Math.max(...ds) - Math.min(...ds) > delayLimit! + 1e-8
+
   let { lanesPts, copper, extraTraces } = assemble(built)
 
   // Length rules, as tscircuit's DRC checks them (pad to pad, planar): maxLengthSkew over the lanes and
@@ -2378,7 +2643,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Stub tuning: only when a rule is broken, so a valid route is never touched (src/tune.ts).
   let tuning: BundleReport["tuning"]
   let tuneShortfall: TuneResult["shortfall"] = []
-  if (broken(lengths) && cfg.tune !== false) {
+  if ((broken(lengths) || delayBroken(delays)) && cfg.tune !== false) {
     const tuneEnd = (x: Built, which: "start" | "end"): TuneEnd => {
       const st = which === "start" ? x.sStub : x.eStub
       const pad = which === "start" ? x.lane.start : x.lane.end
@@ -2429,7 +2694,21 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       clearance: rb.clearance,
       minSegment: lmin,
       maxUncoupled: rb.maxUncoupled,
-      ...rules,
+      // By delay, the lanes are tuned to the delay skew alone; the planar rules are checked after, as the DRC does.
+      ...(matchDelay
+        ? {
+            skewLimit: delayLimit,
+            measure: {
+              unit: "ps",
+              of: (i: number, start: Pt[], end: Pt[]) => delayOf(built[i]!, start, end),
+              perMm: (i: number, which: "start" | "end") => {
+                const x = built[i]!
+                const runs = laneRuns(x, rawOf(x, x.sStub.pts, x.eStub.pts))
+                return dpm(which === "start" ? runs[Math.min(x.tap?.vias.length ?? 0, runs.length - 1)]!.layer : runs[runs.length - 1]!.layer)
+              },
+            },
+          }
+        : rules),
       accept: (stubs) => {
         const bs = withStubs(stubs)
         if (!bs) return false
@@ -2448,11 +2727,13 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       ;({ lanesPts, copper, extraTraces } = assemble(bs))
       built.splice(0, built.length, ...bs)
       lengths = lanesPts.map((pts) => polylineLength(pts))
+      delays = delaysOf(built)
       uncoupled.splice(0, uncoupled.length, ...bs.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) })))
     }
     tuning = {
+      ...(matchDelay ? { unit: "ps" as const } : {}),
       ...(result.window ? { window: result.window } : {}),
-      lanes: result.lanes.filter((l) => l.added > 0).map((l) => ({ connection: l.name, added: l.added })),
+      lanes: result.lanes.filter((l) => l.added > 0).map((l) => ({ connection: l.name, added: l.added, ...(l.measured !== undefined ? { delayAdded: l.measured } : {}) })),
       ...(result.shortfall.length ? { shortfall: result.shortfall.map((s) => ({ connection: s.name, need: s.need, reason: s.reason })) } : {}),
     }
   }
@@ -2461,6 +2742,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     return s ? `; stub tuning couldn't fix lane ${s.name}: ${s.reason}` : cfg.tune === false ? "; stub tuning is off (tune: false)" : ""
   }
   const skew = Math.max(...lengths) - Math.min(...lengths)
+  const delaySkew = delays ? Math.max(...delays) - Math.min(...delays) : undefined
+  if (matchDelay && delaySkew! > delayLimit! + 1e-8)
+    fail("DELAY_SKEW_EXCEEDED", rb, `the lanes' delays differ by ${delaySkew!.toFixed(3)} ps, over the ${+delayLimit!.toFixed(4)} ps maxDelaySkew${why()}`)
   if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-8)
     fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${why()}`)
   lengths.forEach((len, li) => {
@@ -2474,15 +2758,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // Step 9: emit and report.
   const traces: SrjTrace[] = []
   /** Each lane's vias in order from its start pad: tap vias, then via rows. */
-  const laneVias = built.map((x) => {
-    const tap = x.tap
-    const m = tap?.vias.length ?? 0
-    const layerAt = (i: number) => (i < m ? tap!.runLayers[i]! : rb.layer)
-    return [
-      ...(tap?.vias ?? []).map((v, i) => ({ at: v, from: layerAt(i), to: layerAt(i + 1), d: tap!.viaD, hole: tap!.viaHole })),
-      ...layerVias(x).map((v) => ({ at: v.at, from: v.from, to: v.to, d: rb.viaDiameter, hole: rb.viaHoleDiameter })),
-    ]
-  })
+  const laneVias = built.map(viasOf)
   lanesPts.forEach((pts, li) => {
     const name = built[li]!.name
     const t = toTrace(`${name}_guided_0`, name, pts, w, split?.lanes.get(name)?.layer ?? rb.layer)
@@ -2527,6 +2803,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       grouped: groupedShare(x.name, metricSegs, p * 1.5),
       ...(laneVias[i]!.length ? { vias: laneVias[i]!.map((v) => ({ at: v.at, from: v.from, to: v.to })) } : {}),
       ...(split ? { layer: split.lanes.get(x.name)!.layer } : {}),
+      ...(delays ? { delay: delays[i]! } : {}),
     }
   })
   return {
@@ -2547,6 +2824,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       localSkew,
       bumps,
       ...(tuning ? { tuning } : {}),
+      ...(matchDelay ? { match: "delay" as const, maxDelaySkew: delayLimit! } : {}),
+      ...(delaySkew !== undefined ? { delaySkew } : {}),
       ...(bendSkew.length ? { bendSkew } : {}),
       ...(rows.length || split?.rows.length ? { viaRows: [...rows.map((r) => ({ at: r.at, from: r.from, to: r.to, rows: r.rows, length: r.length, halfWidth: r.halfWidth, rowPitch: r.rowPitch })), ...(split?.rows ?? [])] } : {}),
       ...(split ? { split: { layers: rb.layers!, lanes: split.byLayer } } : {}),

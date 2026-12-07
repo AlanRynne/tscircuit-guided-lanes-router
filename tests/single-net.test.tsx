@@ -117,7 +117,7 @@ describe("single nets through tscircuit", () => {
   const path = [{ x: -27, y: -1.905 }, { x: -10, y: -1.905 }, { x: -10, y: 5 }, { x: 10, y: 5 }, { x: 10, y: 11.905 }, { x: 27, y: 11.905 }]
 
   test("named by its <trace name> (circuit in the config): routed at the trace's thickness, DRC 0", async () => {
-    const r = await renderWithLanes(board, [{ trace: "CLK", path }], {}, { passCircuit: true })
+    const r = await renderWithLanes(board, [{ trace: "CLK", path }], {}, true)
     expect(r.errors.map((e) => e.message)).toEqual([])
     expect(r.drc.map((e: any) => e.message)).toEqual([])
     expect(r.report!.bundles[0]!.kind).toBe("trace")
@@ -155,7 +155,7 @@ describe("power nets (tree.mergeNets, supported)", () => {
 
   test("a power net named as a trace (circuit in the config) joins the same way", async () => {
     const bundles = pwr.bundles.map(({ bus: _b, ...b }) => ({ ...b, trace: "GND_LANE" }))
-    const r = await renderWithLanes(pwr.board, bundles, pwr.options, { passCircuit: true })
+    const r = await renderWithLanes(pwr.board, bundles, pwr.options, true)
     expect(r.errors.map((e) => e.message)).toEqual([])
     expect(r.drc.map((e: any) => e.message)).toEqual([])
     expect(r.traces.length).toBe(3)

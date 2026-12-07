@@ -26,7 +26,7 @@ const render = (id: string) => {
     const f = byId(id)
     cache.set(
       id,
-      renderWithLanes(f.board, f.bundles, f.options).then((r) => {
+      renderWithLanes(f.board, f.bundles, f.options, f.withCircuit).then((r) => {
         writePcbSnapshot(r.circuitJson, `snapshots/${id}.svg`)
         return r
       }),
@@ -650,13 +650,12 @@ describe("design rules: no drift from tscircuit's DRC", () => {
 })
 
 describe("R1: rules from the board and from <GuidedBus>/<GuidedPair>", () => {
-  test("the bus takes its pitch, spacing to other signals and impedance from <GuidedBus>; the pair its impedance from <GuidedPair>", async () => {
+  test("the bus takes its pitch and spacing to other signals from <GuidedBus>", async () => {
     const r = await render("R1")
     expectClean(r)
     const [bus, pair] = r.report!.bundles
     expect(bus!.pitch).toBeCloseTo(0.6, 9)
-    expect(bus!.rules).toEqual({ clearance: 0.15, spacingToOtherSignals: 1, boardEdge: 0.5, viaDiameter: 0.45, viaHoleDiameter: 0.25, targetImpedance: "50ohm" })
-    expect(pair!.rules.targetImpedance).toBe("90ohm")
+    expect(bus!.rules).toEqual({ clearance: 0.15, spacingToOtherSignals: 1, boardEdge: 0.5, viaDiameter: 0.45, viaHoleDiameter: 0.25 })
     expect(pair!.pitch).toBeCloseTo(0.15 + 0.15, 9)
   })
 })
