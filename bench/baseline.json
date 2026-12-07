@@ -1,6 +1,6 @@
 {
- "measuredAt": "2026-12-06T23:25:45.166Z",
- "commit": "1c3c814",
+ "measuredAt": "2026-12-07T01:49:53.352Z",
+ "commit": "a0bc758",
  "versions": {
   "@tscircuit/core": "0.0.2506",
   "@tscircuit/props": "0.0.748",
@@ -18,7 +18,7 @@
    "length": 174.55,
    "bends": 16,
    "vias": 0,
-   "ms": 1340,
+   "ms": 1150,
    "detourMax": 1.33,
    "detourMean": 1.2,
    "default": {
@@ -28,7 +28,7 @@
     "bends": 25,
     "vias": 6,
     "drc": 1,
-    "ms": 9773
+    "ms": 8650
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -49,7 +49,7 @@
    "length": 413.89,
    "bends": 38,
    "vias": 0,
-   "ms": 2368,
+   "ms": 2144,
    "detourMax": 1.38,
    "detourMean": 1.17,
    "default": {
@@ -59,7 +59,7 @@
     "bends": 54,
     "vias": 8,
     "drc": 3,
-    "ms": 19703
+    "ms": 20624
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -80,7 +80,7 @@
    "length": 1254.12,
    "bends": 164,
    "vias": 0,
-   "ms": 3887,
+   "ms": 3936,
    "detourMax": 2.07,
    "detourMean": 1.42,
    "default": {
@@ -90,7 +90,7 @@
     "bends": 161,
     "vias": 22,
     "drc": 6,
-    "ms": 45615
+    "ms": 45974
    },
    "lengthRatio": 1.37,
    "checks": {
@@ -111,7 +111,7 @@
    "length": 2118.86,
    "bends": 176,
    "vias": 0,
-   "ms": 5384,
+   "ms": 5734,
    "detourMax": 1.82,
    "detourMean": 1.28,
    "default": {
@@ -134,7 +134,7 @@
    "length": 2215.33,
    "bends": 210,
    "vias": 0,
-   "ms": 5962,
+   "ms": 5854,
    "detourMax": 2.14,
    "detourMean": 1.35,
    "default": {
@@ -144,7 +144,7 @@
     "bends": 216,
     "vias": 34,
     "drc": 14,
-    "ms": 37402
+    "ms": 38320
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -165,7 +165,7 @@
    "length": 1681.43,
    "bends": 80,
    "vias": 0,
-   "ms": 2221,
+   "ms": 2665,
    "detourMax": 1.68,
    "detourMean": 1.27,
    "default": {
@@ -175,7 +175,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 6686
+    "ms": 6114
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -196,7 +196,7 @@
    "length": 1725.18,
    "bends": 88,
    "vias": 0,
-   "ms": 2341,
+   "ms": 2617,
    "detourMax": 1.67,
    "detourMean": 1.31,
    "default": {
@@ -206,7 +206,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 6005
+    "ms": 6015
    },
    "lengthRatio": 1.23,
    "checks": {
@@ -224,12 +224,12 @@
    "routed": 16,
    "drc": 0,
    "errors": 0,
-   "length": 1694.07,
-   "bends": 94,
+   "length": 1666.49,
+   "bends": 88,
    "vias": 0,
-   "ms": 8172,
-   "detourMax": 1.69,
-   "detourMean": 1.29,
+   "ms": 6972,
+   "detourMax": 1.58,
+   "detourMean": 1.26,
    "default": {
     "finished": true,
     "routed": 16,
@@ -237,9 +237,9 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 5560
+    "ms": 5491
    },
-   "lengthRatio": 1.21,
+   "lengthRatio": 1.19,
    "checks": {
     "completion": true,
     "drc": true,
@@ -255,29 +255,29 @@
    "routed": 16,
    "drc": 0,
    "errors": 0,
-   "length": 1696.72,
-   "bends": 94,
+   "length": 1666.49,
+   "bends": 88,
    "vias": 0,
-   "ms": 10161,
-   "detourMax": 2.12,
-   "detourMean": 1.29,
+   "ms": 7035,
+   "detourMax": 1.58,
+   "detourMean": 1.26,
    "default": {
     "finished": true,
     "routed": 16,
-    "length": 1400.74,
-    "bends": 109,
-    "vias": 16,
+    "length": 1397.66,
+    "bends": 112,
+    "vias": 19,
     "drc": 0,
-    "ms": 5372
+    "ms": 5484
    },
-   "lengthRatio": 1.21,
+   "lengthRatio": 1.19,
    "checks": {
     "completion": true,
     "drc": true,
     "lengthRatio": false,
     "detour": false,
     "bends": true,
-    "runtime": false
+    "runtime": true
    }
   },
   {
@@ -289,7 +289,7 @@
    "length": 1666.8,
    "bends": 92,
    "vias": 0,
-   "ms": 2320,
+   "ms": 2346,
    "detourMax": 1.71,
    "detourMean": 1.28,
    "default": {
@@ -299,7 +299,7 @@
     "bends": 107,
     "vias": 13,
     "drc": 0,
-    "ms": 5911
+    "ms": 5899
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -317,12 +317,12 @@
    "routed": 8,
    "drc": 0,
    "errors": 0,
-   "length": 994.66,
+   "length": 960.5,
    "bends": 56,
    "vias": 4,
-   "ms": 3248,
-   "detourMax": 1.71,
-   "detourMean": 1.49,
+   "ms": 3548,
+   "detourMax": 1.62,
+   "detourMean": 1.45,
    "default": {
     "finished": true,
     "routed": 8,
@@ -330,9 +330,9 @@
     "bends": 82,
     "vias": 16,
     "drc": 0,
-    "ms": 7770
+    "ms": 6738
    },
-   "lengthRatio": 1.46,
+   "lengthRatio": 1.41,
    "checks": {
     "completion": true,
     "drc": true,
@@ -351,7 +351,7 @@
    "length": 688.1,
    "bends": 40,
    "vias": 4,
-   "ms": 3311,
+   "ms": 3268,
    "detourMax": 1.39,
    "detourMean": 1.28,
    "default": {
@@ -361,7 +361,7 @@
     "bends": 28,
     "vias": 2,
     "drc": 0,
-    "ms": 5619
+    "ms": 6346
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -382,7 +382,7 @@
    "length": 564.06,
    "bends": 30,
    "vias": 4,
-   "ms": 3461,
+   "ms": 3239,
    "detourMax": 1.45,
    "detourMean": 1.21,
    "default": {
@@ -392,7 +392,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 6416
+    "ms": 5945
    },
    "lengthRatio": 1.15,
    "checks": {
@@ -413,7 +413,7 @@
    "length": 720.09,
    "bends": 28,
    "vias": 8,
-   "ms": 3562,
+   "ms": 3217,
    "detourMax": 1.47,
    "detourMean": 1.26,
    "default": {
@@ -423,7 +423,7 @@
     "bends": 35,
     "vias": 8,
     "drc": 0,
-    "ms": 5878
+    "ms": 5560
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -441,12 +441,12 @@
    "routed": 8,
    "drc": 0,
    "errors": 0,
-   "length": 572.27,
+   "length": 570.98,
    "bends": 44,
    "vias": 4,
-   "ms": 11929,
+   "ms": 9245,
    "detourMax": 1.51,
-   "detourMean": 1.24,
+   "detourMean": 1.23,
    "default": {
     "finished": true,
     "routed": 8,
@@ -454,7 +454,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 5467
+    "ms": 4975
    },
    "lengthRatio": 1.16,
    "checks": {
@@ -463,7 +463,7 @@
     "lengthRatio": false,
     "detour": false,
     "bends": false,
-    "runtime": false
+    "runtime": true
    }
   },
   {
@@ -475,7 +475,7 @@
    "length": 371.54,
    "bends": 48,
    "vias": 0,
-   "ms": 973,
+   "ms": 913,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -485,7 +485,7 @@
     "bends": 54,
     "vias": 0,
     "drc": 0,
-    "ms": 11705
+    "ms": 9418
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -506,7 +506,7 @@
    "length": 369.99,
    "bends": 40,
    "vias": 8,
-   "ms": 933,
+   "ms": 706,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -516,7 +516,7 @@
     "bends": 37,
     "vias": 8,
     "drc": 0,
-    "ms": 3095
+    "ms": 2658
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -534,12 +534,12 @@
    "routed": 5,
    "drc": 0,
    "errors": 0,
-   "length": 216.92,
-   "bends": 30,
+   "length": 212.1,
+   "bends": 28,
    "vias": 2,
-   "ms": 1317,
-   "detourMax": 1.12,
-   "detourMean": 1.11,
+   "ms": 1139,
+   "detourMax": 1.06,
+   "detourMean": 1.05,
    "default": {
     "finished": true,
     "routed": 5,
@@ -547,9 +547,9 @@
     "bends": 19,
     "vias": 2,
     "drc": 0,
-    "ms": 1389
+    "ms": 1184
    },
-   "lengthRatio": 1.02,
+   "lengthRatio": 0.99,
    "checks": {
     "completion": true,
     "drc": true,
@@ -557,6 +557,37 @@
     "detour": true,
     "bends": false,
     "runtime": true
+   }
+  },
+  {
+   "board": "STAGGER-AUTO",
+   "lines": 15,
+   "routed": 15,
+   "drc": 0,
+   "errors": 0,
+   "length": 1374.5,
+   "bends": 122,
+   "vias": 0,
+   "ms": 56587,
+   "detourMax": 1.41,
+   "detourMean": 1.19,
+   "default": {
+    "finished": true,
+    "routed": 15,
+    "length": 1207.68,
+    "bends": 77,
+    "vias": 8,
+    "drc": 0,
+    "ms": 4311
+   },
+   "lengthRatio": 1.14,
+   "checks": {
+    "completion": true,
+    "drc": true,
+    "lengthRatio": false,
+    "detour": false,
+    "bends": false,
+    "runtime": false
    }
   }
  ],
@@ -585,14 +616,14 @@
     "DIRECT-GAP: detour 1.68",
     "DIRECT-TREE: length 1.23× the default router",
     "DIRECT-TREE: detour 1.67",
-    "DIRECT-AUTO: length 1.21× the default router",
-    "DIRECT-AUTO: detour 1.69",
-    "DIRECT-AUTO-SUGGESTED: length 1.21× the default router",
-    "DIRECT-AUTO-SUGGESTED: detour 2.12",
+    "DIRECT-AUTO: length 1.19× the default router",
+    "DIRECT-AUTO: detour 1.58",
+    "DIRECT-AUTO-SUGGESTED: length 1.19× the default router",
+    "DIRECT-AUTO-SUGGESTED: detour 1.58",
     "DIRECT-SKETCH: length 1.2× the default router",
     "DIRECT-SKETCH: detour 1.71",
-    "MATRIX: length 1.46× the default router",
-    "MATRIX: detour 1.71",
+    "MATRIX: length 1.41× the default router",
+    "MATRIX: detour 1.62",
     "MATRIX-TR: length 1.19× the default router",
     "MATRIX-TR: detour 1.39",
     "MATRIX-GAP: length 1.15× the default router",
@@ -600,7 +631,9 @@
     "MATRIX-SKETCH: length 1.2× the default router",
     "MATRIX-SKETCH: detour 1.47",
     "MATRIX-AUTO: length 1.16× the default router",
-    "MATRIX-AUTO: detour 1.51"
+    "MATRIX-AUTO: detour 1.51",
+    "STAGGER-AUTO: length 1.14× the default router",
+    "STAGGER-AUTO: detour 1.41"
    ]
   }
  ]
