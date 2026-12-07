@@ -149,9 +149,16 @@ describe("fanout exits: errors", () => {
     expect(m).toMatch(/pad pcb_port_\d+ is on bottom, the bundle is on top/)
   })
 
-  test("far-end wiring that reverses the exits' order is LANE_ORDER_MISMATCH", async () => {
-    const x = await render("reversed", undefined, undefined, (k) => FANOUT_N + 1 - k)
+  test('far-end wiring that reverses the exits\' order, with swaps: "off", is LANE_ORDER_MISMATCH', async () => {
+    const x = await renderWithLanes(fanoutBoard({ map: (k) => FANOUT_N + 1 - k }), [{ ...fanoutBundle(undefined), swaps: "off" }])
     expect(x.errors.map((e) => String(e.message)).some((s) => s.startsWith("LANE_ORDER_MISMATCH"))).toBe(true)
+  })
+
+  test("with lane swaps (the default) the reversed wiring routes, and passes DRC", async () => {
+    const x = await render("reversed", undefined, undefined, (k) => FANOUT_N + 1 - k)
+    expect(x.errors).toEqual([])
+    expect(x.drc.filter((e: any) => !/not connected/.test(e.message))).toEqual([])
+    expect(x.report!.bundles[0]!.swaps!.length).toBeGreaterThan(0)
   })
 })
 

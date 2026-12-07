@@ -369,3 +369,26 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
   }
   throw new Error("placeSwapBlock: a section's gaps never all held")
 }
+
+/**
+ * Where a lane's polyline crosses the line square to `u` through P, on a straight that runs along `u` and
+ * has room for `len` past the crossing (and `margin` either side): the segment index and both cut points.
+ * Of several such straights, the one nearest P sideways.
+ */
+export function cutAcross(core: Pt[], P: Pt, u: Pt, len: number, margin: number): { j: number; A: Pt; B: Pt } | undefined {
+  const n = perpLeft(u)
+  let best: { j: number; A: Pt; B: Pt; lat: number } | undefined
+  for (let j = 0; j < core.length - 1; j++) {
+    const a = core[j]!
+    const b = core[j + 1]!
+    const L = dist(a, b)
+    if (L < 1e-9) continue
+    const d = mul({ x: b.x - a.x, y: b.y - a.y }, 1 / L)
+    if (d.x * u.x + d.y * u.y < 1 - 1e-9) continue
+    const t = (P.x - a.x) * u.x + (P.y - a.y) * u.y
+    if (t < margin - 1e-9 || t + len > L - margin + 1e-9) continue
+    const lat = Math.abs((a.x - P.x) * n.x + (a.y - P.y) * n.y)
+    if (!best || lat < best.lat) best = { j, A: add(a, mul(u, t)), B: add(a, mul(u, t + len)), lat }
+  }
+  return best && { j: best.j, A: best.A, B: best.B }
+}

@@ -1,6 +1,6 @@
 import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
 import { phase4Fixtures } from "./phase4"
-import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture } from "./direct"
+import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture, directTreeSwapFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
 import type { ReactElement } from "react"
 import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } from "../src"
@@ -143,9 +143,9 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
   },
   {
     id: "E2",
-    title: "Far header mirrored, so pad order reverses",
+    title: "Far header mirrored, so pad order reverses, with lane swaps turned off (swaps: \"off\")",
     expect: "LANE_ORDER_MISMATCH",
-    bundles: [{ bus: "BUS", path: straight }],
+    bundles: [{ bus: "BUS", path: straight, swaps: "off" }],
     board: busBoard({ n: 8, map: (k) => 9 - k }),
   },
   {
@@ -220,6 +220,13 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     expect: "SEGMENT_TOO_SHORT",
     bundles: [{ bus: "BUS", corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
     board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
+  },
+  {
+    id: "E12",
+    title: "Far header mirrored on a bus too short to swap its lanes",
+    expect: "SWAP_NO_ROOM",
+    bundles: [{ bus: "BUS", path: [{ x: -4, y: 0 }, { x: 4, y: 0 }] }],
+    board: busBoard({ n: 8, dx: 6, w: 30, map: (k) => 9 - k }),
   },
 ]
 
@@ -423,7 +430,16 @@ export const tuneBundles = (extra: Partial<BundleConfig> = {}): BundleConfig[] =
 ]
 integrationFixtures.push({ id: "T1", title: "Stub tuning: a tapped bus brought within its maxLengthSkew", bundles: tuneBundles(), board: tuneBoard() })
 
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
+// Lane swaps (swaps: "auto", the default): the far header is wired in another order, so lanes cross under on the
+// other layer in a swap block (src/swap.ts). SWAP-FAR exchanges the two edge lanes; SWAP-LATE does the same with
+// the block placed nearest the far end (swaps: { place: "late" }).
+const swapFar = (k: number) => (k === 1 ? 8 : k === 8 ? 1 : k)
+integrationFixtures.push(
+  { id: "SWAP-REV", title: "Lane swaps: far header mirrored, all 8 lanes reversed in swap blocks", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: (k) => 9 - k }) },
+  { id: "SWAP-FAR", title: "Lane swaps: the two edge lanes exchanged (lanes 1 and 8)", bundles: [{ bus: "BUS", path: straight }], board: busBoard({ n: 8, map: swapFar }) },
+  { id: "SWAP-LATE", title: 'Lane swaps placed near the far end (swaps: { place: "late" })', bundles: [{ bus: "BUS", path: straight, swaps: { place: "late" } }], board: busBoard({ n: 8, map: swapFar }) },
+)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directTreeSwapFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 

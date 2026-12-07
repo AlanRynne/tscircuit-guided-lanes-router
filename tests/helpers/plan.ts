@@ -60,11 +60,17 @@ export const codeOf = (fn: () => unknown) => {
   return "no error"
 }
 
-/** The closest two different lines' copper comes, edge to edge. */
+/** The closest two different lines' copper comes on one layer, edge to edge (lane swaps cross on another layer). */
 export const minGap = (traces: any[]) => {
   let best = Infinity
-  const segs = traces.flatMap((t) => (t.route as any[]).slice(1).map((b, i) => ({ n: t.connection_name, a: t.route[i], b, w: b.width ?? 0.2 })))
-  for (const s of segs) for (const o of segs) if (s.n < o.n) best = Math.min(best, segSegDist(s.a, s.b, o.a, o.b) - (s.w + o.w) / 2)
+  const segs = traces.flatMap((t) =>
+    (t.route as any[]).slice(1).flatMap((b, i) => {
+      const a = t.route[i]
+      if (a.route_type === "via" || b.route_type === "via" || (a.layer ?? "top") !== (b.layer ?? "top")) return []
+      return [{ n: t.connection_name, a, b, w: b.width ?? 0.2, layer: b.layer ?? "top" }]
+    }),
+  )
+  for (const s of segs) for (const o of segs) if (s.n < o.n && s.layer === o.layer) best = Math.min(best, segSegDist(s.a, s.b, o.a, o.b) - (s.w + o.w) / 2)
   return best
 }
 
