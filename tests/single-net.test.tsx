@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { GuidedLanesError, solveGuidedLanes, type BundleConfig } from "../src"
 import { PadRow } from "../examples/lib"
+import { singleFixtures } from "../examples/single"
 import { renderWithLanes } from "./fixtures/harness"
 import { gapToRect, renderBoard, type Spec } from "./helpers/plan"
 
@@ -129,5 +130,34 @@ describe("single nets through tscircuit", () => {
     expect(ok.errors.map((e) => e.message)).toEqual([])
     const named = await renderWithLanes(board, [{ trace: "CLK", path }])
     expect(named.errors.map((e) => e.message).find((m) => m.startsWith("UNKNOWN_BUNDLE"))).toContain("pass the circuit in the config")
+  })
+})
+
+describe("power nets (tree.mergeNets, supported)", () => {
+  const pwr = singleFixtures.find((f) => f.id === "PWR1")!
+
+  test("PWR1: one lane and a join to every other ground pad, all at the trace's 0.4 mm, DRC 0", async () => {
+    const r = await renderWithLanes(pwr.board, pwr.bundles, pwr.options)
+    expect(r.errors.map((e) => e.message)).toEqual([])
+    expect(r.drc.map((e: any) => e.message)).toEqual([])
+    // The lane, and joins to C2 and C3 (C1 and J1 are the lane's own ends).
+    expect(r.traces.length).toBe(3)
+    expect(r.traces.flatMap(wires).every((w: any) => w.width === 0.4)).toBe(true)
+    expect(r.report!.bundles[0]!.width).toBe(0.4)
+  })
+
+  test("mergeNets is for the guides planner: with the search planner it is refused, not ignored", () => {
+    const cfg: BundleConfig = { ...taps({ planner: "search", mergeNets: true }) }
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [cfg] }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [taps({ mergeNets: true })] }))).toBe("UNKNOWN_BUNDLE")
+  })
+
+  test("a power net named as a trace (circuit in the config) joins the same way", async () => {
+    const bundles = pwr.bundles.map(({ bus: _b, ...b }) => ({ ...b, trace: "GND_LANE" }))
+    const r = await renderWithLanes(pwr.board, bundles, pwr.options, { passCircuit: true })
+    expect(r.errors.map((e) => e.message)).toEqual([])
+    expect(r.drc.map((e: any) => e.message)).toEqual([])
+    expect(r.traces.length).toBe(3)
+    expect(r.report!.bundles[0]!.kind).toBe("trace")
   })
 })
