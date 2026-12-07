@@ -35,6 +35,12 @@ export const BENCH_BOARDS = [
   "STAGGER-AUTO",
 ]
 
+/**
+ * Boards gate 3 needs on top of BENCH_BOARDS: the crossing-buses board. Phase 3 M moves it into
+ * BENCH_BOARDS (and the site) once via rows land; until then gate 3 reports it as "no result".
+ */
+export const PHASE3_BOARDS = ["CROSS-2L"]
+
 /** Targets from the plan's Measures table. */
 export const TARGETS = {
   /** Total length at most this times the default router's, where the default router routes every line. */
@@ -54,6 +60,11 @@ export interface BenchRow {
   length: number
   bends: number
   vias: number
+  /** Layer changes on the bundles' guides and the via rows the router placed for them, summed over bundles (Phase 3). */
+  layerChanges: number
+  viaRows: number
+  /** Per bundle, where any bundle changes layer or placed a via row. */
+  viaRowsByBundle?: { bundle: string; layerChanges: number; viaRows: number }[]
   ms: number
   detourMax?: number
   detourMean?: number
@@ -110,6 +121,7 @@ function row(r: Result): BenchRow | undefined {
   const dFinished = !!d && d.routed !== undefined && d.routed === d.total
   const ratio = dFinished && g.routed === g.total && d.length > 0 ? g.length / d.length : undefined
   const complete = g.routed === g.total && g.errors === 0
+  const perBundle: { bundle: string; layerChanges: number; viaRows: number }[] = g.report?.viaRows ?? []
   return {
     board: r.entry.key,
     lines: g.total,
@@ -119,6 +131,9 @@ function row(r: Result): BenchRow | undefined {
     length: r2(g.length)!,
     bends: g.bends,
     vias: g.vias,
+    layerChanges: perBundle.reduce((a, x) => a + x.layerChanges, 0),
+    viaRows: perBundle.reduce((a, x) => a + x.viaRows, 0),
+    viaRowsByBundle: perBundle.some((x) => x.layerChanges || x.viaRows) ? perBundle : undefined,
     ms: g.ms,
     detourMax: r2(g.report?.detourMax),
     detourMean: r2(g.report?.detourMean),
@@ -167,6 +182,22 @@ export function benchmark(results: Result[]): Bench {
     if (b.checks.detour === false) g2.push(`${b.board}: detour ${b.detourMax}`)
   }
 
+  // Gate 3 (Layers): every board on the bench, the Phase 3 boards included, completes with DRC 0, and no
+  // bundle uses more than one via row per layer change on its guide.
+  const g3: string[] = []
+  for (const k of [...BENCH_BOARDS, ...PHASE3_BOARDS.filter((x) => !BENCH_BOARDS.includes(x))]) {
+    const r = byKey.get(k)
+    const x = r && row(r)
+    if (!x) {
+      g3.push(`${k}: no result`)
+      continue
+    }
+    if (!x.checks.completion) g3.push(`${k}: ${x.routed}/${x.lines} routed, ${x.errors} errors`)
+    if (x.drc > 0) g3.push(`${k}: ${x.drc} DRC errors`)
+    for (const v of x.viaRowsByBundle ?? [])
+      if (v.viaRows > v.layerChanges) g3.push(`${k}: bundle ${v.bundle} uses ${v.viaRows} via rows for ${v.layerChanges} layer change${v.layerChanges === 1 ? "" : "s"}`)
+  }
+
   return {
     measuredAt: new Date().toISOString(),
     commit: commit(),
@@ -175,6 +206,7 @@ export function benchmark(results: Result[]): Bench {
     gates: [
       { phase: 1, name: "Every fixture passes under the rule model; benchmark baseline published", pass: g1.length === 0, failures: g1 },
       { phase: 2, name: "Length within 10% of the default router; detour at most 1.3 per line", pass: g2.length === 0, failures: g2 },
+      { phase: 3, name: "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change", pass: g3.length === 0, failures: g3 },
     ],
   }
 }
@@ -182,7 +214,7 @@ export function benchmark(results: Result[]): Bench {
 /** A plain-text table for the terminal. */
 export function benchText(b: Bench): string {
   const yes = (v: boolean | undefined) => (v === undefined ? "–" : v ? "ok" : "MISS")
-  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "ms", "len≤1.1", "det≤1.3", "bends", "time"]
+  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "len≤1.1", "det≤1.3", "bends", "time"]
   const rows = b.boards.map((r) => [
     r.board,
     r.lines,
@@ -194,6 +226,8 @@ export function benchText(b: Bench): string {
     r.detourMax ?? "–",
     r.bends,
     r.default.bends ?? "–",
+    r.vias,
+    r.layerChanges || r.viaRows ? `${r.viaRows}/${r.layerChanges}` : "–",
     r.ms,
     yes(r.checks.lengthRatio),
     yes(r.checks.detour),

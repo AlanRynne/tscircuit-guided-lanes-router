@@ -257,6 +257,8 @@ function bench(site: Site) {
 <td class="num">${r.lengthRatio === undefined ? "–" : `${r.lengthRatio.toFixed(2)}×`}${was(r.lengthRatio, o?.lengthRatio)} ${mark(r.checks.lengthRatio)}</td>
 <td class="num">${fmt(r.detourMax, 2)}${was(r.detourMax, o?.detourMax)} ${mark(r.checks.detour)}</td>
 <td class="num">${r.bends} / ${r.default.bends ?? "–"}${r.checks.bends === undefined ? "" : ` ${mark(r.checks.bends)}`}</td>
+<td class="num">${r.vias} / ${r.default.vias ?? "–"}</td>
+<td class="num">${r.layerChanges || r.viaRows ? `${r.viaRows} / ${r.layerChanges}` : "–"}</td>
 <td class="num">${r.ms} ${mark(r.checks.runtime)}</td></tr>`
     })
     .join("")
@@ -267,10 +269,10 @@ function bench(site: Site) {
 <h1>Benchmark</h1>
 <p class="lede">The plan's benchmark: ${BENCH_BOARDS.length} boards (the mixer boards, the keyboards, the fanout boards and the hand-off board), measured against tscircuit's default router on the same lines. Each phase of the plan starts when the gate before it passes.</p>
 <ul>${gates}</ul>
-<p>Targets: every line routed (or a named error), DRC 0, total length within ${Math.round((TARGETS.lengthRatio - 1) * 100)}% of the default router where it routes every line, detour at most ${TARGETS.detour} on the worst line, no more bends than the default router, and 32 lines in under 10 s (90 lines under 60 s). Phase 1's gate is completion and DRC on every board on this site; Phase 2's is the length and detour targets.</p>
+<p>Targets: every line routed (or a named error), DRC 0, total length within ${Math.round((TARGETS.lengthRatio - 1) * 100)}% of the default router where it routes every line, detour at most ${TARGETS.detour} on the worst line, no more bends than the default router, and 32 lines in under 10 s (90 lines under 60 s). Phase 1's gate is completion and DRC on every board on this site; Phase 2's is the length and detour targets; Phase 3's is completion and DRC 0 on every benchmark board, the crossing-buses board (CROSS-2L) included, with no more than one via row per layer change on a bundle's guide.</p>
 <p>Measured at ${esc(b.commit)} with ${Object.entries(b.versions).map(([k, v]) => `<code>${esc(k)}</code> ${esc(v)}`).join(", ")}. The default router's numbers move when tscircuit's router changes, so the versions are stored with every result. ${base ? `The committed baseline (<a href="${blob("bench/baseline.json")}"><code>bench/baseline.json</code></a>) is from ${esc(base.commit)}; where a number moved since, the baseline is shown in brackets.` : ""} Rerun with <code>bun run bench</code>.</p>
 <div class="table-wrap"><table>
-<thead><tr><th>Board</th><th>Routed</th><th>DRC</th><th>Length (mm)</th><th>Default (mm)</th><th>Ratio ≤ ${TARGETS.lengthRatio}</th><th>Detour ≤ ${TARGETS.detour}</th><th>Bends / default</th><th>Time (ms)</th></tr></thead>
+<thead><tr><th>Board</th><th>Routed</th><th>DRC</th><th>Length (mm)</th><th>Default (mm)</th><th>Ratio ≤ ${TARGETS.lengthRatio}</th><th>Detour ≤ ${TARGETS.detour}</th><th>Bends / default</th><th>Vias / default</th><th>Via rows / layer changes</th><th>Time (ms)</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 ${b.gates.filter((g) => !g.pass).map((g) => `<h2 id="gate-${g.phase}">What the phase ${g.phase} gate still needs</h2><ul>${g.failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`).join("\n")}`
   site.write("benchmark.html", layout({ file: "benchmark.html", title: "Benchmark", body }))
