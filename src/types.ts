@@ -354,6 +354,15 @@ export interface TreeOptions {
    * and, on the boards measured so far, the extra starting orders (`thorough`) found trees as cheap.
    */
   branchRounds?: number
+  /**
+   * Layers the tree may use (Phase 3). Search planner: the grid gets a layer dimension and a run may change
+   * layer through a via row (one via per line it carries), costing `viaCost` plus the via barrel's length per
+   * line when the stackup is known; rows stay off pads and clear of other nets' copper on every layer. Pads
+   * leave on their own layer. The plan's path and branch vertices carry `layer`. Guides planner: a line taps
+   * the nearest straight on its pad's layer, else one on another layer through a via (`viaCost` more).
+   * "all": every copper layer of the board. Default: the bundle's layer only (single-layer planning, as before).
+   */
+  layers?: "all" | string[]
 }
 
 export interface GuidedLanesConfig {
