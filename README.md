@@ -541,7 +541,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 | `negotiate` | `true` | Top level: route bundles in a fixed order whatever order they're listed in, and shove or rip up where they meet ([Bundles that meet](#bundles-that-meet-negotiation-phase-4)). `false`: config order, each earlier bundle a fixed obstacle |
 
-Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
+Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` before any routing starts: `CONFIG_INVALID` for an option value the router can't use, `UNKNOWN_BUNDLE` when a bundle names a bus, pair, trace or connection that isn't in the phase (or its bus has no or repeated connections), and `UNSUPPORTED_ANGLE` for a short path.
 
 ### Corners and angles
 
@@ -736,7 +736,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
+`UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 

@@ -390,12 +390,12 @@ let diagnosing = false
 
 function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides"): TreePlan {
   const { srj } = ctx
-  if (entry !== "taps") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs entry: "taps"')
+  if (entry !== "taps") fail("CONFIG_INVALID", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
-    fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
-  if (cfg.vias !== undefined && cfg.vias !== "auto") fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
-  if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("UNKNOWN_BUNDLE", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
-  if (!cfg.path) fail("UNKNOWN_BUNDLE", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
+    fail("CONFIG_INVALID", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
+  if (cfg.vias !== undefined && cfg.vias !== "auto") fail("CONFIG_INVALID", rb, 'tree: "auto" takes vias: "auto" only; the planner places the vias itself')
+  if (cfg.vias === "auto" && typeof cfg.tree === "object" && cfg.tree.planner === "guides") fail("CONFIG_INVALID", rb, 'vias: "auto" needs the search planner, not planner: "guides"')
+  if (!cfg.path) fail("CONFIG_INVALID", rb, 'tree: "auto" needs a path: its last point is where the bundle ends')
   const opts: TreeOptions = { ...(cfg.tree === "auto" || !cfg.tree ? {} : cfg.tree), planner }
   const guide = cleanPath(cfg.path!, rb)
   const end = guide[guide.length - 1]!
@@ -1284,7 +1284,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // A tree of paths (taps only): each branch ends on the trunk or on another branch, and its lanes
   // carry on into its parent. nodeLines[0] is the trunk's centerline, nodeLines[i + 1] branch i as drawn.
-  if (cfg.branches?.length && !taps) fail("UNKNOWN_BUNDLE", rb, 'branches need entry: "taps"')
+  if (cfg.branches?.length && !taps) fail("CONFIG_INVALID", rb, 'branches need entry: "taps"')
   const branchPaths = (cfg.branches ?? []).map((b) => cleanPath(b, rb, geometry))
   const nodeLines: Pt[][] = [centerline, ...branchPaths]
   const tree = treeParents(nodeLines)
@@ -2227,9 +2227,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Delay (Phase 4 R, src/delay.ts): each segment's length at its layer's ps/mm, plus via barrels. Reported
   // whenever the stackup gives Dk; matched to (and tuned for) with `match: "delay"`.
-  if (cfg.match !== undefined && cfg.match !== "length" && cfg.match !== "delay") fail("UNKNOWN_BUNDLE", rb, `match is "length" or "delay", not ${JSON.stringify(cfg.match)}`)
+  if (cfg.match !== undefined && cfg.match !== "length" && cfg.match !== "delay") fail("CONFIG_INVALID", rb, `match is "length" or "delay", not ${JSON.stringify(cfg.match)}`)
   const matchDelay = cfg.match === "delay"
-  if (cfg.maxDelaySkew !== undefined && !matchDelay) fail("UNKNOWN_BUNDLE", rb, 'maxDelaySkew only applies with match: "delay"')
+  if (cfg.maxDelaySkew !== undefined && !matchDelay) fail("CONFIG_INVALID", rb, 'maxDelaySkew only applies with match: "delay"')
   if (matchDelay && !ctx.stackup)
     fail("NO_STACKUP_FOR_DELAY", rb, 'match: "delay" needs the board\'s stackup: a <board fabricatorPreset> (pass the circuit as the config\'s `circuit`), or the config\'s `stackup`')
   const dpmFn = ctx.delayPerMm ?? defaultDelayPerMm
@@ -2271,11 +2271,11 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       try {
         delayLimit = parseTime(cfg.maxDelaySkew, "maxDelaySkew")
       } catch (e) {
-        fail("UNKNOWN_BUNDLE", rb, (e as Error).message.replace(/^guided-lanes: /, ""))
+        fail("CONFIG_INVALID", rb, (e as Error).message.replace(/^guided-lanes: /, ""))
       }
-      if (!(delayLimit! >= 0)) fail("UNKNOWN_BUNDLE", rb, `maxDelaySkew must be zero or more, not ${cfg.maxDelaySkew}`)
+      if (!(delayLimit! >= 0)) fail("CONFIG_INVALID", rb, `maxDelaySkew must be zero or more, not ${cfg.maxDelaySkew}`)
     } else if (rb.skewLimit !== undefined) delayLimit = rb.skewLimit * dpm(rb.layer)
-    else fail("UNKNOWN_BUNDLE", rb, 'match: "delay" needs maxDelaySkew (a time such as "2ps"), or a maxLengthSkew to take it from')
+    else fail("CONFIG_INVALID", rb, 'match: "delay" needs maxDelaySkew (a time such as "2ps"), or a maxLengthSkew to take it from')
   }
   const delayBroken = (ds: number[] | undefined) => matchDelay && ds !== undefined && Math.max(...ds) - Math.min(...ds) > delayLimit! + 1e-8
 

@@ -89,9 +89,9 @@ describe("N = 1 on every planner", () => {
     const srj = renderBoard(one)
     srj.connections[0]!.source_trace_id = "source_trace_9"
     expect(solveGuidedLanes(srj, { bundles: [{ ...taps(), trace: "source_trace_9" }] }).traces.length).toBe(1)
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps(), bus: "BUS" }] }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps(), bus: "BUS" }] }))).toBe("CONFIG_INVALID")
     expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps(), trace: "nope" }] }))).toBe("UNKNOWN_BUNDLE")
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps(), layers: ["top", "bottom"] }] }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps(), layers: ["top", "bottom"] }] }))).toBe("CONFIG_INVALID")
   })
 
   test("its width is the trace's own; a different pcbTraceWidth in the config is CONFIG_CONFLICT", () => {
@@ -147,8 +147,8 @@ describe("power nets (tree.mergeNets, supported)", () => {
   })
 
   test("mergeNets is for the guides planner: with the search planner or vias: \"auto\" it is refused, not ignored", () => {
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [taps({ planner: "search", mergeNets: true })] }))).toBe("UNKNOWN_BUNDLE")
-    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps({ mergeNets: true }), vias: "auto" }] }))).toBe("UNKNOWN_BUNDLE")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [taps({ planner: "search", mergeNets: true })] }))).toBe("CONFIG_INVALID")
+    expect(codeOf(() => solveGuidedLanes(renderBoard(one), { bundles: [{ ...taps({ mergeNets: true }), vias: "auto" }] }))).toBe("CONFIG_INVALID")
     // Unset, the planner is the guides planner, as for any tree.
     expect(solveGuidedLanes(renderBoard(one), { bundles: [taps({ mergeNets: true })] }).traces.length).toBe(1)
   })

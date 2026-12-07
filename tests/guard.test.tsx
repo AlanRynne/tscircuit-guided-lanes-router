@@ -170,13 +170,13 @@ describe("guard lanes: refusals", () => {
     expect(code({ guardLanes: { net: "GND", every: 3 } })).toBe("GUARD_NOT_CONNECTED")
   })
 
-  test("bad options and shapes it doesn't run on yet are UNKNOWN_BUNDLE", () => {
-    expect(code({ guardLanes: true as any })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", edges: false } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", every: 0 } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ guardLanes: { net: "GND", stitch: 0 } })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ tree: "auto" })).toBe("UNKNOWN_BUNDLE")
-    expect(code({ entry: "taps" })).toBe("UNKNOWN_BUNDLE")
+  test("bad options and shapes it doesn't run on yet are CONFIG_INVALID", () => {
+    expect(code({ guardLanes: true as any })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", edges: false } })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", every: 0 } })).toBe("CONFIG_INVALID")
+    expect(code({ guardLanes: { net: "GND", stitch: 0 } })).toBe("CONFIG_INVALID")
+    expect(code({ tree: "auto" })).toBe("CONFIG_INVALID")
+    expect(code({ entry: "taps" })).toBe("CONFIG_INVALID")
   })
 
   test("without stitch, no vias", () => {
