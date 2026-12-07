@@ -315,6 +315,23 @@ describe("router fixtures: integration", () => {
       expect(r.report!.bundles.length).toBe(f.bundles.length)
     }, SLOW_FIXTURES.includes(f.id) ? SLOW_FIXTURE_TIMEOUT : 20000)
 
+  test("SWAP-BEND: the DRC's skew (1.6 mm per via) is within 1 mm, tuned in an automatic zone; bends are reported again", async () => {
+    const r = await render("SWAP-BEND")
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.swaps!.length).toBeGreaterThan(0)
+    expect(b.tuning?.zone).toBeDefined()
+    // The DRC's measure: planar plus 1.6 mm per via. The lanes cross under 0 to 2 times.
+    const drc = b.lanes.map((l) => l.length + (l.vias?.length ?? 0) * 1.6)
+    expect(Math.max(...drc) - Math.min(...drc)).toBeLessThanOrEqual(1 + 1e-6)
+    expect(b.skew).toBeCloseTo(Math.max(...drc) - Math.min(...drc), 6)
+    expect(new Set(b.lanes.map((l) => l.vias?.length ?? 0)).size).toBeGreaterThan(1)
+    // Two opposite 90° bends, both after the swap blocks: each adds skew and the second cancels the first, lane for lane.
+    expect(b.bendSkew!.length).toBe(2)
+    expect(b.bendSkew![0]!.skew).toBeGreaterThan(0.5)
+    expect(b.bendSkew![1]!.cumulative).toBeCloseTo(0, 6)
+  })
+
   test("I1 the global router's traces stay clear of bundle copper", async () => {
     const r = await render("I1")
     const others = r.traces.filter((t) => !String(t.pcb_trace_id).includes("guided"))

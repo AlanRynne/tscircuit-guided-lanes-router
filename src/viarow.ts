@@ -196,7 +196,7 @@ export function placeViaRow(input: ViaRowInput): ViaRow {
 
 /**
  * With a stackup: each lane's via barrels (`LaneReport.viaLength`), and the bundle's skew with them added
- * (`BundleReport.skewWithVias`). `length` and `skew` stay planar, as tscircuit's DRC measures them.
+ * (`BundleReport.skewWithVias`). `length` stays planar; `skew` counts each via as tscircuit's DRC does (a fixed DRC_VIA_LENGTH).
  */
 export function addViaLengths(report: GuidedLanesReport, stackup: Stackup | undefined): void {
   if (!stackup) return

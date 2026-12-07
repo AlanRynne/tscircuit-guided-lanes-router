@@ -7,7 +7,7 @@ import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
-import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
+import { applyLaneWidths, bundleLabel, DRC_VIA_LENGTH, resolveBundle, type CopperSeg, type RoutedBundle } from "./router"
 import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
@@ -155,12 +155,13 @@ export class GuidedLanesSolver extends BaseSolver {
     const lengths = new Map<string, number>()
     for (const t of this.srj.traces ?? []) {
       const w = t.route.filter((r) => r.route_type === "wire") as { x: number; y: number }[]
-      let len = 0
+      // As tscircuit's DRC measures: each via counts DRC_VIA_LENGTH.
+      let len = t.route.filter((r) => r.route_type === "via").length * DRC_VIA_LENGTH
       for (let i = 1; i < w.length; i++) len += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
       const name = t.connection_name ?? t.pcb_trace_id
       lengths.set(name, (lengths.get(name) ?? 0) + len)
     }
-    for (const r of this.routed) for (const l of r.report.lanes) lengths.set(l.connection, l.length)
+    for (const r of this.routed) for (const l of r.report.lanes) lengths.set(l.connection, l.length + (l.vias?.length ?? 0) * DRC_VIA_LENGTH)
     for (const r of this.routed) {
       if (r.report.kind !== "bus") continue
       const bus = (this.srj.buses ?? []).find((b) => b.busId === r.report.bundle || b.name === r.report.bundle)

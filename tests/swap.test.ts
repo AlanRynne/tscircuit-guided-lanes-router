@@ -27,3 +27,16 @@ test("swap blocks lay out at a 1.27 mm pitch for a few orders", () => {
     blk.lanes.forEach((l, i) => expect(l.pts[l.pts.length - 1]!.y).toBeCloseTo(target[i]! * 1.27, 6))
   }
 })
+
+test("bend skew follows lanes through a swap: two opposite bends cancel, unless the lanes trade slots between them", async () => {
+  const { bendSkews } = await import("../src/skew")
+  const { offsetPolyline } = await import("../src")
+  const centerline = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 10 }]
+  const offsets = [-0.5, 0.5]
+  const cores = offsets.map((d) => offsetPolyline(centerline, d))
+  const plain = bendSkews(centerline, cores, offsets)
+  expect(plain[1]!.cumulative).toBeCloseTo(0, 9)
+  // Lanes trade slots after the first bend: the second bend's gain goes to the other lane, so the skews add.
+  const swapped = bendSkews(centerline, cores, offsets, (k) => (k >= 2 ? [1, 0] : [0, 1]))
+  expect(swapped[1]!.cumulative).toBeCloseTo(2 * plain[0]!.skew, 9)
+})
