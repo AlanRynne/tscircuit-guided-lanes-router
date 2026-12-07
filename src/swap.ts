@@ -133,6 +133,51 @@ export function planSwapSections(target: number[]): SwapSection[] {
   return sections
 }
 
+/**
+ * Sections for a bundle with fixed slots (guard lanes): `fixed[k]` slots stay put, straight on the bundle's
+ * layer, and each group of slots between them sorts on its own (target must keep every lane in its group).
+ * The groups' sections run side by side, section i of each group together; a group that needs fewer sections
+ * holds its lanes straight for the rest. A lane that crosses under in a group passes no fixed slot.
+ */
+export function groupSections(target: number[], fixed: boolean[]): SwapSection[] {
+  const n = target.length
+  const groups: number[][] = []
+  let cur: number[] = []
+  for (let k = 0; k < n; k++) {
+    if (fixed[k]) {
+      if (target[k] !== k) throw new Error("groupSections: a fixed slot must keep its lane")
+      if (cur.length) groups.push(cur)
+      cur = []
+    } else cur.push(k)
+  }
+  if (cur.length) groups.push(cur)
+  const plans = groups.map((g) => {
+    const lo = g[0]!
+    const sub = g.map((k) => target[k]! - lo)
+    if (sub.some((v) => v < 0 || v >= g.length)) throw new Error("groupSections: a lane leaves its group")
+    return { lo, g, secs: planSwapSections(sub) }
+  })
+  const count = Math.max(0, ...plans.map((p) => p.secs.length))
+  const id = Array.from({ length: n }, (_, i) => i)
+  const out: SwapSection[] = []
+  for (let s = 0; s < count; s++) {
+    const from = [...(s ? out[s - 1]!.to : id)]
+    const to = [...from]
+    const under = id.map(() => false)
+    for (const p of plans) {
+      const sec = p.secs[s]
+      if (!sec) continue
+      p.g.forEach((k, j) => {
+        from[k] = sec.from[j]! + p.lo
+        to[k] = sec.to[j]! + p.lo
+        under[k] = sec.under[j]!
+      })
+    }
+    out.push({ from, to, under })
+  }
+  return out
+}
+
 export interface SwapBlockInput {
   /** Where the block starts, on the centreline, and the path direction. */
   at: Pt

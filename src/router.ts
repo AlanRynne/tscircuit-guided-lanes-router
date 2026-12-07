@@ -49,7 +49,7 @@ import { checkZoneFit, type FitSpot } from "./fit"
 import { bendSkews, estimateLine } from "./skew"
 import { guardConnections, guardNetId, guardNetOf, guardOptions, isGuard, stitchTrace, stitchVias, type GuardOptions } from "./guard"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange, type ViaRow } from "./viarow"
-import { cutAcross, placePairCross, placeSwapBlock } from "./swap"
+import { cutAcross, groupSections, placePairCross, placeSwapBlock } from "./swap"
 import type {
   BundleConfig,
   GuidedPt,
@@ -2196,7 +2196,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   // the far-end slot of that order (virtual ends), and splice swap blocks in after stage 1's lanes are built.
   const swapCfg = cfg.swaps === undefined || cfg.swaps === "auto" ? {} : cfg.swaps === "off" ? undefined : cfg.swaps
   const noSwap =
-    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? (rb.rules.layerCount < 2 ? "" : undefined) : rb.layers ? "split bundles (layers) don't swap lanes yet" : rb.guards ? "a bus with guard lanes doesn't swap lanes yet" : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
+    swapCfg === undefined ? 'swaps is "off"' : rb.kind === "pair" ? (rb.rules.layerCount < 2 ? "" : undefined) : rb.layers ? "split bundles (layers) don't swap lanes yet" : free ? "free" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : undefined
   let swapEnds: { real: Map<string, { end: Pad; endPads: Pad[] }>; endOrder: string[] } | undefined
   if (startOrder.join("|") !== endOrder.join("|") && noSwap === undefined) {
     const real = new Map(lanes.map((l) => [l.conn.name, { end: l.end, endPads: l.endPads }]))
@@ -2592,6 +2592,16 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const rank = [...occupants].sort((a, b) => endIdx.get(a)! - endIdx.get(b)!)
       if (occupants.every((x, i) => rank[i] === x)) return "sorted"
       const rankOf = new Map(rank.map((x, i) => [x, i]))
+      // Guard lanes stay where they are, straight on the bundle's layer: each group of signals between two
+      // guards sorts on its own, and a signal wired into another group would cross under a guard.
+      const groupOf = (i: number) => names.slice(0, i + 1).filter((k) => isGuard(k)).length
+      const across = names.flatMap((k, i) => (!isGuard(k) && groupOf(i) !== groupOf(rankOf.get(occupants[i]!)!) ? [occupants[i]!] : []))
+      if (across.length)
+        fail(
+          "SWAP_ACROSS_GUARD",
+          rb,
+          `the far end is wired in another order than the lanes arrive in, and ${across.join(", ")} would have to cross under a guard lane into another group: a swap keeps each signal between the same two guards`,
+        )
       const V = ni === 0 ? centerline : virtualOf(ni)
       const rowSpans = rowSpansOf(ni, V)
       const layerAt = (sx: number) => rowSpans.reduce((l, r) => (sx > r.at ? r.to : l), lineLayer[ni]!.base)
@@ -2627,7 +2637,9 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           const key = `${u.x.toFixed(6)},${u.y.toFixed(6)}|${slots.map((v) => v.toFixed(6)).join(",")}|${target.join(",")}|${layer}`
           let blk = blockCache.get(key)
           if (!blk) {
+            const sections = rb.guards ? groupSections(target, order.map((i) => isGuard(names[i]!))) : undefined
             blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
+              ...(sections ? { sections } : {}),
               at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
               via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
               clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
