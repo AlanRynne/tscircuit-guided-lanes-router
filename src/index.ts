@@ -46,6 +46,7 @@ export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from
 export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
 export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
+export { standInDelayPerMm, viaDelay, laneDelay, parseTime, PS_PER_MM_VACUUM, type DelayPerMmFn } from "./delay"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {

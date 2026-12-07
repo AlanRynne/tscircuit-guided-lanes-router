@@ -250,6 +250,20 @@ export interface BundleConfig {
    * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
    */
   tune?: boolean
+  /**
+   * What the bundle's lanes are matched by (Phase 4 R). `"length"` (default): planar length, as tscircuit's
+   * DRC measures it. `"delay"`: propagation delay, each segment's length times its layer's delay per mm
+   * (from the stackup's Dk) plus via barrels, so a lane that runs further on a slow inner layer counts as
+   * longer. Needs a stackup with Dk. Tuning then aims at `maxDelaySkew`; tscircuit's planar checks
+   * (maxLengthSkew, min/max length) still run.
+   */
+  match?: "length" | "delay"
+  /**
+   * With `match: "delay"`: the most the lanes' delays may differ, a time ("2ps", "0.002ns"; a bare number is
+   * ps). tscircuit has no delay rules, so this is ours. Unset: the bundle's maxLengthSkew at its own layer's
+   * delay per mm.
+   */
+  maxDelaySkew?: number | string
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -422,6 +436,8 @@ export interface LaneReport {
   viaLength?: number
   /** Split bundles (`layers`): the layer the lane runs on along the guide. */
   layer?: string
+  /** With a stackup that gives Dk: the lane's propagation delay pad to pad (ps), segments by layer plus via barrels (src/delay.ts). */
+  delay?: number
 }
 
 /** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
@@ -468,7 +484,20 @@ export interface BundleReport {
    * Absent for trees and straight paths.
    */
   bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
-  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
+  tuning?: {
+    /** "ps" when the bundle matches by delay (`window` and `need` are then times); else "mm". */
+    unit?: "mm" | "ps"
+    window?: [number, number]
+    /** `added` is planar length (mm) in either unit; `delayAdded` the delay it adds (ps), when matching by delay. */
+    lanes: { connection: string; added: number; delayAdded?: number }[]
+    shortfall?: { connection: string; need: number; reason: string }[]
+  }
+  /** `"delay"` when the bundle matches by delay (`match: "delay"`); absent for length. */
+  match?: "delay"
+  /** With lane delays: longest minus shortest (ps). */
+  delaySkew?: number
+  /** With `match: "delay"`: the delay skew limit the bundle was tuned to (ps). */
+  maxDelaySkew?: number
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */

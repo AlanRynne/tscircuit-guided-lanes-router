@@ -165,6 +165,25 @@ When the lanes as routed break a length rule, as tscircuit's DRC checks it (pad 
 
 Tuning only adds length, so a lane over `maxLength` still fails with `LENGTH_OUT_OF_BOUNDS`, and a skew no stub has room to absorb with `SKEW_EXCEEDED`; the message names the lane tuning couldn't fix and why. Stubs into a header at its own pin pitch rarely have room (the neighbours' jogs sit beside them); tap stubs usually do. [T1](examples/T1.circuit.tsx) is a tapped bus at 1.32 mm skew brought to 0.25 mm under a 0.5 mm limit; [E9](examples/E9.circuit.tsx) is a bend's skew no stub can absorb. `tune: false` on a bundle turns tuning off. `report.bundles[i].tuning` gives the window, the length added per lane, and any shortfall.
 
+### Matching by delay
+
+Equal length isn't equal delay once lanes change layer: a trace on an outer layer (microstrip, partly in air) is faster than one buried between planes (stripline), about 5.4 against 7.0 ps/mm on JLCPCB's 4-layer board. A bus that takes one bend on inner1 and the opposite bend on top has its planar skews cancel and its delays not. `match: "delay"` on a bundle matches the lanes by propagation delay instead:
+
+```ts
+guidedLanes({
+  circuit, // reads the <board fabricatorPreset> stackup; or give `stackup`
+  bundles: [{ bus: "DDR", path, match: "delay", maxDelaySkew: "0.5ps" }],
+})
+```
+
+- Each lane's delay is the sum over its segments of length × the layer's delay per mm, plus each via barrel (its length at √εr / c of the dielectric it passes). It needs a stackup with Dk; without one, `NO_STACKUP_FOR_DELAY`.
+- Delay per mm comes from `guidedLanes({ pipeline: { delayPerMm } })`, `(layer, stackup, width) => ps/mm`. The default is a width-free stand-in (`standInDelayPerMm`, `src/delay.ts`): √εr / c on an inner layer (exact for stripline), IPC-2141's √(0.475 εr + 0.67) / c on an outer one (within a few percent of the width-dependent εeff for w/h 0.5–3; soldermask not counted). The impedance solver's width-aware `delayPerMm` replaces it when it lands.
+- `maxDelaySkew` is a time (`"2ps"`, `"0.002ns"`, a bare number is ps). tscircuit has no delay rules, so it is ours alone; left unset, it is `maxLengthSkew` at the bundle's own layer's ps/mm.
+- Tuning works as for length (meanders in the stubs), aiming at the delay window: a mm of meander adds the ps/mm of the stub's layer. tscircuit's planar checks (`maxLengthSkew`, min/max length) still run after, as its DRC does, so a delay match that needs more planar skew than `maxLengthSkew` allows fails with `SKEW_EXCEEDED`. Delays out of `maxDelaySkew` after tuning fail with `DELAY_SKEW_EXCEEDED`.
+- **Report.** With a stackup that gives Dk, every lane has its `delay` (ps) and the bundle its `delaySkew`, whatever it matches by. With `match: "delay"` the bundle has `match` and `maxDelaySkew`, and `tuning.unit` is `"ps"` (the window and shortfall in ps; each lane's planar `added` and its `delayAdded`).
+
+[DL1](examples/DL1.circuit.tsx) is a 4-lane bus top → inner1 → top on the JLCPCB stackup: matched by length its delays differ by 11.8 ps; matched by delay, its three fast lanes gain 0.8–2.1 mm of meander and land within 0.25 ps.
+
 **Bend skew.** A lane left of the centerline gets shorter at a left turn and longer at a right one, so opposite bends cancel. `report.bundles[i].bendSkew` gives the skew each vertex of the path adds and the running total, measured on the lanes; `bendSkew(turn, offsets)` and `pathBendSkew(path, width)` estimate it before routing. With `tree: { planner: "guides" }` and a `maxLengthSkew`, the planner prefers, for a line that would end more than the limit short of the longest, a way in that evens the lengths.
 
 ## Fit check
@@ -256,7 +275,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
 
 ### Stackup
 
-The stackup isn't used to route yet; it is read now so via lengths, delay and impedance can build on it. tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
+The stackup gives via lengths and [delay matching](#matching-by-delay); impedance builds on it next. tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
 
 For a board tscircuit has no stackup for (no preset, or a thickness the fabricator doesn't offer), give one in the config, in Circuit JSON's `pcb_stackup` shape, top to bottom. Lengths take units; copper also takes a weight (`"1oz"` is 0.035 mm):
 
@@ -312,6 +331,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
+| `match`, `maxDelaySkew` | `"length"`, `maxLengthSkew` at the layer's delay | `"delay"`: match the lanes by propagation delay, within `maxDelaySkew` (a time) ([Matching by delay](#matching-by-delay)) |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 | `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
@@ -511,7 +531,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`.
 
 ## Limits
 
