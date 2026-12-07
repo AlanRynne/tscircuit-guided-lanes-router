@@ -88,8 +88,8 @@ function expandOne(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number) 
   if (cfg.guardLanes) conflict("guardLanes")
   if (Array.isArray(cfg.order)) conflict("an explicit order")
   if (opts.escape !== undefined && opts.escape !== "inside" && opts.escape !== "outside")
-    fail("UNKNOWN_BUNDLE", label, `farRow.escape must be "inside" or "outside", got ${JSON.stringify(opts.escape)}`)
-  if (!cfg.path || cfg.path.length < 2) fail("UNKNOWN_BUNDLE", label, "farRow needs the bundle's path: the far row's dip goes on its last straight")
+    fail("CONFIG_INVALID", label, `farRow.escape must be "inside" or "outside", got ${JSON.stringify(opts.escape)}`)
+  if (!cfg.path || cfg.path.length < 2) fail("CONFIG_INVALID", label, "farRow needs the bundle's path: the far row's dip goes on its last straight")
   const path = cfg.path!
   if (path.some((q) => q.layer !== undefined)) conflict("layer changes on the path")
 

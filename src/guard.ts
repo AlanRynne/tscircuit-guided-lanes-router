@@ -27,7 +27,7 @@ export const guardNetOf = (name: string): string | undefined => {
 }
 export const isGuard = (name: string) => name.includes(GUARD_SEP)
 
-const fail = (code: "GUARD_NOT_CONNECTED" | "UNKNOWN_BUNDLE", label: string, detail: string, at?: string): never => {
+const fail = (code: "GUARD_NOT_CONNECTED" | "CONFIG_INVALID", label: string, detail: string, at?: string): never => {
   throw new GuidedLanesError(code, label, detail, at)
 }
 
@@ -43,14 +43,14 @@ export function guardOptions(cfg: BundleConfig, label: string): GuardOptions | u
   const g = cfg.guardLanes as GuardLanesConfig | boolean | undefined
   if (g === undefined || g === false) return undefined
   if (g === true || typeof g !== "object" || typeof g.net !== "string" || !g.net)
-    return fail("UNKNOWN_BUNDLE", label, 'guardLanes takes the guard net, e.g. { net: "GND", stitch: "5mm" }')
+    return fail("CONFIG_INVALID", label, 'guardLanes takes the guard net, e.g. { net: "GND", stitch: "5mm" }')
   const edges = g.edges ?? true
-  if (g.every !== undefined && !(Number.isInteger(g.every) && g.every >= 1)) fail("UNKNOWN_BUNDLE", label, `guardLanes.every must be a whole number of lanes, 1 or more (got ${g.every})`)
-  if (!edges && g.every === undefined) fail("UNKNOWN_BUNDLE", label, "guardLanes with edges: false and no every places no guard")
+  if (g.every !== undefined && !(Number.isInteger(g.every) && g.every >= 1)) fail("CONFIG_INVALID", label, `guardLanes.every must be a whole number of lanes, 1 or more (got ${g.every})`)
+  if (!edges && g.every === undefined) fail("CONFIG_INVALID", label, "guardLanes with edges: false and no every places no guard")
   const stitch = g.stitch !== undefined ? parseLength(g.stitch, "guardLanes.stitch") : undefined
-  if (stitch !== undefined && stitch <= 0) fail("UNKNOWN_BUNDLE", label, "guardLanes.stitch must be above zero; leave it out for no stitching vias")
+  if (stitch !== undefined && stitch <= 0) fail("CONFIG_INVALID", label, "guardLanes.stitch must be above zero; leave it out for no stitching vias")
   const why = cfg.pair !== undefined ? "pairs (buses only so far)" : cfg.tree ? "tree: auto" : cfg.branches?.length ? "branches" : cfg.layers ? "split bundles (layers)" : (cfg.entry ?? "direct") !== "direct" ? `entry: "${cfg.entry}" (direct only so far)` : cfg.path?.some((q) => q.layer !== undefined && q.layer !== cfg.path![0]!.layer) ? "a guide that changes layer" : undefined
-  if (why) fail("UNKNOWN_BUNDLE", label, `guardLanes doesn't run on ${why} yet`)
+  if (why) fail("CONFIG_INVALID", label, `guardLanes doesn't run on ${why} yet`)
   return { net: g.net, every: g.every, edges, stitch }
 }
 

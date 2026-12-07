@@ -1,5 +1,6 @@
 export const ERROR_CODES = {
   UNKNOWN_BUNDLE: "Assign its members to the phase, or fix the name",
+  CONFIG_INVALID: "Fix the option as the message says (see the README for each option's values)",
   UNGUIDED_CONNECTION: 'Give the connection a bundle, set unguided: "pass" to hand it to the default autorouter, or move it out of this phase',
   UNSUPPORTED_ANGLE: "Adjust the path points",
   LANE_ORDER_MISMATCH: "Reorder pins or rotate a part",

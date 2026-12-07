@@ -75,7 +75,7 @@ export function relaxOptions(own: RelaxConfig | undefined, phase: RelaxConfig | 
   if (!v) return undefined
   const o = v === true ? {} : v
   const bad = (what: string) => {
-    throw new GuidedLanesError("UNKNOWN_BUNDLE", label, `relax.${what}`)
+    throw new GuidedLanesError("CONFIG_INVALID", label, `relax.${what}`)
   }
   if (typeof o !== "object") bad(`must be true, false or an options object`)
   if (o.guideStiffness !== undefined && !(Number.isFinite(o.guideStiffness) && o.guideStiffness >= 0)) bad(`guideStiffness must be a number ≥ 0`)
