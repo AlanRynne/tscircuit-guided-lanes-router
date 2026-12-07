@@ -184,6 +184,14 @@ export function metricsTable(r: Result) {
     g?.report
       ? `<tr><th scope="row">Detour, max / mean</th><td class="num">${fmt(g.report.detourMax, 2)} / ${fmt(g.report.detourMean, 2)}</td><td class="num">not measured</td></tr>`
       : "",
+    // Match groups (Phase 4 N): pass or fail per group, as tscircuit's DRC measures length.
+    ...((g?.report?.matchGroups ?? []) as any[]).map(
+      (m) =>
+        `<tr><th scope="row">Match group ${esc(m.name ?? "")}</th><td class="num ${m.pass ? "win" : "lose"}">${m.pass ? "pass" : "fail"}: spread ${fmt(m.spread, 3)}${m.tolerance ? ` / ${fmt(m.tolerance, 3)}` : ""} mm${m.target !== undefined ? `, target ${fmt(m.target, 2)} mm` : ""} (${Array.isArray(m.members) ? m.members.length : m.members} lines${m.unmeasured ? `, ${m.unmeasured} not routed yet` : ""})</td><td class="num">not measured</td></tr>`,
+    ),
+    ...((g?.report?.zones ?? []) as any[]).map(
+      (z) => `<tr><th scope="row">Tuning zone ${esc(z.bundle)}</th><td class="num">${fmt(z.length, 1)} mm long, ${fmt(z.width, 1)} mm wide, ${z.lanes} lines tuned</td><td class="num">–</td></tr>`,
+    ),
   ]
   let verdict = ""
   if (gOk && dOk && g.routed > 0 && d.routed > 0 && g.routed === d.routed) {

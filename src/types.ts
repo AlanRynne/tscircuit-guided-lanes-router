@@ -127,6 +127,21 @@ export type Length = number | string
 export type GuidedPt = Pt & { layer?: string }
 
 export interface BundleConfig {
+  /**
+   * A single guided net (Phase 4 S): one connection, routed as a bundle of one line along the guide with the
+   * same rules, planners and relaxing as a bus (a clock, a reset, a power net with `tree.mergeNets`). Matched
+   * against the connection's name in the routing data (`source_trace_7`), its trace id, or, with `circuit` in
+   * the config, the `<trace name>`. Its width is the trace's own (`<trace thickness>`), else the board's.
+   * Not with `bus` or `pair`.
+   */
+  trace?: string
+  /**
+   * Replay a stored route unchanged (Phase 4 S): the `locked` object a report gave for this bundle
+   * (`report.bundles[i].locked`), or its JSON text. The bundle skips planning, relaxing and tuning and keeps
+   * those traces byte for byte, as long as the pads it was routed between haven't moved (else
+   * LOCK_PAD_MOVED, naming the pad); its copper is rechecked against the board, as stage 1's is.
+   */
+  lock?: LockedBundle | string
   /** Bus to guide, matched against the bus ID (its JSX `name`). Defaults to the only bus in the phase. */
   bus?: string
   /**
@@ -180,8 +195,15 @@ export interface BundleConfig {
   cornerRadius?: Length
   /** `corners: "arc"`: the most any lane's chords may stray from its true arc. Default 0.01 mm. */
   maxChordError?: Length
-  /** Not implemented in v1: setting it to true is rejected. */
-  guardLanes?: boolean
+  /**
+   * Buses only: guard lanes of a named net (GND) inside the bundle, at its pitch: beside the outermost lanes
+   * (`edges`, default on) and/or after every `every` lanes. Each guard is routed as a lane, from a pad of its net
+   * at the start to one at the far end (the pad between the lanes either side of its slot, or beyond the
+   * outermost); `stitch` adds stitching vias along it. See src/guard.ts.
+   */
+  guardLanes?: GuardLanesConfig
+  /** Set from the circuit when `guardLanes.net` is a net name: its id in the routing data. Not for direct use. */
+  guardNetId?: string
   /**
    * "direct": pads are left along their long axis. "fanout": start from the points as given.
    * "taps": the start pads may be spread along the path (a key matrix's columns and rows); each
@@ -248,8 +270,26 @@ export interface BundleConfig {
    * Stub tuning (default on): when the lanes as routed break a length rule (maxLengthSkew, lengthMatchTo,
    * min/max/target length), lengthen the short ones with meanders in their stubs, within maxUncoupled.
    * `false` leaves the lanes as routed, so the rule fails as SKEW_EXCEEDED or LENGTH_OUT_OF_BOUNDS.
+   *
+   * A bus can also have a tuning zone (`{ at }`, see TuneZoneConfig): what the stubs can't absorb, the zone
+   * takes: the bus fans out to a wider pitch on one straight, the short lanes meander, and it closes back to
+   * its exact pitch. Stub tuning still runs first.
    */
-  tune?: boolean
+  tune?: boolean | TuneZoneConfig
+  /**
+   * What the bundle's lanes are matched by (Phase 4 R). `"length"` (default): planar length, as tscircuit's
+   * DRC measures it. `"delay"`: propagation delay, each segment's length times its layer's delay per mm
+   * (from the stackup's Dk) plus via barrels, so a lane that runs further on a slow inner layer counts as
+   * longer. Needs a stackup with Dk. Tuning then aims at `maxDelaySkew`; tscircuit's planar checks
+   * (maxLengthSkew, min/max length) still run.
+   */
+  match?: "length" | "delay"
+  /**
+   * With `match: "delay"`: the most the lanes' delays may differ, a time ("2ps", "0.002ns"; a bare number is
+   * ps). tscircuit has no delay rules, so this is ours. Unset: the bundle's maxLengthSkew at its own layer's
+   * delay per mm.
+   */
+  maxDelaySkew?: number | string
 
   /**
    * After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route
@@ -260,11 +300,73 @@ export interface BundleConfig {
   relax?: RelaxConfig
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
+  /** Set from the circuit when `trace` names a `<trace name>`: the connection it is. Not for direct use. */
+  traceConnection?: string
   /** Set from the circuit when a pair is named and the phase holds several: its index. Not for direct use. */
   pairIndex?: number
+  /** The phase's stackup (tscircuit's, else the config's), set by the router for impedance targets. Not for direct use. */
+  resolvedStackup?: Stackup
+}
+
+export interface GuardLanesConfig {
+  /** The guard net: its name (needs `circuit` in the config, as the routing data carries only ids) or its id (`source_net_0`). */
+  net: string
+  /** A guard after every this many lanes, counted in lane order. Default: none inside the bundle. */
+  every?: number
+  /** Guards beside the outermost lanes. Default true. */
+  edges?: boolean
+  /** Stitching vias along each guard, aimed this far apart (e.g. "5mm"), sized and spaced by the board's via rules. Default: none. */
+  stitch?: Length
+}
+
+/** The phase's crosstalk budget between bundles (`maxParallel`). */
+export interface CrosstalkConfig {
+  /** Longest run two lanes of different bundles may run side by side within `spacing`. */
+  length: Length
+  /** Edge-to-edge gap at or under which two lanes count as running side by side. */
+  spacing: Length
+  /** Refuse the route (CROSSTALK_EXCEEDED) instead of warning in the report. Default false. */
+  strict?: boolean
+}
+
+export interface CrosstalkReport {
+  length: number
+  spacing: number
+  strict: boolean
+  pass: boolean
+  /** Lane pairs over the budget: their parallel length within `spacing`, closest gap, and a point on the run. */
+  over: { a: string; b: string; bundles: [string, string]; length: number; minGap: number; at: Pt }[]
+}
+
+export interface GuardReport {
+  /** The guard's net (as the routing data names it) and its pads. */
+  net: string
+  from: string
+  to: string
+  /** Where it sits in the lane order (index 0 rightmost, as `order`). */
+  slot: number
+  length: number
+  /** Stitching vias placed, and the longest stretch of the guard left without one (mm). */
+  vias: Pt[]
+  longestGap?: number
 }
 
 /** The props a `<GuidedBus>` or `<GuidedPair>` declares that tscircuit doesn't send to a routing phase. */
+/**
+ * A bus tuning zone (src/meander.ts). Only a broken length rule (maxLengthSkew, lengthMatchTo, min/max/target
+ * length) puts one in, after stub tuning; lanes outside it keep their exact pitch.
+ */
+export interface TuneZoneConfig {
+  /** A point on (or near) a straight of the guide, where the zone is centred; or "auto": the longest straight every lane runs along. */
+  at: Pt | "auto"
+  /** The zone's length along the guide, fan-out and fan-in included. Default: as short as its meanders allow. */
+  length?: Length
+  /** Highest a meander may rise from its lane. Default 6 × (width + clearance), at most 2 mm; lower heights are tried when they make a shorter or narrower zone. */
+  amplitude?: Length
+  /** Least centre-to-centre distance between a lane's own loops. Default the larger of width + clearance and the minimum segment. */
+  spacing?: Length
+}
+
 export interface DeclaredRules {
   kind: "bus" | "pair"
   name: string
@@ -272,9 +374,9 @@ export interface DeclaredRules {
   pcbTraceSpacing?: Length
   /** Least centre-to-centre spacing to traces outside the bundle, a length or a width multiple ("4w", of the wider trace). */
   pcbSpacingToOtherSignals?: Length
-  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Reported; not yet routed for. */
+  /** Bus single-ended impedance target, as written ("50ohm", "50±5ohm", 50). Width comes from the stackup (see BundleImpedanceReport). */
   targetImpedance?: number | string
-  /** Pair differential impedance target, as written. Reported; not yet routed for. */
+  /** Pair differential impedance target, as written. Width and gap come from the stackup (see BundleImpedanceReport). */
   targetDifferentialImpedance?: number | string
   /** Pairs: length bounds as written (tscircuit doesn't send a pair's to the phase). Plain lengths only. */
   minLength?: number | string
@@ -302,7 +404,10 @@ export interface TreeOptions {
   /**
    * Guides planner only: a connection with a `netConnectionName` also takes every other pad of that net
    * on the bundle's layer as one of its own pads, so a net with many pads (GND, power) is one lane that
-   * taps at the pad nearest a guide, with the rest joined by short same-net stubs. Default false.
+   * taps at the pad nearest a guide, with the rest joined by short same-net stubs, at the lane's width (the
+   * trace's own for a single net, `trace`). Supported since Phase 4 S. With mergeNets the guides planner never
+   * falls back to the search planner (which has no joins); `planner: "search"` or `vias: "auto"` is refused.
+   * Default false.
    */
   mergeNets?: boolean
   /**
@@ -398,11 +503,23 @@ export interface GuidedLanesConfig {
    */
   checkFit?: boolean
   /**
+   * Negotiate between bundles (default true): route them in a fixed order whatever order they're listed in
+   * (costliest first), and when one runs into another, shove a guide sideways or rip one up and reroute it
+   * (src/negotiate.ts). `false` routes them one at a time in config order, each earlier one a fixed obstacle.
+   */
+  negotiate?: boolean
+  /**
    * The board's stackup, for a board tscircuit has none for. tscircuit writes one (`pcb_stackup`) when the
    * `<board>` has a `fabricatorPreset`; the router reads it through `circuit`, and a different one here is
    * refused with CONFIG_CONFLICT. Same shape as Circuit JSON's `pcb_stackup`: layers top to bottom.
    */
   stackup?: StackupInput
+  /**
+   * Crosstalk budget between bundles: two lanes of different bundles may run side by side, `spacing` or closer
+   * edge to edge, for at most `length` (summed over the route). Over it: a warning in `report.crosstalk`, or with
+   * `strict`, CROSSTALK_EXCEEDED.
+   */
+  maxParallel?: CrosstalkConfig
 }
 
 /* ---- Output ---- */
@@ -422,6 +539,36 @@ export interface LaneReport {
   viaLength?: number
   /** Split bundles (`layers`): the layer the lane runs on along the guide. */
   layer?: string
+  /** With a stackup that gives Dk: the lane's propagation delay pad to pad (ps), segments by layer plus via barrels (src/delay.ts). */
+  delay?: number
+  /** With an impedance target: the lane's geometry on each layer it runs on, in order of first use, and what the formula gives there. */
+  impedance?: LaneImpedance[]
+}
+
+/** A lane's geometry on one layer and its impedance there (src/impedance.ts). */
+export interface LaneImpedance {
+  layer: string
+  width: number
+  /** Pairs: edge-to-edge gap. */
+  gap?: number
+  /** Single-ended Z0 (Ω). */
+  z0: number
+  /** Pairs: differential impedance (Ω). */
+  zdiff?: number
+  model: "microstrip" | "stripline" | "embedded-microstrip"
+}
+
+/** A bundle's impedance target and the geometry the stackup gave for it. */
+export interface BundleImpedanceReport {
+  /** Ω: single-ended for a bus, differential for a pair. */
+  target: number
+  /** Ω either side. */
+  tolerance: number
+  kind: "single" | "differential"
+  /** "solved": from the stackup; "tscircuit": the width tscircuit sets met the target, so it was kept. */
+  source: "solved" | "tscircuit"
+  /** Per planned layer: width, gap, z0/zdiff, εeff, model and the formula's stated accuracy. */
+  layers: import("./impedance").ImpedanceResult[]
 }
 
 /** One via row (src/viarow.ts): where the bundle changed layer, and what the row took. */
@@ -442,7 +589,8 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
-  kind: "bus" | "pair"
+  /** "trace": a single guided net (`trace`). */
+  kind: "bus" | "pair" | "trace"
   layer: string
   width: number
   pitch: number
@@ -468,7 +616,24 @@ export interface BundleReport {
    * Absent for trees and straight paths.
    */
   bendSkew?: { at: Pt; turn: number; skew: number; cumulative: number }[]
-  tuning?: { window?: [number, number]; lanes: { connection: string; added: number }[]; shortfall?: { connection: string; need: number; reason: string }[] }
+  tuning?: {
+    /** "ps" when the bundle matches by delay (`window` and `need` are then times); else "mm". */
+    unit?: "mm" | "ps"
+    window?: [number, number]
+    /** `added` is planar length (mm) in either unit; `delayAdded` the delay it adds (ps), when matching by delay. */
+    lanes: { connection: string; added: number; delayAdded?: number }[]
+    shortfall?: { connection: string; need: number; reason: string }[]
+    /** The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there. */
+    zone?: { from: Pt; to: Pt; length: number; width: number; lanes: { connection: string; added: number; meanders: number; amplitude: number }[] }
+  }
+  /** The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none. */
+  lengthRules?: { maxLengthSkew?: number; minLength?: number; maxLength?: number; lengthMatchTo?: string[] }
+  /** `"delay"` when the bundle matches by delay (`match: "delay"`); absent for length. */
+  match?: "delay"
+  /** With lane delays: longest minus shortest (ps). */
+  delaySkew?: number
+  /** With `match: "delay"`: the delay skew limit the bundle was tuned to (ps). */
+  maxDelaySkew?: number
   /** Total copper of all lines (pad to pad, extra-pad links excluded). */
   totalLength: number
   /** Corners (turns over 1°) summed over all lines; an arc corner counts once. */
@@ -487,12 +652,71 @@ export interface BundleReport {
   fit?: { slack?: number; at?: string; skipped?: string }
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
+  /**
+   * Bundle-to-bundle negotiation (src/negotiate.ts): how often this bundle's guide was shoved sideways off
+   * another bundle, ripped up and rerouted around one, or had a tap line moved to another straight.
+   */
+  negotiation?: NegotiationReport
   /** Where the bundle changes layer: one via row per change, in order along the path. */
   viaRows?: ViaRowReport[]
   /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` stays planar, as the DRC measures it. */
   skewWithVias?: number
   /** Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`). */
   split?: { layers: [string, string]; lanes: Record<string, string[]> }
+  /** Guard lanes (`guardLanes`), in lane order. They aren't in `lanes`, `skew` or the length totals. */
+  guards?: GuardReport[]
+  /**
+   * Reference planes: where a lane runs over no pour on the copper layers next to its own. Only
+   * `<copperpour unbroken>` pours reach a routing phase; with none on a neighbouring layer, `checked` is false.
+   */
+  referencePlane?: { checked: boolean; reason?: string; planes?: string[]; gaps: { connection: string; from: Pt; to: Pt; length: number; plane: string }[] }
+  /** With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest. */
+  impedance?: BundleImpedanceReport
+  /**
+   * The route as stored for replay: pass it back as the bundle's `lock` (as is, or as JSON text) and the next
+   * render keeps these traces unchanged while the pads stay put.
+   */
+  locked?: LockedBundle
+  /** True when this route is a replayed `lock` (no planning, relaxing or tuning ran). */
+  fromLock?: boolean
+}
+
+/** A pad a locked route ends on or touches, as it was when the route was stored. */
+export interface LockedPad {
+  /** pcb_port_id (else the pad's own id). */
+  id: string
+  center: Pt
+  width: number
+  height: number
+  rotation?: number
+  layers: string[]
+  part?: string
+  port?: string
+}
+
+/** A routed bundle, stored to replay unchanged (`BundleConfig.lock`). Plain JSON; treat it as opaque. */
+export interface LockedBundle {
+  version: 1
+  bundle: string
+  /** The points each connection joins, as routed. */
+  connections: { name: string; points: { x: number; y: number; layer: string }[] }[]
+  /** Every pad the route touches on its own nets. */
+  pads: LockedPad[]
+  traces: SrjTrace[]
+  copper: import("./router").CopperSeg[]
+  centerline: Pt[]
+  report: Omit<BundleReport, "locked" | "relax" | "fit">
+}
+
+export interface NegotiationReport {
+  shoves: number
+  ripUps: number
+  /** Local shoves: a tap line that ran into a pad moved to another straight of the guide. */
+  tapShoves: number
+  /** What each shove or rip-up did, in order. */
+  notes: string[]
+  /** Set when negotiation couldn't route every bundle and the phase was routed in config order instead. */
+  fallback?: string
 }
 
 export interface RelaxReport {
@@ -534,6 +758,29 @@ export interface GuidedLanesReport {
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
   unguided?: UnguidedReport
+  /** With `maxParallel`: the crosstalk budget's result. */
+  crosstalk?: CrosstalkReport
+  /**
+   * Every match group in the phase and whether it meets its rule: a bus or pair with a length rule, its
+   * lanes plus the connections its lengthMatchTo names (measured as tscircuit's DRC does, pad to pad, planar).
+   */
+  matchGroups?: MatchGroupReport[]
+}
+
+export interface MatchGroupReport {
+  /** The bundle the group belongs to. */
+  bundle: string
+  kind: BundleReport["kind"]
+  /** Every connection in the group, with its length (mm); lengthMatchTo connections not routed yet are in `unmeasured`. */
+  members: { connection: string; length: number }[]
+  unmeasured?: string[]
+  /** Length bounds each member must meet (min/max length, or targetLength ± lengthTolerance). */
+  target?: { min?: number; max?: number }
+  /** maxLengthSkew (a pair's lengthTolerance): the most the members' lengths may spread. */
+  tolerance?: number
+  /** Longest member less the shortest. */
+  spread: number
+  pass: boolean
 }
 
 export interface UnguidedReport {

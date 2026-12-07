@@ -22,7 +22,7 @@ const reportLine = (site: Site, key: string) => {
     : ""
 }
 
-const features: Feature[] = [
+export const features: Feature[] = [
   {
     id: "buses",
     title: "Buses: N lanes at an exact pitch",
@@ -71,6 +71,17 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "taps", path, maxUncoupled: "14mm" 
     shots: [["T1", ["guided", "default"]]],
     docs: [["length-tuning", "Length tuning"]],
     extra: (s) => reportLine(s, "T1"),
+  },
+  {
+    id: "tuning-zones",
+    title: "Tuning zones and match groups",
+    text: `Skew no stub can absorb goes to a tuning zone: on one straight of the guide the bus fans out to a wider pitch, each short lane gets accordion meanders sized to what it lacks, and the bus closes back to its exact pitch, so the pitch stays exact everywhere else. <code>at: "auto"</code> takes the longest straight every lane runs along; a point puts it there. The zone goes through the fit check, so one that can't fit is <code>BUNDLE_DOES_NOT_FIT</code>. <a href="examples.html#TZ1">TZ1</a>: a 16-line bus whose 90° bend leaves its inner lanes 11 mm short, brought within 0.1 mm. <a href="examples.html#TZ3">TZ3</a>: a bus matched to a strobe pair (<code>lengthMatchTo</code>). Every match group's pass or fail is in <code>report.matchGroups</code> and on each example below.`,
+    snippet: `<bus name="DATA" maxLengthSkew="0.1mm" connections={...} />
+
+guidedLanes({ bundles: [{ bus: "DATA", path, tune: { at: "auto" } }] })`,
+    shots: [["TZ1", ["guided", "default"]]],
+    docs: [["tuning-zones", "Tuning zones"], ["match-groups", "Match groups"]],
+    extra: (s) => reportLine(s, "TZ1"),
   },
   {
     id: "uncoupled",
@@ -194,6 +205,137 @@ export const groundPour = (pins: string[]) => [
 ]`,
     shots: [["DIRECT-AUTO", ["guided"]]],
     docs: [["taps-collecting-lines-along-the-way", "Taps"]],
+  },
+  {
+    id: "relax",
+    title: "Relaxing the guide",
+    text: `Relaxing is on by default. After a clean first route the guide is pulled taut on the same side of every obstacle, the bundle is routed again on it, and that route is kept only if it is clean and neither its length nor its bends rise; otherwise the first route stands. So a guide can be drawn the quick way. Below, one hand-drawn loop round a mounting hole, routed with <code>relax: false</code> (<a href="examples.html#RELAX-OFF">RELAX-OFF</a>) and with relaxing on (<a href="examples.html#RELAX-ON">RELAX-ON</a>). <code>report.bundles[i].relax</code> says what happened.`,
+    snippet: `{ bus: "BUS", path: loop }                                // relaxed (the default)
+{ bus: "BUS", path: loop, relax: false }                  // the drawn shape, as drawn
+{ bus: "BUS", path: loop, relax: { guideStiffness: 4 } }  // pulled back towards the drawing`,
+    shots: [["RELAX-OFF", ["ref", "guided"]], ["RELAX-ON", ["ref", "guided"]]],
+    docs: [["relaxing-the-guide-phase-2", "Relaxing the guide"]],
+    extra: (s) => reportLine(s, "RELAX-OFF") + reportLine(s, "RELAX-ON"),
+  },
+  {
+    id: "via-rows",
+    title: "Changing layer: via rows",
+    text: `A path vertex may name a layer. Every lane drops through its own via in a row centred on that vertex, and the pitch stays exact on both layers. When the pitch is tighter than a via, the lanes fan out with 45° jogs, pass their vias in two or three staggered rows, and fan back in (<a href="examples.html#L2">L2</a>). A pair keeps its gap and skew through the row (<a href="examples.html#L3">L3</a>). Via sizes and clearances come from the board's rules.`,
+    snippet: `{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 0, y: 0, layer: "bottom" }, { x: 25, y: 0 }] }`,
+    shots: [["L2", ["guided", "default"]], ["CROSS-2L", ["guided", "default"]]],
+    docs: [["changing-layer-via-rows", "Changing layer: via rows"]],
+    extra: () => `<p class="note"><a href="examples.html#CROSS-2L">CROSS-2L</a>: two 16-line buses crossing on a 2-layer board. One drops to the bottom under the other: one via row per layer change.</p>`,
+  },
+  {
+    id: "fanout",
+    title: "Starting from a fanout",
+    text: `A fine-pitch part is escaped by tscircuit's own <code>&lt;fanout&gt;</code>; with <code>entry: "fanout"</code> the bus starts at the region's exits. Exits on the other layer from the bus take a via each, on the exit or where the stub joins its lane, or, when they are too close for that, the bus leaves on their layer and changes layer through a fanned via row (<a href="examples.html#F5">F5</a>).`,
+    snippet: `<fanout name="FO" padding="1.5mm" busFanoutDirections={{ BUS: "rightside_center" }}>
+  <chip name="U1" footprint={...} />
+</fanout>
+guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", layer: "bottom", path }] })`,
+    shots: [["FANOUT-QFN", ["guided", "default"]], ["F5", ["guided"]]],
+    docs: [["starting-from-a-fanout", "Starting from a fanout"]],
+    extra: (s) => reportLine(s, "FANOUT-QFN"),
+  },
+  {
+    id: "split",
+    title: "Splitting a bus across two layers",
+    text: `<code>layers: ["top", "bottom"]</code> runs half the lanes on each layer along one guide, so a bus takes half the width. Near each connector the half whose pads are on the other layer drops through a via row, then both halves shift onto the guide at the bus pitch. <a href="examples.html#SPLIT1">SPLIT1</a> is a 16-line bus through a gap 9 lanes fit; on one layer it fails the fit check (<a href="examples.html#SPLIT2">SPLIT2</a>), whose message suggests the split.`,
+    snippet: `{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }], layers: ["top", "bottom"] }`,
+    shots: [["SPLIT1", ["guided", "default"]]],
+    docs: [["splitting-a-bus-across-two-layers", "Splitting a bus"]],
+  },
+  {
+    id: "fit",
+    title: "Fit check",
+    text: `Before anything is routed, every bundle is checked against its guide: along each straight, the copper the lanes need against the room beside it, each obstacle kept its clearance. A bundle that doesn't fit fails with <code>BUNDLE_DOES_NOT_FIT</code>, saying how many lanes fit, at what pitch all of them would, or how far to move the guide. <code>checkFit(srj, bundle)</code> gives the same numbers without routing.`,
+    snippet: `guidedLanes({ bundles, checkFit: true })   // the default; checkFit: false turns it off`,
+    shots: [["E6", ["ref", "guided"]]],
+    docs: [["fit-check", "Fit check"]],
+  },
+  {
+    id: "delay",
+    title: "Matching by delay",
+    text: `A trace on an outer layer is faster than one between planes (about 5.4 against 7.0 ps/mm on JLCPCB's 4-layer board), so equal length isn't equal delay once lanes change layer. <code>match: "delay"</code> tunes the lanes until their delays agree, with via barrels counted. <a href="examples.html#DL1">DL1</a> runs top → inner1 → top: matched by length its delays differ by 11.7 ps, matched by delay they land within 0.25 ps.`,
+    snippet: `guidedLanes({
+  circuit,  // reads the <board fabricatorPreset> stackup
+  bundles: [{ bus: "DDR", path, match: "delay", maxDelaySkew: "0.5ps" }],
+})`,
+    shots: [["DL1", ["guided", "default"]]],
+    docs: [["matching-by-delay", "Matching by delay"]],
+  },
+  {
+    id: "impedance",
+    title: "Impedance from the stackup",
+    text: `A bus with <code>targetImpedance</code>, or a pair with <code>targetDifferentialImpedance</code>, takes its width (and a pair's gap) from the board's stackup, on each layer it runs on. No width is written anywhere. <a href="examples.html#IMP1">IMP1</a> is a 50 Ω bus on JLCPCB's 4-layer board: 0.175 mm on top, 0.160 mm on inner1, pitch exact throughout. A width tscircuit sets that misses the target is refused with the width that would meet it.`,
+    snippet: `const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }], circuit })
+
+<board layers={4} fabricatorPreset="jlcpcb_standard">
+  <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} targetImpedance="50ohm" pcbTraceSpacing="0.8mm" connections={...} />`,
+    shots: [["IMP1", ["guided", "default"]]],
+    docs: [["impedance", "Impedance"], ["stackup", "Stackup"]],
+  },
+  {
+    id: "guards",
+    title: "Guard lanes and reference planes",
+    text: `<code>guardLanes</code> puts lanes of a ground net inside a bus at the bus pitch: at its edges and after every few lanes, each routed pad to pad on the connectors' ground pins, with stitching vias into the ground plane. <a href="examples.html#GUARD2">GUARD2</a>: a G S S S S G S S S S G pinout. The reference-plane check warns where a bus crosses a gap in the plane under it (<a href="examples.html#GUARD3">GUARD3</a>).`,
+    snippet: `guidedLanes({ circuit, bundles: [{ bus: "DATA", path, guardLanes: { net: "GND", every: 4, stitch: "5mm" } }] })`,
+    shots: [["GUARD2", ["guided", "default"]], ["GUARD3", ["guided"]]],
+    docs: [["guard-lanes-reference-planes-and-crosstalk", "Guard lanes, reference planes and crosstalk"]],
+  },
+  {
+    id: "single",
+    title: "Single nets and power nets",
+    text: `A bundle can be one line (<code>trace</code>): a clock or a reset routed along a guide with the same planners, relaxing and checks as a bus (<a href="examples.html#S1">S1</a>). With <code>tree: { mergeNets: true }</code> a net with many pads becomes one lane at its own width, every pad joined to it (<a href="examples.html#PWR1">PWR1</a>: a 0.4 mm ground).`,
+    snippet: `{ trace: "CLK", path }
+{ trace: "GND_LANE", path, entry: "taps", tree: { planner: "guides", mergeNets: true } }`,
+    shots: [["S1", ["guided", "default"]], ["PWR1", ["guided", "default"]]],
+    docs: [["single-nets-and-power-nets", "Single nets and power nets"]],
+  },
+  {
+    id: "negotiation",
+    title: "Bundles that meet",
+    text: `Every bundle in a phase routes together, costliest first, so the order you list them in doesn't change the route. When one bundle blocks another, the cheaper one's guide is shoved aside, or one is ripped up and routed again round the other. <a href="examples.html#NEG2">NEG2</a>: two buses turning one corner, which used to route differently depending on which was listed first. <code>report.bundles[i].negotiation</code> lists the shoves and rip-ups.`,
+    snippet: `guidedLanes({ bundles: [{ bus: "A", path: pathA }, { bus: "B", path: pathB }] })   // negotiate: false for config order`,
+    shots: [["NEG2", ["ref", "guided", "default"]]],
+    docs: [["bundles-that-meet-negotiation-phase-4", "Bundles that meet"]],
+  },
+  {
+    id: "handoff",
+    title: "The rest of the board",
+    text: `Traces not tagged with the phase never reach it: tscircuit routes them afterwards, round the lanes. Where other traces land in the phase anyway, <code>unguided: "pass"</code> routes the bundles and hands the rest to tscircuit's default router, with the lanes as fixed copper (<a href="examples.html#HANDOFF">HANDOFF</a>).`,
+    snippet: `guidedLanes({ bundles: [{ bus: "DATA", path }], unguided: "pass" })`,
+    shots: [["HANDOFF", ["guided", "default"]]],
+    docs: [["other-nets-in-the-phase", "Other nets in the phase"]],
+  },
+  {
+    id: "rules",
+    title: "Board rules, read from the board",
+    text: `The router routes by tscircuit's rules, never its own: clearances, via sizes, widths, skew and length bounds all come from the board and its <code>&lt;bus&gt;</code> and <code>&lt;differentialpair&gt;</code> props, so a route it accepts passes tscircuit's DRC. <code>&lt;GuidedBus&gt;</code> and <code>&lt;GuidedPair&gt;</code> hand over the props tscircuit doesn't send to a phase (pitch, spacing to other signals, impedance), and a config value that disagrees with the board's is refused (<code>CONFIG_CONFLICT</code>). <a href="examples.html#R1">R1</a> has board rules, a chamfered outline and both components.`,
+    snippet: `<GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.6mm"
+  pcbSpacingToOtherSignals="1mm" connections={["D1", "D2", "D3", "D4"]} />`,
+    shots: [["R1", ["guided", "default"]]],
+    docs: [["design-rules", "Design rules"]],
+  },
+  {
+    id: "locks",
+    title: "Locked routes and stable output",
+    text: `The same board and config give byte-identical traces and reports, render after render. Every bundle's report carries <code>locked</code>; pass it back as the bundle's <code>lock</code> and the route is replayed unchanged, so edits elsewhere on the board don't move it. A pad it ends on that has moved is <code>LOCK_PAD_MOVED</code>; a part placed on the route since is <code>OBSTACLE_COLLISION</code>.`,
+    snippet: `guidedLanes({
+  bundles: [{ bus: "DATA", path, lock: readFileSync("data.lock.json", "utf8") }],
+  onReport: (r) => writeFileSync("data.lock.json", JSON.stringify(r.bundles[0].locked)),
+})`,
+    shots: [],
+    docs: [["locked-routes-and-stable-output", "Locked routes and stable output"]],
+  },
+  {
+    id: "tree-layers",
+    title: "Planning on two layers",
+    text: `With <code>tree: { layers: "all" }</code> the search planner plans on both layers: the trunk may change layer through a via row, charged <code>viaCost</code> per line, and obstacles block only the layers they are on. The guides planner takes guides whose vertices name layers. A bundle that uses one layer is planned exactly as without the option.`,
+    snippet: `{ bus: "KEYS", entry: "taps", path, tree: { planner: "search", layers: "all", viaCost: "2mm" } }`,
+    shots: [],
+    docs: [["treelayers-planning-on-two-layers-phase-3", "tree.layers"]],
   },
   {
     id: "report",

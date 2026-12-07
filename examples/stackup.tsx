@@ -1,6 +1,6 @@
 import React from "react"
 import { RootCircuit } from "@tscircuit/core"
-import { guidedLanes, GuidedBus, dielectricAround, viaBarrelLength, type GuidedLanesReport } from "../src"
+import { guidedLanes, GuidedBus, delayPerMm, dielectricAround, viaBarrelLength, type GuidedLanesReport } from "../src"
 
 /**
  * The board's stackup, as the router reads it. Run with `bun examples/stackup.tsx`.
@@ -36,7 +36,7 @@ circuit.add(
     {[1, 2, 3, 4].map((k) => (
       <trace key={k} name={`D${k}`} from={`.J1 > .pin${k}`} to={`.J2 > .pin${k}`} routingPhaseIndex={1} />
     ))}
-    <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.4mm" targetImpedance="50ohm" connections={["D1", "D2", "D3", "D4"]} />
+    <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceSpacing="0.6mm" targetImpedance="50ohm" connections={["D1", "D2", "D3", "D4"]} />
   </board>,
 )
 await circuit.renderUntilSettled()
@@ -47,3 +47,6 @@ for (const l of s.layers)
   console.log(l.type === "copper" ? `  ${l.layer.padEnd(7)} copper     ${(l.thickness * 1000).toFixed(1)} µm` : `          dielectric ${l.thickness.toFixed(4)} mm${l.relativePermittivity ? `, Dk ${l.relativePermittivity}` : ""}`)
 console.log(`through-via barrel: ${viaBarrelLength(s, "top", "bottom").toFixed(3)} mm`)
 console.log(`under the top layer: ${JSON.stringify(dielectricAround(s, "top").below)}`)
+// The bus's 50 Ω target sets its width from the stackup (no pcbTraceWidth anywhere).
+const imp = report!.bundles[0]!.impedance!
+for (const l of imp.layers) console.log(`${imp.target} Ω on ${l.layer}: ${l.width} mm (${l.model}, Z0 ${l.z0.toFixed(1)} Ω, εeff ${l.epsEff.toFixed(2)}, ${delayPerMm(l.layer, s, l.width).toFixed(2)} ps/mm)`)

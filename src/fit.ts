@@ -313,6 +313,7 @@ export function describeMisfit(spot: FitSpot, rb: { pitch: number; width: number
 export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0): FitResult {
   const label = bundleLabel(cfg, index)
   const skip = (why: string): FitResult => ({ bundle: label, skipped: why, misfits: [] })
+  if (cfg.lock !== undefined) return skip("locked: the stored route is replayed and rechecked")
   if (cfg.tree) return skip("the planner draws the tree; stage 1 checks it")
   if (!cfg.path) return skip("no guide drawn (the default straight path is checked by stage 1)")
   const entry = cfg.entry ?? "direct"
@@ -556,4 +557,15 @@ export function fitError(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: nu
     ),
   )
   return Object.assign(errs[0]!, { also: errs })
+}
+
+/**
+ * A tuning zone's widest stretch (src/meander.ts), checked as a guide stretch is: lane centres and meander
+ * crests at offsets `D` (+ left of A→B) against pads, holes, earlier phases' copper and the board edge on
+ * `layers`. Stage 1 calls it while placing the zone, so it is never stricter than stage 1.
+ */
+export function checkZoneFit(srj: SimpleRouteJsonInput, rb: ResolvedBundle, names: string[], A: Pt, B: Pt, D: number[], layers: string[]): { slack: number; misfit?: FitSpot } {
+  const sameNet = netMatcher(srj)
+  const ctx: Ctx = { srj, rb, own: (net) => names.some((n) => sameNet(net, n)) }
+  return checkStretch(ctx, "tuning zone", A, B, D, layers)
 }

@@ -13,12 +13,15 @@ export interface Result {
   error?: string
 }
 
-/** Render every entry three ways, a few at a time. Slow boards go first so they overlap the rest. */
-export async function collect(): Promise<Result[]> {
+/**
+ * Render every entry three ways, a few at a time. Slow boards go first so they overlap the rest. `extra`
+ * entries (the bench-only boards) are rendered too and returned after the site's, but kept out of the summary.
+ */
+export async function collect(extra: Entry[] = []): Promise<Result[]> {
   const global = sourceHash()
   /** For renders that don't run our router (the bare board, tscircuit's default router). */
   const boards = sourceHash(false)
-  const order = [...allEntries].sort((a, b) => +(b.kind === "mixer") - +(a.kind === "mixer"))
+  const order = [...allEntries, ...extra].sort((a, b) => +(b.kind === "mixer") - +(a.kind === "mixer"))
   const results = new Map<string, Result>()
   const one = async (e: Entry) => {
     const r: Result = { entry: e }
@@ -35,17 +38,18 @@ export async function collect(): Promise<Result[]> {
     const linesFile = r.unrouted.svg!.replace(/\.svg$/, ".json")
     ;[r.guided, r.default] = await Promise.all([
       runVariant(global, e, "guided", env, linesFile, 300_000),
-      runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
+      // Unlisted boards nobody compares skip tscircuit's default router, the slow render.
+      e.withDefault === false ? undefined : runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
     ])
     const g = r.guided.data
-    const d = r.default.data
+    const d = r.default?.data
     log(
-      `${e.key.padEnd(14)} guided ${String(r.guided.status).padEnd(7)} ${g?.routed ?? "-"}/${g?.total ?? "-"} ${g?.ms ?? "-"} ms | default ${String(r.default.status).padEnd(7)} ${d?.routed ?? "-"}/${d?.total ?? "-"} ${d?.ms ?? d?.fatal ?? "-"} ms${r.guided.cached && r.default.cached ? " (cached)" : ""}`,
+      `${e.key.padEnd(14)} guided ${String(r.guided.status).padEnd(7)} ${g?.routed ?? "-"}/${g?.total ?? "-"} ${g?.ms ?? "-"} ms | default ${String(r.default?.status ?? "skipped").padEnd(7)} ${d?.routed ?? "-"}/${d?.total ?? "-"} ${d?.ms ?? d?.fatal ?? "-"} ms${r.guided.cached && (r.default?.cached ?? true) ? " (cached)" : ""}`,
     )
   }
   await Promise.all(order.map(one))
   const list = allEntries.map((e) => results.get(e.key)!)
   writeFileSync(new URL("../../site/.cache/results-summary.json", import.meta.url).pathname, JSON.stringify(list.map((r) => ({ key: r.entry.key, g: r.guided?.data, d: r.default?.data, error: r.error })), null, 1))
   log(`cache: removed ${pruneCache()} unused entries`)
-  return list
+  return [...list, ...extra.map((e) => results.get(e.key)!)]
 }

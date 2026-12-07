@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ROOT } from "./jobs"
 import type { Result } from "./collect"
+import { BENCH_ONLY_GROUP } from "./entries"
 
 /**
  * The benchmark from the plan's Benchmarks section: the boards, the measures and each phase's gate,
@@ -39,6 +40,19 @@ export const BENCH_BOARDS = [
 /** Phase 3 boards. They are in BENCH_BOARDS too (Phase 3 M); gate 3 still names them so it fails loudly if one is dropped. */
 export const PHASE3_BOARDS = ["CROSS-2L", "FANOUT-QFN"]
 
+/**
+ * Phase 4 gate boards (examples/mem32.tsx, examples/usb-eth.tsx). Not in BENCH_BOARDS or on the site until Phase 4
+ * N and O merge: `bun run bench` renders them on their own (scripts/site/entries.ts `benchOnlyEntries`) for gate 4.
+ */
+export const PHASE4_BOARDS = ["MEM32", "USB-ETH-4L"]
+
+/**
+ * Gate 4's impedance check. Width and gap must be the solve's to this much (mm): the solve's own value, allowing
+ * only float rounding. The impedance the solve gives must land in the target's band, widened by the formula's
+ * stated accuracy (a relative error, `ImpedanceResult.accuracy`).
+ */
+export const GEOMETRY_TOLERANCE = 0.0005
+
 /** Targets from the plan's Measures table. */
 export const TARGETS = {
   /** Total length at most this times the default router's, where the default router routes every line. */
@@ -69,8 +83,35 @@ export interface BenchRow {
   /** The default router on the same lines; `finished` is false when it timed out or left lines unrouted. */
   default: { finished: boolean; routed?: number; length?: number; bends?: number; vias?: number; drc?: number; ms?: number; outcome?: string }
   lengthRatio?: number
+  /** Phase 4 N: each match group's status, as the router reports it. Absent while the report has none. */
+  matchGroups?: MatchGroupRow[]
+  /** Phase 4 O: every lane with an impedance target, its copper per layer and O's solve. Absent without targets. */
+  impedance?: ImpedanceRow[]
   /** Measure → target met. Absent when the measure doesn't apply (the default router didn't finish). */
   checks: Record<"completion" | "drc" | "lengthRatio" | "detour" | "bends" | "runtime", boolean | undefined>
+}
+
+export interface MatchGroupRow {
+  name?: string
+  members: string[]
+  target?: number
+  spread: number
+  tolerance: number
+  pass: boolean
+}
+
+export interface ImpedanceRow {
+  bundle: string
+  connection: string
+  name: string
+  kind: "single" | "differential"
+  /** As declared ("90±9ohm"), and parsed (ohms). */
+  target: string | number
+  parsed?: { nominal: number; min: number; max: number }
+  /** O's per-lane report, where it gives one. */
+  reported?: { width?: number; gap?: number; z0?: number; zdiff?: number; model?: string }
+  /** Per layer the lane runs on: its copper width (measured), its gap (pairs) and O's solve for that layer. */
+  layers: { layer: string; width: number; gap?: number; solved?: { width?: number; gap?: number; z0?: number; zdiff?: number; model?: string; accuracy?: number; error?: string } }[]
 }
 
 export interface Gate {
@@ -85,6 +126,8 @@ export interface Bench {
   commit: string
   versions: Record<string, string>
   boards: BenchRow[]
+  /** The Phase 4 gate boards, measured the same way (not in `boards` until Phase 4 U adds them to BENCH_BOARDS). */
+  phase4?: BenchRow[]
   gates: Gate[]
 }
 
@@ -133,6 +176,8 @@ function row(r: Result): BenchRow | undefined {
     viaRows: perBundle.reduce((a, x) => a + x.viaRows, 0),
     viaRowsByBundle: perBundle.some((x) => x.layerChanges || x.viaRows) ? perBundle : undefined,
     ms: g.ms,
+    matchGroups: g.report?.matchGroups,
+    impedance: g.report?.impedance,
     detourMax: r2(g.report?.detourMax),
     detourMean: r2(g.report?.detourMean),
     default: dFinished
@@ -150,6 +195,47 @@ function row(r: Result): BenchRow | undefined {
   }
 }
 
+const near = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) <= GEOMETRY_TOLERANCE
+
+/** Why a Phase 4 board misses gate 4 (empty when it passes). */
+export function gate4Failures(x: BenchRow, g: any): string[] {
+  const k = x.board
+  const out: string[] = []
+  if (!x.checks.completion) out.push(`${k}: ${x.routed}/${x.lines} routed, ${x.errors} errors${g?.errorMessages?.[0] ? ` (${String(g.errorMessages[0]).slice(0, 160)})` : ""}`)
+  if (x.drc > 0) out.push(`${k}: ${x.drc} DRC errors`)
+  if (x.checks.completion) {
+    // Match groups: the board declares length rules, so the report must carry their status (Phase 4 N).
+    if (!x.matchGroups) out.push(`${k}: the report has no match-group status (report.matchGroups, Phase 4 N)`)
+    for (const m of x.matchGroups ?? [])
+      if (!m.pass) out.push(`${k}: match group ${m.name ?? m.members.slice(0, 3).join(", ")} spreads ${m.spread.toFixed(3)} mm, over its ${m.tolerance} mm`)
+  }
+  for (const l of x.impedance ?? []) {
+    const what = `${k}: ${l.bundle} ${l.name}`
+    if (!l.parsed) {
+      out.push(`${what}: can't read the impedance target ${JSON.stringify(l.target)}`)
+      continue
+    }
+    for (const at of l.layers) {
+      const s = at.solved
+      if (!s) {
+        out.push(`${what} on ${at.layer}: no impedance solve (src/impedance.ts solveImpedance, Phase 4 O)`)
+        continue
+      }
+      if (s.error) {
+        out.push(`${what} on ${at.layer}: the solve failed: ${s.error}`)
+        continue
+      }
+      if (!near(at.width, s.width)) out.push(`${what} on ${at.layer}: width ${at.width} mm, the solve gives ${s.width?.toFixed(4)} mm`)
+      if (l.kind === "differential" && !near(at.gap, s.gap)) out.push(`${what} on ${at.layer}: gap ${at.gap?.toFixed(4)} mm, the solve gives ${s.gap?.toFixed(4)} mm`)
+      const z = l.kind === "differential" ? s.zdiff : s.z0
+      const slack = (s.accuracy ?? 0) * l.parsed.nominal
+      if (z === undefined || z < l.parsed.min - slack || z > l.parsed.max + slack)
+        out.push(`${what} on ${at.layer}: the solve gives ${z?.toFixed(1) ?? "no"} Ω, outside ${l.target} (± the formula's ${((s.accuracy ?? 0) * 100).toFixed(0)}%)`)
+    }
+  }
+  return out
+}
+
 /** The benchmark, from the site's renders. */
 export function benchmark(results: Result[]): Bench {
   const byKey = new Map(results.map((r) => [r.entry.key, r]))
@@ -164,6 +250,7 @@ export function benchmark(results: Result[]): Bench {
   // for), and every benchmark board has a result. "Benchmark baseline published" is bench/baseline.json.
   const g1: string[] = missing.map((k) => `${k}: no result`)
   for (const r of results) {
+    if (r.entry.group === BENCH_ONLY_GROUP) continue
     const g = r.guided?.data
     const key = r.entry.key
     if (r.error) g1.push(`${key}: ${r.error}`)
@@ -196,15 +283,36 @@ export function benchmark(results: Result[]): Bench {
       if (v.viaRows > v.layerChanges) g3.push(`${k}: bundle ${v.bundle} uses ${v.viaRows} via rows for ${v.layerChanges} layer change${v.layerChanges === 1 ? "" : "s"}`)
   }
 
+  // Gate 4 (SI and coexistence): the memory-bus and USB/Ethernet boards route every line with DRC 0, every
+  // match group on them passes, and every lane with an impedance target has the width and gap O's solve gives.
+  const phase4 = PHASE4_BOARDS.flatMap((k) => {
+    const r = byKey.get(k)
+    const x = r && row(r)
+    return x ? [x] : []
+  })
+  const g4: string[] = []
+  for (const k of PHASE4_BOARDS) {
+    const r = byKey.get(k)
+    const x = phase4.find((b) => b.board === k)
+    if (!x) {
+      const g = r?.guided?.data
+      g4.push(`${k}: ${r?.error ?? (g ? (g.errorMessages?.[0] ?? g.fatal ?? "no result").slice(0, 160) : "no result")}`)
+      continue
+    }
+    g4.push(...gate4Failures(x, r?.guided?.data))
+  }
+
   return {
     measuredAt: new Date().toISOString(),
     commit: commit(),
     versions: versions(),
     boards,
+    phase4,
     gates: [
       { phase: 1, name: "Every fixture passes under the rule model; benchmark baseline published", pass: g1.length === 0, failures: g1 },
       { phase: 2, name: "Length within 10% of the default router; detour at most 1.3 per line", pass: g2.length === 0, failures: g2 },
       { phase: 3, name: "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change", pass: g3.length === 0, failures: g3 },
+      { phase: 4, name: "Memory-bus and USB/Ethernet boards complete with DRC 0; every match group in tolerance; every impedance target's width and gap from the stackup", pass: g4.length === 0, failures: g4 },
     ],
   }
 }
@@ -213,7 +321,7 @@ export function benchmark(results: Result[]): Bench {
 export function benchText(b: Bench): string {
   const yes = (v: boolean | undefined) => (v === undefined ? "–" : v ? "ok" : "MISS")
   const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "len≤1.1", "det≤1.3", "bends", "time"]
-  const rows = b.boards.map((r) => [
+  const rows = [...b.boards, ...(b.phase4 ?? [])].map((r) => [
     r.board,
     r.lines,
     r.routed,
@@ -235,5 +343,25 @@ export function benchText(b: Bench): string {
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)))
   const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(w[i]!) : c.padStart(w[i]!))).join("  ")
   const gates = b.gates.map((g) => `Gate ${g.phase} (${g.name}): ${g.pass ? "PASS" : `FAIL\n${g.failures.map((f) => `  - ${f}`).join("\n")}`}`)
-  return [`commit ${b.commit}, ${Object.entries(b.versions).map(([k, v]) => `${k} ${v}`).join(", ")}`, "", line(head), ...rows.map(line), "", ...gates].join("\n")
+  const p4 = (b.phase4 ?? []).flatMap((r) => siText(r))
+  return [`commit ${b.commit}, ${Object.entries(b.versions).map(([k, v]) => `${k} ${v}`).join(", ")}`, "", line(head), ...rows.map(line), ...(p4.length ? ["", ...p4] : []), "", ...gates].join("\n")
+}
+
+/** A board's match groups and impedance-controlled lanes, a line each (Phase 4). */
+export function siText(r: BenchRow): string[] {
+  const out: string[] = []
+  if (r.matchGroups)
+    for (const m of r.matchGroups)
+      out.push(`${r.board} match group ${m.name ?? m.members.slice(0, 3).join(", ")} (${m.members.length} lines${m.target === undefined ? "" : `, target ${m.target} mm`}): spread ${m.spread.toFixed(3)} / ${m.tolerance} mm ${m.pass ? "ok" : "MISS"}`)
+  else if (r.board === "MEM32" || r.impedance) out.push(`${r.board} match groups: not reported (Phase 4 N)`)
+  for (const l of r.impedance ?? [])
+    for (const at of l.layers) {
+      const s = at.solved
+      const z = l.kind === "differential" ? s?.zdiff : s?.z0
+      const geo = `w ${at.width}${at.gap === undefined ? "" : ` gap ${at.gap.toFixed(3)}`} mm`
+      out.push(
+        `${r.board} ${l.bundle} ${l.name} on ${at.layer}: ${geo}, target ${l.target}; ${s && !s.error ? `solve w ${s.width?.toFixed(3)}${s.gap === undefined ? "" : ` gap ${s.gap.toFixed(3)}`} mm, ${z?.toFixed(1)} Ω (${s.model})` : s?.error ? `solve failed: ${s.error.slice(0, 80)}` : "no solve yet (Phase 4 O)"}`,
+      )
+    }
+  return out
 }

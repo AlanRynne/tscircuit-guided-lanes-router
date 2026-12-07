@@ -22,6 +22,15 @@ export const ERROR_CODES = {
   BUNDLE_DOES_NOT_FIT: "Draw the guide where there is room, move it by the shift given, narrow the pitch or the lane count, or split the bundle across two layers",
   INVALID_STACKUP: "Fix the stackup: copper top, inner1, …, bottom from top to bottom, a dielectric between each two, every thickness above zero",
   FANOUT_EXITS_CROSS: "Start the bundle in front of the fanout edge its exits are on, or set the <fanout>'s busFanoutDirections so the exits face the bundle",
+  GUARD_NOT_CONNECTED: "Give the guard net a pad beside the bus at both ends (where the guard's slot is), name the net as the routing data does, or pass the circuit in the config",
+  CROSSTALK_EXCEEDED: "Space the bundles further apart, add guard lanes between them, or raise maxParallel (or drop strict)",
+  TUNE_ZONE_UNSUPPORTED: "Tuning zones run on buses on one layer at a time (not split buses or pairs); drop tune.at, or tune a pair with its skew bumps",
+  LOCK_PAD_MOVED: "Route the bundle again without its lock (and store the new one), or put the pad back",
+  LOCK_STALE: "Store the lock again from a fresh report: it belongs to another bundle, its connections changed, or it isn't a lock",
+  NO_STACKUP_FOR_DELAY: 'Give the board a stackup with each dielectric\'s Dk (<board fabricatorPreset>, or the config\'s stackup), or match by length (match: "length")',
+  DELAY_SKEW_EXCEEDED: "Give the fast lanes' stubs room or a larger maxUncoupled, keep the lanes on one layer through the bends, or relax maxDelaySkew",
+  NO_STACKUP_FOR_IMPEDANCE: 'Give the board a stackup: <board fabricatorPreset="jlcpcb_standard"> with circuit in the config, or the config\'s stackup, with a Dk on every dielectric',
+  IMPEDANCE_UNREACHABLE: "Move the bundle to a layer whose dielectric height suits the target, change the target, or change the pair's gap",
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 

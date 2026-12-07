@@ -6,7 +6,15 @@ import { GuidedBus, GuidedPair, type BundleConfig, type GuidedLanesAlgorithm } f
 import { fanoutFixtures } from "./fanout"
 import { splitDetourFixture, splitFixture, splitOneLayerFixture } from "./split"
 import { layerFixtures } from "./layers"
+import { delayFixtures } from "./delay"
 import { crossFixture } from "./cross"
+import { guardFixtures } from "./guard"
+import { tuningFixtures, tzNoZoneFixture } from "./tuning"
+import { singleFixtures } from "./single"
+import { showcaseFixture } from "./showcase"
+import { negotiateFixtures } from "./negotiate"
+import { relaxFixtures } from "./relax"
+import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
 /**
@@ -321,7 +329,7 @@ const octagon = (w: number, h: number, c: number) => [
   { x: w / 2 - c, y: h / 2 }, { x: -w / 2 + c, y: h / 2 }, { x: -w / 2, y: h / 2 - c }, { x: -w / 2, y: -h / 2 + c },
 ]
 export const rulesBoard =
-  (o: { spacing?: string; edge?: string; maxLength?: string } = {}) =>
+  (o: { spacing?: string; edge?: string; maxLength?: string; impedance?: boolean } = {}) =>
   (lanesPhase: ReactElement, phase: GuidedLanesAlgorithm = unusedPhase()) => (
     <board width="70mm" height="36mm" outline={octagon(70, 36, 8)} {...RULES_BOARD} minBoardEdgeClearance={o.edge ?? RULES_BOARD.minBoardEdgeClearance}>
       {lanesPhase}
@@ -329,13 +337,13 @@ export const rulesBoard =
       <PadRow name="J2" n={4} x={25} y={5} />
       {laneTraces("D", 4, "J1", "J2")}
       <GuidedBus phase={phase} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing={o.spacing ?? "0.6mm"}
-        pcbSpacingToOtherSignals="1mm" targetImpedance="50ohm" maxLength={o.maxLength} connections={laneNames("D", 4)} />
+        pcbSpacingToOtherSignals="1mm" targetImpedance={o.impedance ? "50ohm" : undefined} maxLength={o.maxLength} connections={laneNames("D", 4)} />
       <PadRow name="U1" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={-25} y={-8} />
       <PadRow name="U2" n={2} pitch={0.65} padLength={1.2} padWidth={0.35} x={25} y={-8} />
       <trace name="DP" from=".U1 > .pin1" to=".U2 > .pin1" routingPhaseIndex={1} />
       <trace name="DM" from=".U1 > .pin2" to=".U2 > .pin2" routingPhaseIndex={1} />
       <GuidedPair phase={phase} name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm"
-        maxLengthSkew="0.5mm" maxUncoupledLength="4mm" targetDifferentialImpedance="90ohm" />
+        maxLengthSkew="0.5mm" maxUncoupledLength="4mm" targetDifferentialImpedance={o.impedance ? "90ohm" : undefined} />
     </board>
   )
 const rulesBundles = (bus: Partial<BundleConfig> = {}): BundleConfig[] => [
@@ -379,6 +387,14 @@ errorFixtures.push(
     bundles: rulesBundles(),
     board: rulesBoard({ maxLength: "45mm" }),
   },
+  {
+    id: "R5",
+    title: "Impedance targets on a board with no stackup",
+    expect: "NO_STACKUP_FOR_IMPEDANCE",
+    // No fabricatorPreset and no config stackup: the router can't size the traces for 50 Ω.
+    bundles: rulesBundles(),
+    board: rulesBoard({ impedance: true }),
+  },
 )
 
 /**
@@ -414,5 +430,13 @@ integrationFixtures.push(splitFixture, splitDetourFixture)
 errorFixtures.push(splitOneLayerFixture)
 
 integrationFixtures.push(crossFixture)
+integrationFixtures.push(...impedanceFixtures)
+errorFixtures.push(...impedanceErrorFixtures)
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures]
+integrationFixtures.push(...tuningFixtures)
+errorFixtures.push(tzNoZoneFixture)
+
+/** Realistic boards that combine features (the site's Showcase group). */
+export const showcaseFixtures: Fixture[] = [showcaseFixture]
+
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures]

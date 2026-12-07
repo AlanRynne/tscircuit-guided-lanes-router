@@ -49,6 +49,18 @@ export interface TuneInput {
   accept: (stubs: { start: Pt[]; end: Pt[] }[]) => boolean
   /** Upper bound on `accept` calls (each is a full clearance check). */
   maxChecks?: number
+  /**
+   * Match by another measure than planar length (delay, Phase 4 R): each lane's measure with these stubs,
+   * and what a mm of meander adds to it on each end (a layer's ps/mm). `skewLimit`, `minLength`, `maxLength`,
+   * `fixed`, the window and `before`/`after` are then in `unit`. Default: planar length in mm.
+   */
+  measure?: TuneMeasure
+}
+
+export interface TuneMeasure {
+  of: (lane: number, start: Pt[], end: Pt[]) => number
+  perMm: (lane: number, end: "start" | "end") => number
+  unit: string
 }
 
 export interface TuneLaneResult {
@@ -57,13 +69,15 @@ export interface TuneLaneResult {
   end: Pt[]
   /** Length added (mm). */
   added: number
+  /** With a `measure`: what it added in that measure's unit. */
+  measured?: number
 }
 
 export interface TuneResult {
   lanes: TuneLaneResult[]
   /** The window every lane must land in, [lo, hi] (mm); absent when there are no length rules. */
   window?: [number, number]
-  /** Lengths before and after. */
+  /** Lengths (or the measure) before and after. */
   before: number[]
   after: number[]
   /** Why a lane couldn't be tuned into the window (by lane name). */
@@ -96,7 +110,7 @@ export function lengthWindow(lengths: number[], r: Pick<TuneInput, "skewLimit" |
  * One meander (a bump to one side of a straight), 45° corners only. Low ones are trapezoids with 45° legs;
  * taller ones rise square between 45° cuts. `gain` is the length it adds over the straight it replaces.
  */
-interface Bump {
+export interface Bump {
   h: number
   span: number
   gain: number
@@ -104,7 +118,7 @@ interface Bump {
   shape: [number, number][]
 }
 
-function bumpFor(gain: number, c: number, top: number, lmin: number): Bump {
+export function bumpFor(gain: number, c: number, top: number, lmin: number): Bump {
   const trapGain = (h: number) => 2 * h * (Math.SQRT2 - 1)
   const tallMin = 2 * c + lmin
   const tallGain = (h: number) => 2 * h - 4 * c * (2 - Math.SQRT2)
@@ -177,8 +191,12 @@ function candidates(end: TuneEnd, gain: number, maxUncoupled: number, g: { c: nu
  */
 export function tuneStubs(input: TuneInput): TuneResult {
   const { lanes, minSegment: lmin } = input
+  const m = input.measure
+  const unit = m?.unit ?? "mm"
+  const measure = (i: number, start: Pt[], end: Pt[]) => (m ? m.of(i, start, end) : laneLength(lanes[i]!, start, end))
+  const perMm = (i: number, end: "start" | "end") => (m ? m.perMm(i, end) : 1)
   const state = lanes.map((l) => ({ start: l.start.variants[0]!, end: l.end.variants[0]! }))
-  const before = lanes.map((l, i) => laneLength(l, state[i]!.start, state[i]!.end))
+  const before = lanes.map((_, i) => measure(i, state[i]!.start, state[i]!.end))
   const window = lengthWindow(before, input)
   const shortfall: TuneResult["shortfall"] = []
   let checks = 0
@@ -190,6 +208,7 @@ export function tuneStubs(input: TuneInput): TuneResult {
     spacing: Math.max(lmin, input.width + input.clearance),
   }
   const added = lanes.map(() => 0)
+  const measured = lanes.map(() => 0)
   if (window) {
     const [lo, hi] = window
     const maxL = Math.max(...before)
@@ -200,7 +219,7 @@ export function tuneStubs(input: TuneInput): TuneResult {
     if (hi < lo - EPS || maxL > hi + EPS) {
       for (const i of order)
         if (before[i]! < lo - EPS || before[i]! > hi + EPS)
-          shortfall.push({ name: lanes[i]!.name, need: lo - before[i]!, reason: hi < lo ? "the rules leave no length that meets them all" : `the longest lane is already ${(maxL - hi).toFixed(3)} mm over what the rules allow, and tuning only adds length` })
+          shortfall.push({ name: lanes[i]!.name, need: lo - before[i]!, reason: hi < lo ? "the rules leave no length that meets them all" : `the longest lane is already ${(maxL - hi).toFixed(3)} ${unit} over what the rules allow, and tuning only adds length` })
     } else
       for (const i of order) {
         const L0 = before[i]!
@@ -212,19 +231,20 @@ export function tuneStubs(input: TuneInput): TuneResult {
         // Split the gain: all at the start, all at the end, then half each.
         for (const [fs, fe] of [[1, 0], [0, 1], [0.5, 0.5]] as const) {
           if (done || checks >= maxChecks) break
-          const sC = fs ? candidates(lane.start, need * fs, input.maxUncoupled, g).slice(0, 8) : [{ pts: state[i]!.start, gain: 0, h: 0, k: 0 }]
+          const sC = fs ? candidates(lane.start, (need * fs) / perMm(i, "start"), input.maxUncoupled, g).slice(0, 8) : [{ pts: state[i]!.start, gain: 0, h: 0, k: 0 }]
           for (const s of sC) {
             if (done || checks >= maxChecks) break
-            const eC = fe ? candidates(lane.end, need * fe, input.maxUncoupled, g).slice(0, 8) : [{ pts: state[i]!.end, gain: 0, h: 0, k: 0 }]
+            const eC = fe ? candidates(lane.end, (need * fe) / perMm(i, "end"), input.maxUncoupled, g).slice(0, 8) : [{ pts: state[i]!.end, gain: 0, h: 0, k: 0 }]
             for (const e of eC) {
               if (checks >= maxChecks) break
-              const L = laneLength(lane, s.pts, e.pts)
+              const L = measure(i, s.pts, e.pts)
               if (!ok(L)) continue
               const next = state.map((x, k) => (k === i ? { start: s.pts, end: e.pts } : x))
               checks++
               if (!input.accept(next)) continue
               state[i] = next[i]!
-              added[i] = L - L0
+              added[i] = laneLength(lane, s.pts, e.pts) - laneLength(lane, lane.start.variants[0]!, lane.end.variants[0]!)
+              measured[i] = L - L0
               done = true
               break
             }
@@ -241,14 +261,14 @@ export function tuneStubs(input: TuneInput): TuneResult {
             reason:
               checks >= maxChecks
                 ? "tuning gave up after its check budget"
-                : `no meander of ${(lo - L0).toFixed(3)} mm or more fits its stubs clear of other copper (at most ${most.toFixed(2)} mm of maxUncoupled ${+input.maxUncoupled.toFixed(3)} mm left on a stub)`,
+                : `no meander of ${(lo - L0).toFixed(3)} ${unit} or more fits its stubs clear of other copper (at most ${most.toFixed(2)} mm of maxUncoupled ${+input.maxUncoupled.toFixed(3)} mm left on a stub)`,
           })
         }
       }
   }
-  const after = lanes.map((l, i) => laneLength(l, state[i]!.start, state[i]!.end))
+  const after = lanes.map((_, i) => measure(i, state[i]!.start, state[i]!.end))
   return {
-    lanes: lanes.map((l, i) => ({ name: l.name, start: state[i]!.start, end: state[i]!.end, added: added[i]! })),
+    lanes: lanes.map((l, i) => ({ name: l.name, start: state[i]!.start, end: state[i]!.end, added: added[i]!, ...(m ? { measured: measured[i]! } : {}) })),
     ...(window ? { window } : {}),
     before,
     after,

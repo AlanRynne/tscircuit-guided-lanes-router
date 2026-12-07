@@ -116,6 +116,48 @@ export default () => (
 
 A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phase prop of its own, and without one the pair doesn't reach the phase.
 
+## Single nets and power nets
+
+A bundle can be one line: a clock, a reset, an enable, routed along a guide with the same rules, planners, relaxing and checks as a bus. Name it as a `trace`:
+
+```tsx
+const circuit = new RootCircuit()
+const lanes = guidedLanes({ circuit, bundles: [{ trace: "CLK", path: [{ x: -27, y: -1.9 }, { x: -12, y: -1.9 }, { x: -12, y: 6 }, { x: 27, y: 6 }] }] })
+
+<trace name="CLK" from=".U1 > .pin1" to=".U2 > .pin4" routingPhaseIndex={1} thickness="0.25mm" />
+```
+
+- **Naming.** tscircuit hands the phase trace ids only (`source_trace_7`), so a `<trace name>` is found through `circuit` in the config. Without it, `trace` takes the routing data's connection name (the error lists them), or put the trace in a `<bus>` of one and name that with `bus`, which works from a board file too ([S1](examples/S1.circuit.tsx), [S2](examples/S2.circuit.tsx)).
+- **Width.** The trace's own (`thickness`), else the board's; a different `pcbTraceWidth` in the config is `CONFIG_CONFLICT`. `report.bundles[i].kind` is `"trace"`.
+- **Every planner.** A drawn path (relaxed as usual), taps on a drawn guide, `tree` with the guides or search planner, branches: each is tested with one line (`tests/single-net.test.tsx`).
+
+**Power nets.** `tree: { mergeNets: true }` (supported since Phase 4) makes a net with many pads one lane: it taps the guide at the pad nearest it, and every other pad of the net on the bundle's layer is joined to the net's copper at the lane's width (see [Same-net lanes](#planner-guides-the-drawn-tree-is-the-tree)). Route a ground or supply as a single net at its own trace width: one `<trace>` from a pad of the net to where it must go, in the guided phase, and the `<net>` itself on a phase that routes nothing, so tscircuit doesn't route the net again around the joins ([PWR1](examples/PWR1.circuit.tsx): a 0.4 mm ground joining four pads, DRC 0):
+
+```tsx
+<autoroutingphase name="gnd" phaseIndex={2} algorithmFn={noRouting} />   {/* routes nothing (examples/lib.tsx) */}
+<net name="GND" routingPhaseIndex={2} />
+<trace name="GND_LANE" from=".C1 > .pin2" to=".J1 > .pin1" routingPhaseIndex={1} thickness="0.4mm" />
+{/* every GND pin's trace to net.GND with routingPhaseIndex={2} */}
+// bundle: { trace: "GND_LANE", path, entry: "taps", tree: { planner: "guides", mergeNets: true } }
+```
+
+mergeNets needs the guides planner: with it the planner never falls back to the search planner (which has no joins), and `planner: "search"` or `vias: "auto"` beside it is refused. In a bus, a merged net's lane and joins take the bus's width; a wider lane inside a bus waits for mixed widths (Phase 4 O).
+
+## Locked routes and stable output
+
+**Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism.test.tsx` renders every fixture twice and compares the bytes).
+
+**Locking a route.** Every routed bundle's report carries `locked`, a plain JSON object holding its traces, its copper and the pads it was routed between. Pass it back as the bundle's `lock` (the object, or its JSON text) and the bundle is replayed unchanged: no planning, relaxing or tuning, the same traces byte for byte. Store it once you like a route, so later edits elsewhere on the board don't move it:
+
+```ts
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path, lock: readFileSync("data.lock.json", "utf8") }], onReport: (r) => writeFileSync("data.lock.json", JSON.stringify(r.bundles[0].locked)) })
+```
+
+- **Pads.** A lock replays only on the pads it was routed between: a pad the route ends on or touches that has moved, changed size or rotation, changed layer or gone is `LOCK_PAD_MOVED`, naming the pad and where it went. Route the bundle without its lock (and store the new one), or put the pad back.
+- **Rechecked.** Everything else may change, so the replayed copper is checked against the board as stage 1 checks its own (pads, holes, the board edge, earlier phases' traces and earlier bundles); a part placed on it since fails as `OBSTACLE_COLLISION`, saying the locked route no longer fits. Bundles after it route around it as usual.
+- **Stale locks.** A lock for another bundle, for other connections (a lane added or gone), of another version, or that isn't a lock is `LOCK_STALE`.
+- **Report.** A replayed bundle's report is the stored one, with `fromLock: true`, no `relax`, and `locked` again, so it can be passed on.
+
 ## How a bundle is routed
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
@@ -128,7 +170,7 @@ A pair's traces must carry `routingPhaseIndex`: `<differentialpair>` has no phas
 8. **Via rows.** Where the path changes layer, every lane drops through its own via ([Changing layer](#changing-layer-via-rows)).
 9. **Clearance.** Each lane, on each of its layers, and each via are checked against pads, holes, earlier phases' traces, earlier bundles and the board edge. A lane may touch only its own pads. Candidates come from a spatial index per layer (flatbush), and every violation is found: the error is the first, with the rest on `err.also`.
 10. **Tune lengths.** Only when a length rule is broken: see [Length tuning](#length-tuning).
-11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`), and each lane's vias and each via row (`vias`, `viaRows`).
+11. **Emit and report.** One trace per connection, plus a report: pad-to-pad skew, skew along the path alone, worst local skew, the skew each bend adds (`bendSkew`), uncoupled length per end, the number of correction bumps, what tuning added (`tuning`, and its zone when one went in), and each lane's vias and each via row (`vias`, `viaRows`).
 
 Pairs whose skew exceeds `maxLengthSkew` get 45° bumps on the shorter trace, pushing away from its partner. The bumps go on the first straight after the bend that caused the skew, within 15 mm of it, and aim for half the limit.
 
@@ -164,6 +206,49 @@ When the lanes as routed break a length rule, as tscircuit's DRC checks it (pad 
 - Each stub, meanders included, stays within the bundle's `maxUncoupled`, and every candidate passes the same clearance checks as the route itself.
 
 Tuning only adds length, so a lane over `maxLength` still fails with `LENGTH_OUT_OF_BOUNDS`, and a skew no stub has room to absorb with `SKEW_EXCEEDED`; the message names the lane tuning couldn't fix and why. Stubs into a header at its own pin pitch rarely have room (the neighbours' jogs sit beside them); tap stubs usually do. [T1](examples/T1.circuit.tsx) is a tapped bus at 1.32 mm skew brought to 0.25 mm under a 0.5 mm limit; [E9](examples/E9.circuit.tsx) is a bend's skew no stub can absorb. `tune: false` on a bundle turns tuning off. `report.bundles[i].tuning` gives the window, the length added per lane, and any shortfall.
+
+### Tuning zones
+
+A bus can also have a tuning zone, for skew its stubs can't absorb (a bend across a wide bus, a header entered straight at its own pitch, a strobe pair that has to go around a hole):
+
+```ts
+{ bus: "DATA", path: [...], tune: { at: "auto" } }          // the longest straight every lane runs along
+{ bus: "DATA", path: [...], tune: { at: { x: -6, y: -20 } } } // centred there, on that straight
+```
+
+On one straight of the guide the bus fans out to a wider pitch, each short lane gets accordion meanders sized to what it lacks, and the bus closes back to its exact pitch. Lanes outside the zone are untouched, so the pitch stays exact everywhere else.
+
+- **Stubs first.** Stub tuning runs first; the zone takes what the stubs couldn't. A bus that meets its rules never gets one, so a zone in the config changes nothing until a rule is broken.
+- **Targets from tscircuit only:** `maxLengthSkew`, `lengthMatchTo` (connections routed in earlier phases, or by bundles earlier in this phase's `bundles`, such as a strobe pair) and `minLength`/`maxLength`, measured as the DRC measures them.
+- **The fan.** One lane stays put and the others move away from it, each with one 45° jog, the outer lanes jogging first so neighbouring jogs keep the bus's own spacing. The jogs add length too, mostly to the lanes that move farthest. What every lane needs alike (a strobe pair longer than the whole bus) can go in as a block shift: the whole bus jogs sideways and back, which adds the same length to every lane and no skew. The router tries several lanes as the one that stays put, with and without a block shift, and a few meander heights, and keeps the shortest, narrowest zone that fits.
+- **Meanders** are 45° bumps, alternating sides, the same height on a lane. Their tops and the gaps between them are at least a trace width plus clearance (or the minimum segment), so a lane's loops keep clearance to each other, and each gap in the fanned-out bus is wide enough for the meanders either side of it. `amplitude` caps their height (default 6 × (width + clearance), at most 2 mm), `spacing` widens the loops, `length` fixes the zone's length.
+- **Fit.** The zone's widest stretch goes through the fit check (`checkZoneFit`): one that runs into a pad, hole, trace or the board edge fails with `BUNDLE_DOES_NOT_FIT`, naming what it hit; so does a zone longer than any straight every lane runs along. Then the lanes pass stage 1's own checks.
+- **Limits.** Buses on one layer at a time (a bus that changes layer can have its zone between via rows); not split buses or pairs (`TUNE_ZONE_UNSUPPORTED`; a pair has its skew bumps). A zone needs one straight that every lane runs along: on a tap tree, the trunk past the last tap.
+
+`report.bundles[i].tuning.zone` gives where the zone runs, its length and width, and per lane the length added, the meanders and their height. [TZ1](examples/TZ1.circuit.tsx) is a 16-line bus whose 90° bend leaves its inner lanes 11 mm short against a 0.1 mm limit, brought to 0.05 mm; [TZ2](examples/TZ2.circuit.tsx) is the same with `at` given; [TZ3](examples/TZ3.circuit.tsx) is an 8-line bus matched to a strobe pair that goes around a hole; [TZ4](examples/TZ4.circuit.tsx) is TZ1 with stub tuning only (`SKEW_EXCEEDED`).
+
+### Match groups
+
+`report.matchGroups` lists every bus or pair with a length rule as a match group: its members (the lanes, plus its `lengthMatchTo` connections) with their lengths, the rule (`tolerance` for `maxLengthSkew`, `target` for length bounds), the spread, and `pass`. Connections not routed yet are in `unmeasured`. The solver's debug view (`visualize()`) prints one line per group beside its bundle, and the site shows them per board (`matchGroupLine(group)` gives the line: `DATA: pass, spread 0.050 / 0.1 mm (16 members)`).
+
+### Matching by delay
+
+Equal length isn't equal delay once lanes change layer: a trace on an outer layer (microstrip, partly in air) is faster than one buried between planes (stripline), about 5.4 against 7.0 ps/mm on JLCPCB's 4-layer board. A bus that takes one bend on inner1 and the opposite bend on top has its planar skews cancel and its delays not. `match: "delay"` on a bundle matches the lanes by propagation delay instead:
+
+```ts
+guidedLanes({
+  circuit, // reads the <board fabricatorPreset> stackup; or give `stackup`
+  bundles: [{ bus: "DDR", path, match: "delay", maxDelaySkew: "0.5ps" }],
+})
+```
+
+- Each lane's delay is the sum over its segments of length × the layer's delay per mm, plus each via barrel (its length at √εr / c of the dielectric it passes). It needs a stackup with Dk; without one, `NO_STACKUP_FOR_DELAY`.
+- Delay per mm comes from `guidedLanes({ pipeline: { delayPerMm } })`, `(layer, stackup, width) => ps/mm`. The default is the [impedance](#impedance) solver's `delayPerMm`: √εeff / c, with a microstrip's εeff at the lane's width on that layer (stripline's is its Dk). `standInDelayPerMm` is a width-free estimate (√εr / c inside, IPC-2141's √(0.475 εr + 0.67) / c outside) for a quick check.
+- `maxDelaySkew` is a time (`"2ps"`, `"0.002ns"`, a bare number is ps). tscircuit has no delay rules, so it is ours alone; left unset, it is `maxLengthSkew` at the bundle's own layer's ps/mm.
+- Tuning works as for length (meanders in the stubs), aiming at the delay window: a mm of meander adds the ps/mm of the stub's layer. tscircuit's planar checks (`maxLengthSkew`, min/max length) still run after, as its DRC does, so a delay match that needs more planar skew than `maxLengthSkew` allows fails with `SKEW_EXCEEDED`. Delays out of `maxDelaySkew` after tuning fail with `DELAY_SKEW_EXCEEDED`.
+- **Report.** With a stackup that gives Dk, every lane has its `delay` (ps) and the bundle its `delaySkew`, whatever it matches by. With `match: "delay"` the bundle has `match` and `maxDelaySkew`, and `tuning.unit` is `"ps"` (the window and shortfall in ps; each lane's planar `added` and its `delayAdded`).
+
+[DL1](examples/DL1.circuit.tsx) is a 4-lane bus top → inner1 → top on the JLCPCB stackup: matched by length its delays differ by 11.7 ps; matched by delay, its three fast lanes gain 0.6–2.0 mm of meander and land within 0.25 ps.
 
 **Bend skew.** A lane left of the centerline gets shorter at a left turn and longer at a right one, so opposite bends cancel. `report.bundles[i].bendSkew` gives the skew each vertex of the path adds and the running total, measured on the lanes; `bendSkew(turn, offsets)` and `pathBendSkew(path, width)` estimate it before routing. With `tree: { planner: "guides" }` and a `maxLengthSkew`, the planner prefers, for a line that would end more than the limit short of the longest, a way in that evens the lengths.
 
@@ -202,6 +287,40 @@ guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }]
 
 [SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`.
 
+## Guard lanes, reference planes and crosstalk
+
+**Guard lanes.** `guardLanes` puts lanes of a ground net inside a bus, at the bus pitch: beside the outermost lanes (`edges`, default on) and after every `every` lanes. Each guard is routed as a lane of the bundle, from a pad of its net at the start to one at the far end, so it keeps the exact pitch, corners, fit check and relaxation of the signal lanes. `stitch` adds stitching vias along each guard.
+
+```tsx
+guidedLanes({ bundles: [{ bus: "DATA", path, guardLanes: { net: "GND", every: 4, stitch: "5mm" } }] })
+```
+
+- **Pads.** At each end, a guard takes the pad of its net between the lanes either side of its slot (beyond the outermost lane for an edge guard), the nearest one within reach of the lanes' pads: a connector pinout such as G S S S S G S S S S G gives edge guards and one every 4 lanes. A slot with no such pad is `GUARD_NOT_CONNECTED`. A guard can't end on its own: tscircuit's DRC refuses a trace end that touches nothing, and a via counts only when it joins another trace or pad (a pour doesn't). Put the net in a phase that routes nothing (or one that routes the rest of it) and let the guards be its traces.
+- **The net.** The routing data carries net ids (`source_net_0`), not names. With `circuit` in the config, `net: "GND"` is looked up by name (a name the circuit lacks is `GUARD_NOT_CONNECTED`); without it, the guards take the net of the pads in their slots, which must all be one net. A net id works too.
+- **Stitching vias** go along each guard's run at pitch, aimed `stitch` apart and moved along the guard to the nearest spot where they keep the board's via rules: `viaToTrace` from other nets' traces on every layer (a through via), `viaToPad`, `viaToVia` and hole to hole from other vias (each other's included), and the board edge. A spot with no room is skipped; `report.bundles[i].guards[k].longestGap` is the longest stretch left without one. Sizes are the board's via minimums (or the bundle's `viaDiameter`). With an unbroken pour of the net on another layer, they tie the guard into the plane. Each via is emitted as a trace of its own on the net, touching the guard.
+- **Report.** Guards aren't in `lanes`, `skew` or the length totals, and stub tuning leaves them alone. `report.bundles[i].guards` gives each one's net, pads, slot in the lane order, length and vias.
+- Buses with `entry: "direct"` along one guide that stays on one layer, so far (not pairs, taps, trees, split bundles or via rows).
+
+**Reference planes.** Where a lane runs over no copper pour on the layers next to its own (by stack order), it crosses a gap in its reference plane, and the bundle's report warns, with `referencePlane.gaps` (lane, from, to, length, plane). Only `<copperpour unbroken>` reaches a routing phase (tscircuit fills ordinary pours after routing), so a board without one isn't checked; with pours on neither neighbouring layer, `referencePlane.checked` is false and says why. Gaps that other nets' copper will cut in the plane later aren't seen.
+
+**Crosstalk budget.** `maxParallel: { length, spacing }` on the phase config: two lanes of different bundles on one layer may run side by side (within 5° of parallel), `spacing` or closer edge to edge, for at most `length`, summed over the route. `report.crosstalk` lists the pairs over the budget (parallel length, closest gap, where); each bundle involved gets a warning. With `strict: true`, the route is refused with `CROSSTALK_EXCEEDED`. Guard lanes don't count.
+
+[GUARD1](examples/GUARD1.circuit.tsx) is an 8-line bus with GND guards at its edges stitched every 5 mm into a bottom GND pour, [GUARD2](examples/GUARD2.circuit.tsx) adds a guard after every 4 lanes, and [GUARD3](examples/GUARD3.circuit.tsx) runs the bus over a notch in the plane, which the report flags. All route with DRC 0.
+
+## Bundles that meet (negotiation, Phase 4)
+
+Every bundle in a phase routes together, not one by one in the order you list them (`src/negotiate.ts`):
+
+- **A fixed order.** Bundles route costliest first (lines × pad-to-pad length, then by name), so listing them in another order gives the same route. Every fixture with two bundles or more is tested both ways round.
+- **Shove.** When a bundle can't route because of one already routed, the cheaper of the two has its guide shoved sideways: each straight of the guide that comes within the lanes' half width plus clearance of the other bundle's lanes moves square to itself, away from them, and its neighbours keep their directions. The path's ends never move. The shoved bundle then runs the whole pipeline again (stage 1, relax, recheck), so a shoved route passes every check an unshoved one does.
+- **Local shove.** In a tap bundle, a line whose lane runs into a pad first tries tapping another straight of the guide, nearest first, before any bundle is shoved.
+- **Rip-up.** If neither shove routes, the failing bundle routes without the other one, and the other routes again around it (a planned tree replans; a drawn guide may in turn negotiate).
+- **Bounded, never worse.** Negotiation takes at most 3 actions per bundle. A failure no other bundle causes isn't negotiated. If negotiation can't route every bundle, the phase routes in config order as it did before, with that order's error, so it never routes fewer lines or has more errors.
+
+`report.bundles[i].negotiation` gives `shoves`, `ripUps` and `tapShoves` for each bundle, `notes` on what each did, and `fallback` when the phase was routed in config order instead. `negotiate: false`, at the top level, routes in config order with each earlier bundle a fixed obstacle, as before.
+
+[NEG1](examples/NEG1.circuit.tsx) has a bus whose guide dips too close to a wider one. Routed in config order with the wide bus first, the dip runs into it; negotiated, the dip is shoved off and the bus then relaxes straight, in either order. [NEG2](examples/NEG2.circuit.tsx) has two buses turning one corner, which used to route differently depending on which was listed first.
+
 ## Relaxing the guide (Phase 2)
 
 Relaxing is on by default (`relax: false`, top level or per bundle, turns it off). Each bundle runs route → relax → tune → recheck (`src/pipeline.ts`):
@@ -230,8 +349,8 @@ The router routes by tscircuit's rules, never its own: wherever tscircuit has a 
 | Board edge | the board's outline (or its rectangle), kept `minBoardEdgeClearance` (0.2 mm) clear |
 | Vias | `minViaPadDiameter` and `minViaHoleDiameter` (0.3 / 0.2 mm) set every via's size; `minViaEdgeToPadEdgeClearance`, else `minPadEdgeToPadEdgeClearance`, keeps vias off pads |
 | Width, skew, allowed and preferred layer | `<bus>`, `<differentialpair>` and `<trace>` props |
-| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning); a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
-| Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase) |
+| Length bounds (`minLength`, `maxLength`, `targetLength` ± `lengthTolerance`) and `lengthMatchTo` | `<bus>` props (tscircuit sends them); a pair's from `<GuidedPair>`. Short lanes are [tuned in their stubs](#length-tuning), then in a [tuning zone](#tuning-zones) if the bus has one; a lane still out of bounds fails with `LENGTH_OUT_OF_BOUNDS`, and a `lengthMatchTo` skew over `maxLengthSkew` with `SKEW_EXCEEDED` (matched connections routed after this phase are noted in the report, not checked or tuned) |
+| Lane pitch, spacing to other signals, impedance target | `<GuidedBus>` / `<GuidedPair>` (tscircuit declares these props but doesn't send them to a routing phase). A target sets the width per layer from the stackup ([impedance](#impedance)) |
 | Stackup (layer order, copper and dielectric thickness, Dk) | the board's `pcb_stackup`, which tscircuit writes for a `<board fabricatorPreset>`; read through `circuit`. Else the config's `stackup` ([below](#stackup)) |
 
 A bundle config value that disagrees with tscircuit's is refused with `CONFIG_CONFLICT`, naming both values, rather than silently ignored. Each bundle's report carries the rules it was routed by (`report.bundles[i].rules`), and `boardRules(srj)` returns the phase's rules. A test on every fixture (`tests/fixtures.test.tsx`, "no drift") measures each rule against `@tscircuit/checks` on the same board.
@@ -248,15 +367,14 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path
 <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />
 <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} pcbTraceWidth="0.2mm" pcbTraceSpacing="0.6mm"
   pcbSpacingToOtherSignals="1mm" connections={["D1", "D2", "D3", "D4"]} />
-<GuidedPair phase={lanes} name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm"
-  targetDifferentialImpedance="90ohm" />
+<GuidedPair phase={lanes} name="USB" positiveConnection="DP" negativeConnection="DM" pcbTraceGap="0.15mm" />
 ```
 
-`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets are reported, not yet routed for (widths from the [stackup](#stackup) come later). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
+`pcbSpacingToOtherSignals` is centre to centre (a length, or a multiple of the wider trace such as `"4w"`). It is checked against earlier phases' traces and earlier bundles, and same-net joins keep it; the tree planners don't yet steer by it, so a route that breaks it fails with `OBSTACLE_COLLISION`. Impedance targets set the width (and a pair's gap) from the [stackup](#impedance). A pair's name matches its bundle's `pair`; with several pairs in a phase, pass `circuit` in the config so the router can tell them apart.
 
 ### Stackup
 
-The stackup isn't used to route yet; it is read now so via lengths, delay and impedance can build on it. tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
+The stackup sizes traces for [impedance targets](#impedance), gives via barrel lengths, and drives [delay matching](#matching-by-delay). tscircuit has one when the `<board>` names a fabricator: `<board layers={4} fabricatorPreset="jlcpcb_standard">` writes JLCPCB's stackup for that layer count and thickness into the Circuit JSON (`pcb_stackup`). The routing data doesn't carry it, so pass `circuit` in the config and the router reads it from there. That is the way to give a board a stackup.
 
 For a board tscircuit has no stackup for (no preset, or a thickness the fabricator doesn't offer), give one in the config, in Circuit JSON's `pcb_stackup` shape, top to bottom. Lengths take units; copper also takes a weight (`"1oz"` is 0.035 mm):
 
@@ -277,6 +395,36 @@ guidedLanes({
 
 Copper must be named `top`, `inner1`, …, `bottom` in order, with a dielectric between each two, and match the board's layer count; a malformed stackup is `INVALID_STACKUP`. When tscircuit has a stackup too, a config one that differs is `CONFIG_CONFLICT`. The stackup in use is in `report.stackup` (with `source: "tscircuit"` or `"config"`, and a warning when its layers add up to far more or less than the `<board>` thickness). `viaBarrelLength(stackup, "top", "inner1")` and `dielectricAround(stackup, "top")` (height and Dk to the neighbouring copper, for microstrip and stripline) query it. `examples/stackup.tsx` prints a 4-layer JLCPCB board's.
 
+### Impedance
+
+A bus with `targetImpedance` (single-ended) or a pair with `targetDifferentialImpedance`, declared on `<GuidedBus>`/`<GuidedPair>`, takes its trace width (and a pair's gap) from the [stackup](#stackup), for each layer it runs on. No width is written anywhere:
+
+```tsx
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }, { pair: "USB", path: usbPath }], circuit })
+
+<board layers={4} fabricatorPreset="jlcpcb_standard">
+  <GuidedBus phase={lanes} name="DATA" routingPhaseIndex={1} targetImpedance="50ohm" pcbTraceSpacing="0.8mm" connections={...} />
+  <GuidedPair phase={lanes} name="USB" positiveConnection="DP" negativeConnection="DM" targetDifferentialImpedance="90ohm" />
+```
+
+On JLCPCB's 4-layer 1.6 mm build (JLC04161H-3313) that gives 50 Ω at 0.175 mm on top and 0.160 mm on inner1, and a 90 Ω pair at 0.188 mm with a 0.188 mm gap on top (`examples/impedance.tsx`, fixtures IMP1 and IMP2).
+
+- **Formulas** (`src/impedance.ts`, closed form, quasi-static: no dispersion or loss). Each result carries the formula's stated accuracy, used as extra tolerance when a width is checked:
+
+  | Layer | Model | Formula | Stated accuracy |
+  | --- | --- | --- | --- |
+  | outer, bare | microstrip | Hammerstad–Jensen (1980) with strip thickness | 1 % |
+  | outer, under a soldermask the stackup gives (thickness and Dk) | embedded microstrip | Hammerstad–Jensen, εeff moved toward the coated value by 1 − exp(−1.55·c/h) (IPC-2141A) | 5 % |
+  | inner | stripline | Wheeler (1978) with thickness; off centre, the two centred striplines in parallel (Cohn) | 1 % centred, 3 % off centre |
+  | outer, pair | edge-coupled microstrip | Hammerstad–Jensen even/odd modes | 2 % |
+  | inner, pair | edge-coupled stripline | Cohn's even/odd modes (exact at zero thickness) with Wheeler's thickness correction | 3 % centred, 5 % off centre |
+
+  The tests cross-check them against Pozar's worked examples (microstrip 3.7, stripline 3.5) and Steer's coupled microstrip example (within 1–2 %). An inner layer's neighbours count as planes, whatever they carry.
+- **Per layer.** The bundle is planned at the widest layer's width, so the pitch stays exact centre to centre and clearance is kept at the wider width; once routed, each wire is narrowed to its own layer's width. A lane that changes layer through a [via row](#changing-layer-via-rows) changes width there. A pair keeps one pitch: its first layer takes tscircuit's `pcbTraceGap` (else gap = width, or the board's minimum width and the gap that fits it), and its other layers solve the width at that pitch.
+- **Zero drift.** A width tscircuit sets (`<bus pcbTraceWidth>`, `<trace thickness>`) is kept when it meets the target (± `tolerance`, default 10 %, from a target such as `"50±5ohm"`, plus the formula's accuracy) on every layer; one that doesn't is `CONFIG_CONFLICT`, naming the width the stackup gives. The board's default trace width isn't a width set for the bundle, so a target overrides it. A width under the board's `minTraceWidth` is `IMPEDANCE_UNREACHABLE`, as is a target no width from 0.01 to 20 mm reaches.
+- **No stackup.** A target on a board with no stackup (no `fabricatorPreset`, or `circuit` missing from the config, and no config `stackup`), or a dielectric without a Dk, is `NO_STACKUP_FOR_IMPEDANCE`.
+- **Report.** `report.bundles[i].impedance` has the target, tolerance and, per layer, width, gap, z0 (and zdiff), εeff, model and accuracy; each lane's `impedance` lists the layers it runs on with the geometry and impedance there. `solveImpedance`, `analyzeImpedance` and `delayPerMm` (ps/mm from εeff) are exported.
+
 ### Other nets in the phase
 
 By default every connection in the phase must belong to a bundle, else `UNGUIDED_CONNECTION`. With `unguided: "pass"` the router routes its bundles, then hands the rest (an enable line beside the bus, a power trace across it) to tscircuit's default autorouter, with the lanes as fixed copper (`examples/handoff.tsx`, `bun examples/handoff.tsx`):
@@ -296,6 +444,8 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
+| `trace` | none | A single guided net: a `<trace name>` (with `circuit`), or the connection's name in the routing data ([Single nets](#single-nets-and-power-nets)) |
+| `lock` | none | Replay a stored route unchanged: a report's `bundles[i].locked`, or its JSON text ([Locked routes](#locked-routes-and-stable-output)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`) |
 | `layer` | the path's first vertex's `layer`, else the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's (first) layer; one outside the bus's `pcbAllowedLayers` is refused. A path vertex's `layer` changes it there ([via rows](#changing-layer-via-rows)) |
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
@@ -312,10 +462,12 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
 | `pcbTraceWidth`, `pcbTraceGap`, `maxLengthSkew`, `maxUncoupledLength`, `clearance` | from tscircuit | Stopgaps for routing data that lacks the value. Where tscircuit has one, a different value here is refused with `CONFIG_CONFLICT` |
 | `circuit` | none | The `RootCircuit`: names traces in errors, finds a named pair when the phase holds several, and reads the board's stackup |
+| `match`, `maxDelaySkew` | `"length"`, `maxLengthSkew` at the layer's delay | `"delay"`: match the lanes by propagation delay, within `maxDelaySkew` (a time) ([Matching by delay](#matching-by-delay)) |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 | `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
+| `negotiate` | `true` | Top level: route bundles in a fixed order whatever order they're listed in, and shove or rip up where they meet ([Bundles that meet](#bundles-that-meet-negotiation-phase-4)). `false`: config order, each earlier bundle a fixed obstacle |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
 
@@ -385,7 +537,7 @@ A branch that doesn't end on the tree, or that forms a loop, raises `TAP_OFF_PAT
 | `thorough` | `true` | Build the tree from several starting orders (farthest first, nearest first, nearest a guide first, and with free pins two seeded shuffles), keep the cheapest, and reroute in reverse build order. Deterministic. `false` for one build, farthest first |
 | `runs` | `"square"` | Search planner: `"45"` adds diagonal runs (turns of 45° and 90°, merges at 45° or square); `"square"` keeps runs horizontal and vertical |
 | `branchRounds` | 0 | Search planner: rounds of branch rip-up (reroute every line of a branch together, keep it if the tree is cheaper) |
-| `mergeNets` | `false` | Guides planner only: same-net pads join one lane (experimental, below) |
+| `mergeNets` | `false` | Guides planner only: same-net pads join one lane, for power nets (below; refused with `planner: "search"` or `vias: "auto"`) |
 | `layers` | the bundle's layer | `"all"` or a list of layer names the tree may use (Phase 3, below). Search planner: runs may change layer through a via row. Guides planner: a line may tap a straight on another layer through a via |
 
 ### `tree: "auto"`: the router finds the tree
@@ -484,7 +636,7 @@ The workflow: suggest, paste, edit, route. `bun tools/suggest-guides.tsx DIRECT-
 
 The mixer boards in `mixer/` are the worked examples (`PLANNER=guides`; see `mixer/problems.tsx`; `MAXU=unset` leaves `maxUncoupled` to the planner's ladder): one strip (p1), two (p5), four (p6), and four plus the key column (p7, 32 lines to one breakout row).
 
-**Same-net lanes (experimental).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
+**Same-net lanes (power nets).** With `mergeNets: true`, a connection that has several pads is one lane. It taps at the pad nearest a guide (the next nearest if stage 1 refuses that one), and is routed like any other lane. Then every other pad of the net is joined to the net's copper (the lane, its tap stub, or an earlier join) by a path found on a 45° lattice against the finished layout (`src/joins.ts`): other nets' pads, holes, traces and the routed lanes are obstacles at the bundle's clearance, same-net copper may be touched, and a pad that can't reach the net's copper is a `TREE_NO_ROUTE` naming the net. Joins go around the ends of the guides, so pads on both sides of a guide connect; they never cross a lane. Nets with fewer pads are joined first, so a big net (a ground) finds its way around the small ones. On the mixer board `GNDTRACE=1` routes p7's 37-pad GND this way (33/33 lines, no errors, no DRC), and `GNDTRACE=1 V3TRACE=1` adds 3V3 (34/34). A pad must lie within `maxUncoupled` of a guide for the lane to tap there, so a net whose pads are all far from the guides needs a guide near one of them (p7's 3V3 needs the trunk extended to the fader ends).
 
 ## Starting from a fanout
 
@@ -511,14 +663,16 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`.
+`UNKNOWN_BUNDLE`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 
 - A bundle changes layer only through a via row on a straight of its trunk ([via rows](#changing-layer-via-rows)), or a via of its own at a fanout exit on the other layer ([Starting from a fanout](#starting-from-a-fanout)); with `tree.layers` the search planner may find a trunk via row itself; a branch stays on the bundle's layer.
 - A split bus (`layers`) changes layer only near its ends, in its via rows, and splits in halves only (no alternating lanes), along one guide (no taps or trees).
 - `entry: "fanout"` ignores pad shape at both ends. Lane lengths, skew and length bounds count only the lanes, not the fanout traces leading into them.
-- No guard lanes, no mixed-width lanes, no reference-plane gap warning.
+- A tuning zone needs one straight that every lane runs along, on one layer; split buses and pairs don't take one. Its meanders are the same height on a lane, and the bus fans out to one side of the lane that stays put (no tuning in the corners or on a tap's branch).
+- Guard lanes run on direct buses along one guide on one layer; their pads must sit in their slots at both ends. The reference-plane check sees only unbroken pours. Lanes of one bundle share a width on each layer (it may differ between layers, for [impedance](#impedance)); a lane's width follows its layer only where the bundle has an impedance target.
+- Impedance is closed form and quasi-static (no dispersion, loss or roughness); a pair's coupling to the bus's other lanes and to other bundles isn't counted, and an inner layer's neighbours are taken as planes.
 - Paths are absolute board coordinates, given in the bundle config; port-relative waypoints on `<GuidedBus>` are future work.
 
 ## Development
@@ -543,9 +697,13 @@ bun run bench        # the benchmark: every board against tscircuit's default ro
 
 Gate 3 (Layers) adds the crossing-buses board [`examples/cross.tsx`](examples/cross.tsx) (`CROSS-2L`): two 16-line buses cross on a 2-layer board, and bus V's guide names a layer on two vertices (`{ x, y, layer: "bottom" }` before bus H, `layer: "top"` after it), so it drops under bus H through one via row and comes back up through another. `--gate 3` passes when every benchmark board and `CROSS-2L` complete with DRC 0 and no bundle places more via rows than its guide has layer changes. The table shows each board's vias and, where a bundle changes layer, via rows over layer changes. Gate 3 passed on 7 December 2026 (every board DRC 0; `CROSS-2L` 32/32 lines, 2 via rows for 2 layer changes, 0.98× the default router's length); the baseline in `bench/baseline.json` is from that run. `CROSS-2L-AUTO` (the same board with `tree: "auto"`) isn't benched: a header-to-header bus isn't a tap tree, so the search planner can't plan it yet.
 
+Gate 4 (Signal integrity and coexistence) adds two boards, both on JLCPCB's 4-layer stackup (`fabricatorPreset`): [`examples/mem32.tsx`](examples/mem32.tsx) (`MEM32`), a 32-line data bus and its strobe pair in one 0.1 mm match group (`maxLengthSkew` with `lengthMatchTo`), routed top → inner1 → top along one guide; and [`examples/usb-eth.tsx`](examples/usb-eth.tsx) (`USB-ETH-4L`), USB 2.0 (90 Ω) and Ethernet (100 Ω) pairs, each length-matched, whose widths and gaps come from the stackup. `--gate 4` passes when both complete with DRC 0, every match group the router reports passes, and every lane with an impedance target has the width and gap the stackup gives for it. The two boards need bus tuning zones and impedance solving (Phase 4 N and O), so until those land they aren't in the table above or on the site: `bun run bench` renders them on their own, lists their match groups and impedance after the table, and reports gate 4 as failing with what each board still needs.
+
 CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
-`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1–F5 and FANOUT-QFN (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), FIT1 for the fit check, and the crossing-buses board CROSS-2L (`examples/cross.tsx`, checked in `tests/cross.test.tsx`); each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+`examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1–F5 and FANOUT-QFN (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), FIT1 for the fit check, and the crossing-buses board CROSS-2L (`examples/cross.tsx`, checked in `tests/cross.test.tsx`); the Phase 4 gate boards MEM32 and USB-ETH-4L (`examples/mem32.tsx`, `examples/usb-eth.tsx`, checked in `tests/phase4.test.tsx`) are defined apart from the fixtures until they join the site. The showcase board MIXED-4L (`examples/showcase.tsx`, checked in `tests/showcase.test.tsx`) puts the Phase 4 features together on one realistic 4-layer board: a delay-matched QSPI bus from a QFN-64 `<fanout>` with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 lane with `mergeNets`, and SWD, crystal, VBUS and ground vias left to the default router (`unguided: "pass"`), DRC 0. Each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
+
+**The site's examples.** The gallery (`scripts/site/entries.ts`) shows a few realistic boards first (`SHOWCASE`), then one or two boards per feature, then four error boards and a table of every error code. Every other fixture is unlisted: each site build still routes it with guided-lanes (gate 1 checks every fixture), and the gallery's "All test fixtures" table lists it with links to its pictures, but it skips tscircuit's default router unless the features page or the benchmark compares it (`DEFAULT_RENDER_ALSO`). Adding a fixture to `allFixtures` doesn't put it in the gallery: add it to a family in `catalogGroups`, and to a gallery group only if it shows something no gallery board does. `tests/site-entries.test.ts` checks that every fixture is in the catalog and that every board the features page or the benchmark compares renders with the default router. The relaxing pair RELAX-OFF and RELAX-ON (`examples/relax.tsx`) is the same hand-drawn guide with `relax: false` and with relaxing on.
 
 ## Notes and license
 

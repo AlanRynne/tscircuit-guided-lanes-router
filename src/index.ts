@@ -6,11 +6,21 @@ import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
 import { resolveStackup } from "./stackup"
+export {
+  solveImpedance,
+  analyzeImpedance,
+  delayPerMm,
+  meetsTarget,
+  parseImpedance,
+  type LineGeometry,
+  type ImpedanceInput,
+  type ImpedanceResult,
+} from "./impedance"
 import { addViaLengths } from "./viarow"
 
 export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
-export { GuidedLanesSolver } from "./solver"
+export { GuidedLanesSolver, matchGroups, matchGroupLine } from "./solver"
 export {
   routeBundle,
   planBundle,
@@ -40,12 +50,15 @@ export { tuneStubs, lengthWindow, type TuneInput, type TuneLane, type TuneEnd, t
 export { bendDelta, bendSkew, bendSkews, pathBendSkew, type BendSkew } from "./skew"
 export { planTree, type TreePlan, type TreeProblem } from "./tree"
 export { relaxTree, type RelaxInput, type RelaxResult, type RelaxPt, type RelaxObstacle } from "./relax"
+export { negotiate, canonicalOrder, bundleCost, shoveAwayFromCopper, shiftStraights, type NegotiateInput, type NegotiateResult, type RouteOneFn } from "./negotiate"
 export { nameTraces } from "./names"
 export { suggestPinOrder, type PinOrderSuggestion } from "./pin-order"
 export { GuidedBus, GuidedPair, type GuidedBusProps, type GuidedPairProps } from "./wrapper"
-export { checkFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { checkFit, checkZoneFit, describeMisfit, type FitResult, type FitSpot } from "./fit"
+export { planZone, planZones, zoneStraights, spliceZone, zoneToWorld, meanderGeometry, minMeanderGain, type ZoneInput, type ZoneLaneIn, type ZonePlan, type ZoneLanePlan, type ZoneStraight } from "./meander"
 export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
+export { defaultDelayPerMm, standInDelayPerMm, viaDelay, laneDelay, parseTime, PS_PER_MM_VACUUM, type DelayPerMmFn } from "./delay"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
 export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {
@@ -88,10 +101,11 @@ export function solveGuidedLanes(
   declarations?: Declarations,
   autorouter?: UnguidedRouter,
 ) {
-  const bundles = applyDeclarations(srj, config, declarations)
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
-  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup })
+  // Impedance targets solve their widths from the stackup (src/impedance.ts).
+  const bundles = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
+  const solver = new GuidedLanesSolver({ srj, bundles, unguided: config.unguided, checkFit: config.checkFit, relax: config.relax, pipeline: config.pipeline, stackup, negotiate: config.negotiate, maxParallel: config.maxParallel })
   solver.solve()
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")

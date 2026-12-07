@@ -14,7 +14,7 @@ if (!f || !out) {
   console.error("usage: bun scripts/plan-overlay.tsx <fixture id> <out.png>")
   process.exit(1)
 }
-const r = await renderWithLanes(f.board, f.bundles)
+const r = await renderWithLanes(f.board, f.bundles, f.options, f.withCircuit)
 let k = 0
 const notes: any[] = []
 const line = (a: Pt, b: Pt, color: string, width: number, dashed = false) =>
