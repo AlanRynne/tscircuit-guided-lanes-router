@@ -16,6 +16,8 @@ import { PadRow, laneNames, laneTraces } from "../examples/lib"
 /** Four lanes between pad rows on a board with the given props, routed by guidedLanes() with `extra` config. */
 async function route(boardProps: Record<string, unknown>, extra: { stackup?: StackupInput; withCircuit?: boolean } = {}) {
   const circuit = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  circuit.schematicDisabled = true
   let report: GuidedLanesReport | undefined
   const lanes = guidedLanes({
     bundles: [{ bus: "BUS", path: [{ x: -25, y: 0 }, { x: 25, y: 0 }] }],

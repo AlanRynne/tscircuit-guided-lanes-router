@@ -1,3 +1,4 @@
+import { count, seedTimed, stage, timing } from "./perf"
 import { type Pt, type RectShape, dist, pointSegDist, removeCollinear, segSegDist, segShapeDist } from "./geometry"
 import { locateTap, nodeOrders, treeParents } from "./order"
 import type { GuidedPt } from "./types"
@@ -353,6 +354,19 @@ interface Line {
  * finds no tree, or one stage 1 refuses, the all-lanes tree stands.
  */
 export function planTree(P: TreeProblem): TreePlan {
+  if (!timing()) return planTreeTimed(P)
+  const t0 = performance.now()
+  let ok = false
+  try {
+    const plan = stage("plan", () => planTreeTimed(P))
+    ok = true
+    return plan
+  } finally {
+    seedTimed(String(P.seed ?? "farthest"), performance.now() - t0, ok)
+  }
+}
+
+function planTreeTimed(P: TreeProblem): TreePlan {
   if (!P.diagonal) return planTreeOnce(P)
   // 45° runs share more and turn less, but a long diagonal can leave a later line no tap that works;
   // that seed then plans square.
@@ -417,6 +431,17 @@ function searchMemo(grid: object, P: TreeProblem, perChain: boolean) {
   return hit.memo
 }
 const copyLine = (L: Line): Line => ({ ...L, leg: [...L.leg], nodes: [...L.nodes] })
+
+/**
+ * A TreeLayers' via rows and row-site checks, remembered across every plan made with it (each seed and attempt
+ * asks the same questions; LA3 asked them 735,000 times). Both are pure in their arguments.
+ */
+const layerMemos = new WeakMap<TreeLayers, { rows: Map<number, { length: number; halfWidth: number }>; ok: Map<number, Map<number, Map<number, boolean>>> }>()
+function memoOf(LY: TreeLayers) {
+  let m = layerMemos.get(LY)
+  if (!m) layerMemos.set(LY, (m = { rows: new Map(), ok: new Map() }))
+  return m
+}
 
 interface Site {
   pos: Pt
@@ -689,12 +714,26 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   /** A node's point; with layers, carrying the node's layer (the layer of the segment it starts). */
   const pos = LY ? (id: number): GuidedPt => ({ ...pos0(id), layer: LY.names[layerOf(id)]! }) : pos0
   const fits = (id: number, lines: number) => room[id]! >= hw(lines) + clr - 1e-9
-  /** The via row a block of n lanes takes (memoised: the sizer may be dear). */
-  const rowMemo = new Map<number, { length: number; halfWidth: number }>()
+  /** The via row a block of n lanes takes, and whether a row's centre is clear (memoised per TreeLayers: both are dear). */
+  const layerMemo = LY ? memoOf(LY) : undefined
   const rowOf = (lanes: number) => {
-    let r = rowMemo.get(lanes)
-    if (!r) rowMemo.set(lanes, (r = LY!.row(Math.max(1, lanes))))
+    let r = layerMemo!.rows.get(lanes)
+    if (!r) {
+      count("viaRowsSized")
+      layerMemo!.rows.set(lanes, (r = LY!.row(Math.max(1, lanes))))
+    }
     return r
+  }
+  const rowSiteOK = (at: Pt, lanes: number) => {
+    const byLanes = layerMemo!.ok
+    const byX = byLanes.get(lanes) ?? byLanes.set(lanes, new Map()).get(lanes)!
+    const byY = byX.get(at.x) ?? byX.set(at.x, new Map()).get(at.x)!
+    let v = byY.get(at.y)
+    if (v === undefined) {
+      count("viaRowSitesChecked")
+      byY.set(at.y, (v = LY!.ok!(at, lanes)))
+    }
+    return v
   }
   /** Whether a and b are the same cell on two layers: a via edge of the tree. */
   const isVia = NL === 1 ? (_a: number, _b: number) => false : (a: number, b: number) => a !== b && a >= 0 && b >= 0 && cellOf(a) === cellOf(b)
@@ -1285,11 +1324,14 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     if (enforce && --budget < 0) throw new TreePlanError(P.starts[si]!.key, "ran out of reroutes fitting the tree to the pins", "order")
     const key = `${si}|${enforce ? 1 : 0}|${cornerLanes}|${runFor}|${[...refused[si]!].sort().join(";")}|${lines.map((L) => (L ? `${L.site},${L.e},${L.nodes.join(",")}/${L.leg.join(",")}` : "")).join("|")}`
     const seen = memo.get(key)
+    count("searches")
     if (seen) {
+      count("searchesReplayed")
       Object.assign(rejected, seen.rejected)
       return seen.line && copyLine(seen.line)
     }
     const line = search(si)
+    if (!line) count("searchesFailed")
     memo.set(key, { line: line && copyLine(line), rejected: { ...rejected } })
     return line
   }
@@ -1358,6 +1400,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
           continue
         }
         add(L)
+        count("candidateChecks")
         const ev = evaluate(si, broken)
         remove(L)
         if (ev.bad === undefined) found = { cost, line: L }
@@ -1506,7 +1549,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
         run += L
         x = z
       }
-      if (LY.ok && !LY.ok(pos0(x), cornerLanes)) return
+      if (LY.ok && !rowSiteOK(pos0(x), cornerLanes)) return
       const s1 = sid(x, d, 2)
       if (cost >= best[s1]! - 1e-12) return
       if (best[s1] === Infinity) touched.push(s1)
@@ -1698,6 +1741,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   const validate = () => {
     if (!P.validate) return
     for (let tries = 0; ; tries++) {
+      count("stage1Checks")
       const key = P.validate(current())
       if (key === undefined) return
       const si = P.starts.findIndex((st) => st.key === key)

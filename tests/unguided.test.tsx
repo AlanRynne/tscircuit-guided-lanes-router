@@ -105,6 +105,8 @@ describe("unguided nets on a board", () => {
       onReport: (r) => (report = r),
     })
     const c = new RootCircuit()
+    // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+    c.schematicDisabled = true
     c.add(
       <board width="60mm" height="30mm">
         <Header name="J1" x={-22} y={0} />

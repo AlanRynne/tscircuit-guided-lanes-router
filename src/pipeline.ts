@@ -1,3 +1,4 @@
+import { stage } from "./perf"
 import { GuidedLanesError } from "./errors"
 import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
@@ -95,14 +96,14 @@ const PIN_REACH = 1.5
  */
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
   // A locked bundle (Phase 4 S) replays its stored route: no stage 1, relax or tune, only the recheck.
-  if (cfg.lock !== undefined) return replayLock(ctx, cfg, index)
+  if (cfg.lock !== undefined) return stage("stage1", () => replayLock(ctx, cfg, index))
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
   // Every route is stored in its report, ready to pass back as `lock`.
   return { ...routed, report: { ...routed.report, locked: lockOf(ctx.srj, cfg, index, routed) } }
 }
 
 function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions): RoutedBundle {
-  const stage1 = routeBundle(ctx, cfg, index)
+  const stage1 = stage("stage1", () => routeBundle(ctx, cfg, index))
   if (!relax) return stage1
   // A relaxed guide that keeps its angles is routed with geometry: "any-angle" (a 45° one routes either way).
   const geometry = relax.geometry ?? cfg.geometry ?? "45"
@@ -129,7 +130,7 @@ function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, rela
   const attempt = (input: RelaxInput, guide: Stage1Guide): { routed: RoutedBundle } | { fail: string; error?: GuidedLanesError; unchanged?: boolean } => {
     let res: RelaxResult
     try {
-      res = relaxFn(input)
+      res = stage("relax", () => relaxFn(input))
     } catch (e) {
       return { fail: `the relaxer failed: ${e instanceof Error ? e.message : String(e)}` }
     }
@@ -143,7 +144,7 @@ function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, rela
     report.rechecks++
     let routed: RoutedBundle
     try {
-      routed = recheck(ctx, cfg, index, stage1, guide, path, branches, tuneFn)
+      routed = stage("recheck", () => recheck(ctx, cfg, index, stage1, guide, path, branches, tuneFn))
     } catch (e) {
       if (e instanceof GuidedLanesError) return { fail: `the recheck failed: ${e.message}`, error: e }
       return { fail: `the recheck failed: ${e instanceof Error ? e.message : String(e)}` }

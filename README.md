@@ -539,6 +539,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
 | `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
+| `timing` | `false` | Top level: record each stage's time and counts of the router's work in `report.timing` ([Performance](#performance)). Off by default so a board's report stays the same run to run |
 | `negotiate` | `true` | Top level: route bundles in a fixed order whatever order they're listed in, and shove or rip up where they meet ([Bundles that meet](#bundles-that-meet-negotiation-phase-4)). `false`: config order, each earlier bundle a fixed obstacle |
 
 Bad config (an unknown `tree.planner`, a negative `maxUncoupled`, `gridStep <= 0`, `rounds < 0`, a path with fewer than two points or a NaN coordinate, a bus with no or repeated connections) raises a `GuidedLanesError` (`UNKNOWN_BUNDLE`, or `UNSUPPORTED_ANGLE` for a short path) before any routing starts.
@@ -754,7 +755,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 
 ```bash
 bun install
-bun run test         # the quick suite, about 25 s (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
+bun run test         # the quick suite, about 50 s on 4 cores (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
 bun run test:all     # all ~420 tests, about 4.5 minutes (SLOW=1 bun test): adds the fuzz runs, the mixer boards and the auto-planned keyboards
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
@@ -762,7 +763,20 @@ bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guide
 bun run build
 bun run site         # the documentation site (site/dist); slow the first time
 bun run bench        # the benchmark: every board against tscircuit's default router, with each phase's gate
+bun run perf         # the perf bench: router time per stage, work counts and an output check for the slowest boards
 ```
+
+### Performance
+
+`bun run perf` renders each board in [`PERF_BOARDS`](scripts/perf/perf.ts) (or the ids you name, or `--all`) in its own process, three times (`--runs n`), and prints the median router time with the stages that took it and a fingerprint of the output (traces, errors and the report). Each board gets a fresh process because one that has rendered many boards runs later ones slower (LA3: 0.9 s alone, much slower after a hundred others). It writes `bench/perf-latest.json`; `--baseline` writes the committed [`bench/perf-baseline.json`](bench/perf-baseline.json).
+
+`bun run perf --compare` measures and compares with that baseline. It fails when a board's output changes, when a board starts failing, or when a work counter rises; `--time-gate` also fails a board more than 1.5× (`--ratio`) and 200 ms (`--min-ms`) slower, for runs on the machine that wrote the baseline. A change meant to alter routes passes `--expect-route-change` and records a new baseline. CI runs `--compare --runs 1` on every pull request and shows the table in the job summary; time is shown there, not gated, since runners differ from the machine that wrote the baseline.
+
+`bun run perf --profile <id>` writes a CPU profile of one board to `bench/profiles/` (and a text summary, Bun's `--cpu-prof-md`), then sums it by router stage and lists the functions with the most self time ([`scripts/perf/agg.ts`](scripts/perf/agg.ts)). The `.cpuprofile` opens as a flame graph in Chrome DevTools (Performance, Load profile) or at speedscope.app. `--heap` adds a heap profile. Nothing needs installing: Bun writes both.
+
+The stage times come from `timing: true` (`src/perf.ts`): `report.timing` holds the phase's time, exclusive time per stage (fit, plan, stage1, relax, recheck, tune, swaps, negotiation, checks, handoff, other), work counters (searches, failed searches, candidate checks, stage-1 checks from the planner, via rows sized, tuning checks) and each planner seed's time and outcome. `handoff` is tscircuit's autorouter on the nets left to it (`unguided: "pass"`), so it isn't ours.
+
+Renders in the tests, probes, site and benchmark set `schematicDisabled` on the `RootCircuit`: tscircuit's schematic trace solver was 57 of 130 s over every fixture (26 of 27 s on CROSS-2L) and changes nothing on the PCB. `suggestPinOrder` does the same for its capture render.
 
 ### Benchmark
 

@@ -14,6 +14,8 @@ for (const f of list) {
   let report: any
   let ms = 0
   const c = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  c.schematicDisabled = true
   const lanes = guidedLanes({ ...(f.options ?? {}), ...(f.withCircuit ? { circuit: c } : {}), bundles: f.bundles, onReport: (r: any) => (report = r) })
   const algorithmFn = async (s: any) => {
     const r: any = await lanes(s)

@@ -543,6 +543,11 @@ export interface GuidedLanesConfig {
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
+   * Record time per stage and counts of the router's work in `report.timing` (src/perf.ts). Off by default:
+   * times differ run to run, and a report should be the same for the same board.
+   */
+  timing?: boolean
+  /**
    * The circuit being rendered (the `RootCircuit`). The routing data only carries trace ids
    * (`source_trace_7`); with the circuit, error messages name the traces as you wrote them (`L_SW4`).
    */
@@ -837,6 +842,8 @@ export interface GuidedLanesReport {
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
   unguided?: UnguidedReport
+  /** With `timing: true`: time per stage and work counts (src/perf.ts). */
+  timing?: import("./perf").TimingReport
   /** With `maxParallel`: the crosstalk budget's result. */
   crosstalk?: CrosstalkReport
   /**

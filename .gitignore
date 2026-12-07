@@ -22,3 +22,5 @@ site/.cache/
 # agent worktrees
 .claude/worktrees/
 bench/latest.json
+bench/profiles/
+bench/perf-latest.json
