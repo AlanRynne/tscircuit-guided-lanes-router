@@ -41,6 +41,7 @@ import { defaultViaRow, type ViaRowFn } from "./split"
 import { diagnoseNoRoute } from "./diagnose"
 import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
 import { TREE_SEEDS, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
+import { stageConfig, type StagePlan } from "./stage-plan"
 import { viaBarrelLength, type Stackup } from "./stackup"
 import { defaultDelayPerMm, laneDelay, parseTime, type DelayPerMmFn } from "./delay"
 import { tuneStubs, type TuneEnd, type TuneLane, type TuneResult } from "./tune"
@@ -65,6 +66,7 @@ import type {
   SrjWire,
   ViaRowReport,
   SwapReport,
+  PlanAttempt,
 } from "./types"
 import {
   BUMP_GAIN,
@@ -313,45 +315,71 @@ export function planBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, index =
   return planFor({ srj, routed }, cfg, rb, cfg.entry ?? "direct", index)
 }
 
-/** What stage 1 takes of a plan's vias: an explicit (empty) list, and each line's via by name. */
-const viaCfg = (v?: Record<string, Pt>) => (v ? { vias: [] as Pt[][], plannedVias: v } : {})
-
 /**
  * The planner a bundle gets: `tree.planner` if given; else the guides planner (the drawn tree is the tree),
  * falling back to the search planner when the guides can't carry every line, or when `vias: "auto"` needs it.
+ * Every planner run is logged in `req.attempts` (the report's `tree.attempts`).
  */
-/**
- * Marks the free-pins plan made for lane swaps: the pins aren't free (stage 1 swaps the lanes into their
- * order), so stage 1 can route the plan and the search planner validates it as it does with fixed pins.
- */
-const SWAP_PLAN = Symbol("swapPlan")
-
 function planFor(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
+  const req: PlanRequest = { attempts: [] }
+  return { ...planForSwaps(ctx, cfg, rb, entry, index, req), attempts: req.attempts }
+}
+
+/**
+ * How one planner run was asked for: `swaps` marks the free-pins plan made for lane swaps. Its pins aren't
+ * free (stage 1 swaps the lanes into their order), so with "checked" the planner validates the tree through
+ * stage 1 as it does with fixed pins; "unchecked" is the last resort, so the route fails with stage 1's reason.
+ */
+interface PlanRequest {
+  swaps?: "checked" | "unchecked"
+  attempts: PlanAttempt[]
+}
+
+/** Run one planner and log it: what was tried, and how it ended (a refusal's code, then rethrown). */
+function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" | "guides"; maxUncoupled?: number }, run: () => TreePlan): TreePlan {
+  const pins = typeof cfg.tree === "object" ? cfg.tree.pins : undefined
+  const a: PlanAttempt = { planner: what.planner, ...(pins === "free" ? { pins } : {}), ...(req.swaps ? { swaps: req.swaps } : {}), ...(what.maxUncoupled !== undefined ? { maxUncoupled: what.maxUncoupled } : {}), result: "ok" }
   try {
-    return planForPins(ctx, cfg, rb, entry, index)
+    const plan = run()
+    req.attempts.push(a)
+    return plan
+  } catch (e) {
+    if (e instanceof GuidedLanesError) req.attempts.push({ ...a, result: e.code })
+    throw e
+  }
+}
+
+function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, req: PlanRequest): TreePlan {
+  try {
+    return planForPins(ctx, cfg, rb, entry, index, req)
   } catch (e) {
     // Pins no tree delivers in order: with lane swaps on, plan the cheapest tree as if the pins were free;
     // stage 1 then swaps the lanes into the pins' order (or says there is no room: SWAP_NO_ROOM).
     const pins = typeof cfg.tree === "object" ? cfg.tree.pins : undefined
     const swappable = cfg.swaps !== "off" && rb.kind === "bus" && !rb.layers && !rb.guards && rb.rules.layerCount >= 2
     if (!(e instanceof GuidedLanesError && e.code === "LANE_ORDER_MISMATCH") || !swappable || pins === "free") throw e
-    const free = (checked: boolean) =>
-      planForPins(ctx, { ...cfg, tree: { ...(typeof cfg.tree === "object" ? cfg.tree : {}), pins: "free", ...(checked ? { [SWAP_PLAN]: true } : {}) } as TreeOptions }, rb, entry, index)
+    const free = (swaps: "checked" | "unchecked") =>
+      planForPins(ctx, { ...cfg, tree: { ...(typeof cfg.tree === "object" ? cfg.tree : {}), pins: "free" } }, rb, entry, index, { ...req, swaps })
     try {
-      return free(true)
+      return free("checked")
     } catch (e2) {
       // No tree stage 1 accepts: hand it the cheapest one unchecked, so the route fails with stage 1's own
       // reason (SWAP_NO_ROOM, say) rather than TREE_NO_ROUTE.
       if (!(e2 instanceof GuidedLanesError && e2.code === "TREE_NO_ROUTE")) throw e2
-      return free(false)
+      return free("unchecked")
     }
   }
 }
 
-function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number): TreePlan {
+function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, req: PlanRequest): TreePlan {
   const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
-  if (cfg.vias === "auto" || (explicit && explicit !== "guides")) return planForWith(ctx, cfg, rb, entry, index, explicit ?? "search")
-  const guides = (c: BundleConfig, r: ResolvedBundle): TreePlan => ({ ...planForWith(ctx, c, r, entry, index, "guides"), maxUncoupledUsed: r.maxUncoupled })
+  const swapPlan = req.swaps === "checked"
+  if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
+    const planner = explicit ?? "search"
+    return attempt(req, cfg, { planner }, () => planForWith(ctx, cfg, rb, entry, index, planner, swapPlan))
+  }
+  const guides = (c: BundleConfig, r: ResolvedBundle): TreePlan =>
+    attempt(req, c, { planner: "guides", maxUncoupled: r.maxUncoupled }, () => ({ ...planForWith(ctx, c, r, entry, index, "guides", swapPlan), maxUncoupledUsed: r.maxUncoupled }))
   const miss = (e: unknown) => e instanceof GuidedLanesError && (e.code === "TREE_NO_ROUTE" || e.code === "LANE_ORDER_MISMATCH")
   try {
     return guides(cfg, rb)
@@ -368,7 +396,7 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
           }
     // Same-net joins are the guides planner's: a power net never falls back to a search tree that would drop them.
     if (explicit || (typeof cfg.tree === "object" && cfg.tree.mergeNets)) throw e
-    return planForWith(ctx, cfg, rb, entry, index, "search")
+    return attempt(req, cfg, { planner: "search" }, () => planForWith(ctx, cfg, rb, entry, index, "search", swapPlan))
   }
 }
 
@@ -391,7 +419,7 @@ function detourMemo(srj: SimpleRouteJsonInput, key: string, solve: () => number 
 /** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
 let diagnosing = false
 
-function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides"): TreePlan {
+function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides", swapPlan = false): TreePlan {
   const { srj } = ctx
   if (entry !== "taps") fail("CONFIG_INVALID", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
@@ -549,7 +577,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         // Always with the tree's own order on the end pads, so free and fixed pins refine the same
         // tree; whether the pins are wired for it is the final routing's check.
         const free = { freeEnds: { order: t.order, slots } }
-        accepted = routeBundle({ ...ctx, srj: withTaps(srj, netPoints()) }, { ...cfg, tree: undefined, path: t.path, branches: t.branches, tapPoints: t.tapPoints, approach: t.approach, ...free } as BundleConfig, index)
+        accepted = routeBundle({ ...ctx, srj: withTaps(srj, netPoints()) }, { ...stageConfig(cfg, t), ...free } as BundleConfig, index)
         return undefined
       } catch (err) {
         if (!(err instanceof GuidedLanesError)) throw err
@@ -596,7 +624,8 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     if (!merged.size) return result
     const points = netPoints()
     const joins = accepted ? joinExtras(ctx, rb, accepted.copper, merged, w, lmin) : {}
-    return { ...result, joins: Object.keys(joins).length ? joins : undefined, ...({ netPoints: points } as object) } as TreePlan
+    const planned: StagePlan = { ...result, joins: Object.keys(joins).length ? joins : undefined, netPoints: points }
+    return planned
   }
   try {
     const problem: Parameters<typeof planTree>[0] = {
@@ -632,9 +661,10 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       })(),
       // With free pins stage 1 would refuse the order (the pins aren't wired for it yet): no check. A plan
       // for lane swaps is checked: stage 1 routes it with the real pins and swaps the lanes into their order.
-      validate: opts.pins === "free" && !(opts as { [SWAP_PLAN]?: boolean })[SWAP_PLAN] ? undefined : (t) => {
+      validate: opts.pins === "free" && !swapPlan ? undefined : (t) => {
         try {
-          routeBundle(ctx, { ...cfg, tree: undefined, ...viaCfg(t.vias), path: t.path, branches: t.branches, tapPoints: t.tapPoints }, index)
+          // Checked without the plan's approach bends (the bundle's own, none), as it always has been.
+          routeBundle(ctx, { ...stageConfig(cfg, t), approach: cfg.approach }, index)
           return undefined
         } catch (err) {
           if (!(err instanceof GuidedLanesError)) throw err
@@ -1050,15 +1080,15 @@ export interface RouteContext {
  * same-net joins become the bundle's, and the bundle is routed as drawn. `tweak` may change the bundle config
  * stage 1 gets (the pipeline's tune step).
  */
-export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, index: number, tweak: (c: BundleConfig) => BundleConfig = (c) => c): RoutedBundle {
+export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: StagePlan, index: number, tweak: (c: BundleConfig) => BundleConfig = (c) => c): RoutedBundle {
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const joins = plan.joins ?? {}
   const joinSegs = Object.entries(joins).flatMap(([name, lines]) => lines.map((l) => ({ name, l })))
   const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
-  const inner = routeBundle({ ...ctx, srj: withTaps(srj, (plan as TreePlan & { netPoints?: Record<string, SrjPoint[]> }).netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}), tree: undefined, ...viaCfg(plan.vias), path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, approach: plan.approach }), index)
+  const inner = routeBundle({ ...ctx, srj: withTaps(srj, plan.netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak(stageConfig({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}) }, plan)), index)
   const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed } } }
+  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed, ...(plan.attempts ? { attempts: plan.attempts } : {}) } } }
 }
 
 /**

@@ -69,6 +69,8 @@ describe("lane swaps (the default)", () => {
     expect(cj.filter((e) => e.type === "pcb_autorouting_error")).toEqual([])
     expect(report.bundles[0].swaps.length).toBeGreaterThan(0)
     expect(cj.filter((e) => e.type === "pcb_trace").length).toBe(8)
+    // The report says how the plan came about: the guides planner's tree, routed with its lanes swapped.
+    expect(report.bundles[0].tree.attempts).toEqual([{ planner: "guides", maxUncoupled: 12, result: "ok" }])
   }, 30_000)
 })
 

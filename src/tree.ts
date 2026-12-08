@@ -1,7 +1,7 @@
 import { count, seedTimed, stage, timing } from "./perf"
 import { type Pt, type RectShape, dist, pointSegDist, removeCollinear, segSegDist, segShapeDist } from "./geometry"
 import { locateTap, nodeOrders, treeParents } from "./order"
-import type { GuidedPt } from "./types"
+import type { GuidedPt, PlanAttempt } from "./types"
 
 /**
  * Stage 2: find the tree of paths a tap bundle follows.
@@ -177,6 +177,8 @@ export interface TreePlan {
    * `order`; with free pins, wiring `order[i]` to the pad `slots[i]` is wired to gives this tree.
    */
   slots?: string[]
+  /** Each planner run, in order, that led to this plan (the report's `tree.attempts`). */
+  attempts?: PlanAttempt[]
 }
 
 export type TreeSeed = "farthest" | "nearest" | "guide" | number
