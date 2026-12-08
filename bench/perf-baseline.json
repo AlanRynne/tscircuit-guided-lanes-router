@@ -1,45 +1,46 @@
 {
- "measuredAt": "2026-12-08T00:12:56.031Z",
+ "measuredAt": "2026-12-08T01:19:47.617Z",
  "runs": 3,
  "bun": "1.4.4",
  "boards": [
   {
    "id": "STAGGER-AUTO",
-   "routerMs": 20904.8,
-   "renderMs": 21578.9,
+   "routerMs": 7618.1,
+   "renderMs": 8241.4,
    "stages": {
     "fit": 0.5,
-    "plan": 20797.5,
-    "stage1": 19.7,
-    "relax": 45.8,
-    "recheck": 28,
-    "negotiation": 8.4,
-    "checks": 0.5,
-    "other": 1.8
+    "plan": 7516.8,
+    "stage1": 21.6,
+    "relax": 38.1,
+    "recheck": 28.2,
+    "negotiation": 7.9,
+    "checks": 0.4,
+    "other": 1.7
    },
    "counts": {
-    "searches": 682,
-    "candidateChecks": 45880,
-    "searchesReplayed": 24,
-    "searchesFailed": 262,
-    "stage1Checks": 66,
-    "clearanceChecks": 22
+    "searches": 275,
+    "candidateChecks": 23698,
+    "searchesReplayed": 17,
+    "searchesFailed": 86,
+    "stage1Checks": 19,
+    "clearanceChecks": 22,
+    "seedsBounded": 2
    },
    "seeds": [
     {
+     "seed": "guide",
+     "ms": 6834.8,
+     "ok": true
+    },
+    {
      "seed": "farthest",
-     "ms": 9185.4,
+     "ms": 337,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 2246.7,
+     "ms": 345.1,
      "ok": false
-    },
-    {
-     "seed": "guide",
-     "ms": 9365.5,
-     "ok": true
     }
    ],
    "fingerprint": "7a816e927d0a",
@@ -47,41 +48,42 @@
   },
   {
    "id": "STAGGER-SQUARE",
-   "routerMs": 4437.7,
-   "renderMs": 5053.2,
+   "routerMs": 4092.3,
+   "renderMs": 4731.3,
    "stages": {
-    "fit": 0.4,
-    "plan": 4182.9,
-    "stage1": 29.9,
-    "relax": 205.1,
-    "recheck": 4.4,
-    "negotiation": 10.6,
+    "fit": 0.5,
+    "plan": 3851,
+    "stage1": 23.7,
+    "relax": 198.7,
+    "recheck": 4.5,
+    "negotiation": 9.3,
     "checks": 0.4,
-    "other": 1.7
+    "other": 1.8
    },
    "counts": {
-    "searches": 378,
+    "searches": 346,
     "candidateChecks": 11045,
-    "searchesReplayed": 69,
+    "searchesReplayed": 37,
     "searchesFailed": 78,
     "stage1Checks": 41,
-    "clearanceChecks": 42
+    "clearanceChecks": 42,
+    "pinOrderReplayed": 2
    },
    "seeds": [
     {
+     "seed": "guide",
+     "ms": 2445.3,
+     "ok": true
+    },
+    {
      "seed": "farthest",
-     "ms": 1577.4,
+     "ms": 953.1,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 537.1,
+     "ms": 452.6,
      "ok": false
-    },
-    {
-     "seed": "guide",
-     "ms": 2068.4,
-     "ok": true
     }
    ],
    "fingerprint": "c971a910677e",
@@ -89,17 +91,17 @@
   },
   {
    "id": "LA3",
-   "routerMs": 915.7,
-   "renderMs": 1069.1,
+   "routerMs": 916.7,
+   "renderMs": 1078.6,
    "stages": {
     "fit": 0.4,
-    "plan": 853.8,
-    "stage1": 10.4,
-    "relax": 40.8,
+    "plan": 855.1,
+    "stage1": 11.3,
+    "relax": 39.3,
     "recheck": 1.5,
-    "negotiation": 4.4,
-    "checks": 0.3,
-    "other": 1.8
+    "negotiation": 4.7,
+    "checks": 0.4,
+    "other": 1.6
    },
    "counts": {
     "searches": 93,
@@ -112,18 +114,18 @@
    },
    "seeds": [
     {
+     "seed": "guide",
+     "ms": 373.2,
+     "ok": true
+    },
+    {
      "seed": "farthest",
-     "ms": 455.8,
+     "ms": 352.3,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 191.6,
-     "ok": true
-    },
-    {
-     "seed": "guide",
-     "ms": 206.4,
+     "ms": 129.7,
      "ok": true
     }
    ],
@@ -132,41 +134,41 @@
   },
   {
    "id": "MATRIX-AUTO",
-   "routerMs": 1669.3,
-   "renderMs": 2577.9,
+   "routerMs": 1869,
+   "renderMs": 2684.7,
    "stages": {
     "fit": 0.4,
-    "plan": 1612.2,
+    "plan": 1815.7,
     "stage1": 10.6,
-    "relax": 22.2,
-    "recheck": 6.7,
-    "negotiation": 12.7,
+    "relax": 22.6,
+    "recheck": 6.8,
+    "negotiation": 8.3,
     "checks": 0.4,
-    "other": 1.6
+    "other": 1.7
    },
    "counts": {
     "searches": 101,
     "candidateChecks": 9757,
-    "searchesReplayed": 21,
     "searchesFailed": 16,
+    "searchesReplayed": 21,
     "stage1Checks": 2,
     "clearanceChecks": 5
    },
    "seeds": [
     {
+     "seed": "guide",
+     "ms": 613.3,
+     "ok": false
+    },
+    {
      "seed": "farthest",
-     "ms": 961.5,
+     "ms": 1037.7,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 158.4,
+     "ms": 164.7,
      "ok": true
-    },
-    {
-     "seed": "guide",
-     "ms": 492.3,
-     "ok": false
     }
    ],
    "fingerprint": "3d2adbcfc9e9",
@@ -174,40 +176,41 @@
   },
   {
    "id": "DIRECT-AUTO",
-   "routerMs": 1428.3,
-   "renderMs": 2072.5,
+   "routerMs": 882.3,
+   "renderMs": 1523,
    "stages": {
     "fit": 0.4,
-    "plan": 1292.5,
-    "stage1": 23.2,
-    "relax": 43.5,
-    "recheck": 56.3,
-    "negotiation": 7.9,
+    "plan": 759.3,
+    "stage1": 25,
+    "relax": 36.7,
+    "recheck": 48.9,
+    "negotiation": 7.3,
     "checks": 0.4,
-    "other": 1.7
+    "other": 1.8
    },
    "counts": {
-    "searches": 332,
-    "candidateChecks": 443,
-    "searchesReplayed": 96,
-    "stage1Checks": 3,
-    "clearanceChecks": 8
+    "searches": 161,
+    "candidateChecks": 207,
+    "searchesReplayed": 32,
+    "stage1Checks": 1,
+    "clearanceChecks": 6,
+    "seedsBounded": 2
    },
    "seeds": [
     {
-     "seed": "farthest",
-     "ms": 568.6,
+     "seed": "guide",
+     "ms": 359.9,
      "ok": true
+    },
+    {
+     "seed": "farthest",
+     "ms": 314.5,
+     "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 487,
-     "ok": true
-    },
-    {
-     "seed": "guide",
-     "ms": 236.9,
-     "ok": true
+     "ms": 84.9,
+     "ok": false
     }
    ],
    "fingerprint": "fb61e137c7ff",
@@ -215,40 +218,41 @@
   },
   {
    "id": "DIRECT-AUTO-SUGGESTED",
-   "routerMs": 1399.3,
-   "renderMs": 2047.8,
+   "routerMs": 855.5,
+   "renderMs": 1483.3,
    "stages": {
-    "fit": 0.5,
-    "plan": 1279.5,
-    "stage1": 25.8,
-    "relax": 34.4,
-    "recheck": 47.5,
-    "negotiation": 7.1,
+    "fit": 0.4,
+    "plan": 734.8,
+    "stage1": 24.3,
+    "relax": 35.5,
+    "recheck": 48.6,
+    "negotiation": 7.3,
     "checks": 0.4,
-    "other": 1.6
+    "other": 1.7
    },
    "counts": {
-    "searches": 332,
-    "candidateChecks": 443,
-    "searchesReplayed": 96,
-    "stage1Checks": 3,
-    "clearanceChecks": 8
+    "searches": 161,
+    "candidateChecks": 207,
+    "searchesReplayed": 32,
+    "stage1Checks": 1,
+    "clearanceChecks": 6,
+    "seedsBounded": 2
    },
    "seeds": [
     {
-     "seed": "farthest",
-     "ms": 581.9,
+     "seed": "guide",
+     "ms": 348.5,
      "ok": true
+    },
+    {
+     "seed": "farthest",
+     "ms": 310.7,
+     "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 474,
-     "ok": true
-    },
-    {
-     "seed": "guide",
-     "ms": 223.6,
-     "ok": true
+     "ms": 75.7,
+     "ok": false
     }
    ],
    "fingerprint": "fb61e137c7ff",
@@ -256,16 +260,16 @@
   },
   {
    "id": "MEM32",
-   "routerMs": 478.4,
-   "renderMs": 895.5,
+   "routerMs": 447.2,
+   "renderMs": 789.5,
    "stages": {
-    "fit": 8.7,
-    "stage1": 183.8,
-    "relax": 19.5,
-    "tune": 238.9,
-    "negotiation": 16.1,
-    "checks": 0.8,
-    "other": 2.5
+    "fit": 7.7,
+    "stage1": 177.1,
+    "relax": 17.6,
+    "tune": 224.2,
+    "negotiation": 14.7,
+    "checks": 0.7,
+    "other": 2
    },
    "counts": {
     "clearanceChecks": 403,
@@ -277,15 +281,15 @@
   },
   {
    "id": "TZ1",
-   "routerMs": 527.2,
-   "renderMs": 813.9,
+   "routerMs": 535.4,
+   "renderMs": 796.3,
    "stages": {
-    "fit": 3.5,
-    "tune": 58.9,
-    "stage1": 279,
-    "relax": 5.4,
-    "recheck": 161.4,
-    "negotiation": 14.3,
+    "fit": 3.7,
+    "tune": 59.6,
+    "stage1": 284.8,
+    "relax": 5.3,
+    "recheck": 163.1,
+    "negotiation": 14.4,
     "checks": 0.4,
     "other": 1.7
    },
@@ -299,18 +303,18 @@
   },
   {
    "id": "MIXED-4L",
-   "routerMs": 1673.4,
-   "renderMs": 2866.5,
+   "routerMs": 1573.7,
+   "renderMs": 2645.1,
    "stages": {
-    "fit": 8.1,
-    "tune": 24.6,
-    "stage1": 104.4,
-    "relax": 9.2,
-    "recheck": 11,
-    "negotiation": 16,
-    "checks": 1.8,
-    "other": 6.2,
-    "handoff": 1483.8
+    "fit": 7.3,
+    "tune": 21.3,
+    "stage1": 96.6,
+    "relax": 8.7,
+    "recheck": 9.9,
+    "negotiation": 13.9,
+    "checks": 1.5,
+    "other": 5.4,
+    "handoff": 1402.6
    },
    "counts": {
     "clearanceChecks": 50,
@@ -322,14 +326,14 @@
   },
   {
    "id": "CROSS-2L",
-   "routerMs": 241.7,
-   "renderMs": 560,
+   "routerMs": 223.5,
+   "renderMs": 529.5,
    "stages": {
-    "fit": 19.4,
-    "stage1": 208.7,
-    "negotiation": 6.6,
+    "fit": 6.4,
+    "stage1": 206.3,
+    "negotiation": 6,
     "checks": 0.5,
-    "other": 2
+    "other": 1.8
    },
    "counts": {
     "clearanceChecks": 2
@@ -340,15 +344,15 @@
   },
   {
    "id": "USB-ETH-4L",
-   "routerMs": 67.1,
-   "renderMs": 204.1,
+   "routerMs": 65.3,
+   "renderMs": 199.6,
    "stages": {
-    "fit": 4.9,
-    "stage1": 23.7,
-    "relax": 16.4,
-    "negotiation": 6.3,
+    "fit": 10.9,
+    "stage1": 24,
+    "relax": 15.9,
+    "negotiation": 6.4,
     "checks": 0.4,
-    "other": 11.4
+    "other": 3.4
    },
    "counts": {
     "clearanceChecks": 3
@@ -359,14 +363,14 @@
   },
   {
    "id": "FANOUT-QFN",
-   "routerMs": 82.7,
-   "renderMs": 462.2,
+   "routerMs": 82.9,
+   "renderMs": 456.6,
    "stages": {
-    "fit": 3.1,
+    "fit": 3.2,
     "stage1": 72.1,
     "negotiation": 3,
     "checks": 0.4,
-    "other": 1.7
+    "other": 1.6
    },
    "counts": {
     "clearanceChecks": 1
@@ -377,14 +381,14 @@
   },
   {
    "id": "MATRIX",
-   "routerMs": 87.7,
-   "renderMs": 910.3,
+   "routerMs": 85.6,
+   "renderMs": 920.2,
    "stages": {
-    "fit": 7.8,
-    "stage1": 46.6,
-    "relax": 14.8,
-    "recheck": 6.1,
-    "negotiation": 7.8,
+    "fit": 7.2,
+    "stage1": 45.8,
+    "relax": 15.1,
+    "recheck": 5.7,
+    "negotiation": 7.4,
     "checks": 0.4,
     "other": 1.7
    },

@@ -146,6 +146,12 @@ export interface TreeProblem {
   rounds: number
   /** Plan on several layers (see TreeLayers). Omit for the bundle's layer alone. */
   layers?: TreeLayers
+  /**
+   * The cost of the best plan another seed already found. A build whose tree costs more than
+   * BOUND_SLACK times this, as its lines go in or once it is built, gives up (PlanBounded): fitting it to
+   * the pins only adds cost, and the cheapest plan wins anyway.
+   */
+  bound?: number
 }
 
 export interface TreePlan {
@@ -182,6 +188,18 @@ export interface TreePlan {
 }
 
 export type TreeSeed = "farthest" | "nearest" | "guide" | number
+
+/** Fixed pins: the seeds tried, in order. The guide seed most often wins, so it goes first and sets the bound. */
+export const TREE_SEEDS_FIXED: TreeSeed[] = ["guide", "farthest", "nearest"]
+/**
+ * How far a seed's tree may cost more than the best plan before its build gives up. Pin fitting only adds
+ * cost, but rip-up rounds can take back more than a tenth (tests/planner-bound.test.ts: 70 → 60), so this
+ * may keep a dearer plan than a full run would; on the 111 fixtures every plan stays the same. 1.25 kept
+ * STAGGER-AUTO's losing seeds running (13 s instead of 8).
+ */
+export const BOUND_SLACK = 1.1
+/** Reroutes stage 1 may ask for before a tree counts as unfit, per line. 3 gave the same plans on every fixture; losing seeds spent seconds on the last third. */
+const VALIDATE_TRIES = 2
 
 /** The seeds a thorough plan tries, cheapest kept: farthest first, nearest first, nearest a guide first, two shuffles. */
 export const TREE_SEEDS: TreeSeed[] = ["farthest", "nearest", "guide", 1, 2]
@@ -224,6 +242,9 @@ export class TreePlanError extends Error {
     super(message)
   }
 }
+
+/** A seed's build cost more than `TreeProblem.bound`: another seed already has the cheaper plan. */
+export class PlanBounded extends TreePlanError {}
 
 /**
  * Headings: 0–3 run along the grid (east, north, west, south), 4–7 diagonally (NE, NW, SW, SE), only
@@ -375,7 +396,7 @@ function planTreeTimed(P: TreeProblem): TreePlan {
   try {
     return planTreeOnce(P)
   } catch (err) {
-    if (!(err instanceof TreePlanError) || err.kind !== "route") throw err
+    if (!(err instanceof TreePlanError) || err.kind !== "route" || err instanceof PlanBounded) throw err
     return planTreeOnce({ ...P, diagonal: false })
   }
 }
@@ -398,14 +419,18 @@ function planTreeOnce(P: TreeProblem): TreePlan {
  * grid, its clearance field and guide discounts, and the pads' sites. Planning from several seeds
  * reuses it (keyed by the problem's starts and checked against the rest).
  */
-const gridCache = new WeakMap<TreeStart[], { P: TreeProblem; grid: ReturnType<typeof buildGrid> }>()
+const gridCache = new WeakMap<TreeStart[], { P: TreeProblem; grid: ReturnType<typeof buildGrid> }[]>()
 const sameBoard = (a: TreeProblem, b: TreeProblem) =>
   (["starts", "end", "endDir", "tail", "obstacles", "copper", "guides", "width", "pitch", "clearance", "maxLeg", "exitBase", "bounds", "endZone", "step", "diagonal", "guideWeight", "layers"] as const).every((k) => a[k] === b[k])
 function gridFor(P: TreeProblem) {
-  const hit = gridCache.get(P.starts)
-  if (hit && sameBoard(hit.P, P)) return hit.grid
+  // Kept per variant: a seed that falls back to square runs mustn't evict the 45° grid (and with it the
+  // searches remembered on it) the next seed starts with.
+  let list = gridCache.get(P.starts)
+  if (!list) gridCache.set(P.starts, (list = []))
+  const hit = list.find((e) => sameBoard(e.P, P))
+  if (hit) return hit.grid
   const grid = buildGrid(P)
-  gridCache.set(P.starts, { P, grid })
+  list.push({ P, grid })
   return grid
 }
 
@@ -421,7 +446,7 @@ interface SearchResult {
   rejected: { order: number; tap: number; tree: number }
 }
 /** TreeProblem fields a single search never reads: problems that differ only in these share searches. */
-const BUILD_ONLY = new Set<string>(["seed", "nearestFirst", "thorough", "rounds", "branchRounds", "validate"])
+const BUILD_ONLY = new Set<string>(["bound", "seed", "nearestFirst", "thorough", "rounds", "branchRounds", "validate"])
 const searchMemos = new WeakMap<object, { P: TreeProblem; perChain: boolean; memo: Map<string, SearchResult> }[]>()
 function searchMemo(grid: object, P: TreeProblem, perChain: boolean) {
   let list = searchMemos.get(grid)
@@ -433,6 +458,24 @@ function searchMemo(grid: object, P: TreeProblem, perChain: boolean) {
   return hit.memo
 }
 const copyLine = (L: Line): Line => ({ ...L, leg: [...L.leg], nodes: [...L.nodes] })
+
+/** TreeProblem fields only the free build's order reads: the attempts in pin order don't. */
+const SEED_ONLY = new Set<string>(["bound", "seed", "nearestFirst"])
+const pinOrderFailures = new WeakMap<object, { P: TreeProblem; perChain: boolean; failed: Map<number, TreePlanError> }[]>()
+/**
+ * The attempts that place lines in pin order (and its reverse) never read the seed: every seed repeats
+ * them exactly (reset clears what an earlier attempt left; searches replay from the memo). One that
+ * failed fails again, with the same error, so later seeds rethrow it instead of running it again.
+ */
+function pinOrderMemo(grid: object, P: TreeProblem, perChain: boolean) {
+  let list = pinOrderFailures.get(grid)
+  if (!list) pinOrderFailures.set(grid, (list = []))
+  const same = (a: TreeProblem, b: TreeProblem) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => SEED_ONLY.has(k) || (a as any)[k] === (b as any)[k])
+  let hit = list.find((e) => e.perChain === perChain && same(e.P, P))
+  if (!hit) list.push((hit = { P, perChain, failed: new Map() }))
+  return hit.failed
+}
 
 /**
  * A TreeLayers' via rows and row-site checks, remembered across every plan made with it (each seed and attempt
@@ -1748,7 +1791,7 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       if (key === undefined) return
       const si = P.starts.findIndex((st) => st.key === key)
       const L = si >= 0 ? lines[si] : undefined
-      if (!L || tries > 3 * N) throw new TreePlanError(key, `stage 1 can't route line ${key} on any tree found`)
+      if (!L || tries > VALIDATE_TRIES * N) throw new TreePlanError(key, `stage 1 can't route line ${key} on any tree found`)
       if (L.join) refused[si]!.add(L.join)
       remove(L)
       budget += 2
@@ -1756,6 +1799,14 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
     }
   }
 
+  /** Give up on this seed once its tree costs more than another seed's plan (see `TreeProblem.bound`). Only free builds: a pin-order build is the same for every seed. */
+  const checkBound = () => {
+    if (P.bound === undefined || enforce) return
+    if (treeCost() > P.bound * BOUND_SLACK) {
+      count("seedsBounded")
+      throw new PlanBounded("tree", `costs more than ${BOUND_SLACK}× the best plan another seed found`)
+    }
+  }
   /** Route every line in this sequence, then rip up and reroute until the tree settles. */
   let rounds = 0
   const build = (sequence: number[]) => {
@@ -1764,6 +1815,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       if (!L) throw noRoute(si)
       add(L)
       settle([])
+      // A tree only grows dearer as lines go in.
+      checkBound()
     }
     for (rounds = 0; rounds < P.rounds; rounds++) {
       let changed = false
@@ -1862,17 +1915,26 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
   let freeTree: { lines: Line[]; rounds: number; order: string[] } | undefined
   let lastError: unknown
   let ok = false
-  for (const a of attempts) {
+  const pinOrderFailed = P.endOrder ? pinOrderMemo(grid, P, perChain) : undefined
+  for (const [ai, a] of attempts.entries()) {
     reset()
     enforce = a.enforce
     budget = 6 * N
     try {
+      const known = a.enforce ? pinOrderFailed?.get(ai) : undefined
+      if (known) {
+        count("pinOrderReplayed")
+        throw known
+      }
       if (a.reuse && freeTree) {
         for (const L of freeTree.lines) add(L)
         rounds = freeTree.rounds
       } else {
         build(a.sequence)
-        if (!a.enforce) freeTree = { lines: lines.filter((L): L is Line => !!L), rounds, order: evaluate().order }
+        if (!a.enforce) {
+          freeTree = { lines: lines.filter((L): L is Line => !!L), rounds, order: evaluate().order }
+          checkBound()
+        }
       }
       budget = a.repair
       enforce = !!P.endOrder
@@ -1882,6 +1944,8 @@ function planTreeWith(P: TreeProblem, perChain: boolean): TreePlan {
       break
     } catch (err) {
       if (!(err instanceof TreePlanError)) throw err
+      if (a.enforce) pinOrderFailed?.set(ai, err)
+      if (err instanceof PlanBounded) throw err
       // Keep the most telling error: a line with no place beats running out of reroutes.
       if (!lastError || !err.message.startsWith("ran out")) lastError = err
       // Only order trouble is worth another attempt; a pad that can't reach the tree can't anyway.
