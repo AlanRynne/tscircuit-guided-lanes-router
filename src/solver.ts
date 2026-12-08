@@ -1,3 +1,4 @@
+import { stage } from "./perf"
 import type { Stackup } from "./stackup"
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
@@ -109,7 +110,7 @@ export class GuidedLanesSolver extends BaseSolver {
       // Fail fast, before any bundle is routed: every bundle must fit its drawn guide.
       if (this.checkFit)
         this.bundles.forEach((b, i) => {
-          const fit = checkFit(this.srj, b, i)
+          const fit = stage("fit", () => checkFit(this.srj, b, i))
           this.fits[i] = fit
           if (fit.misfits.length) throw fitError(this.srj, b, i, fit)
         })
@@ -122,8 +123,10 @@ export class GuidedLanesSolver extends BaseSolver {
     if (this.negotiate && this.next === 0 && this.bundles.length) return this.negotiateAll()
     if (this.next >= this.bundles.length) {
       try {
-        this.checkLengthMatch()
-        this.checkSignalIntegrity()
+        stage("checks", () => {
+          this.checkLengthMatch()
+          this.checkSignalIntegrity()
+        })
       } catch (err) {
         return this.abort(err instanceof Error ? err : new Error(String(err)))
       }
@@ -154,6 +157,10 @@ export class GuidedLanesSolver extends BaseSolver {
    * reported.
    */
   private negotiateAll() {
+    stage("negotiation", () => this.negotiateAllTimed())
+  }
+
+  private negotiateAllTimed() {
     try {
       const res = negotiate({ srj: this.srj, bundles: this.bundles, route: (cfg, i, copper) => this.routeOne(cfg, i, copper) })
       this.routed = res.routed

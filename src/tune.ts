@@ -11,6 +11,7 @@
  *
  * Pure geometry: no tscircuit types, so the pipeline (route, relax, tune, recheck) can run it on its own.
  */
+import { count, stage } from "./perf"
 import { add, dir, dist, mul, perpLeft, polylineLength, type Pt } from "./geometry"
 
 /** One end of a lane: its stub as built, and longer variants (a longer straight exit) the meanders may use. */
@@ -192,6 +193,10 @@ function candidates(end: TuneEnd, gain: number, maxUncoupled: number, g: { c: nu
  * on one end, the other, or half on each, whichever the caller accepts first with the lowest meanders.
  */
 export function tuneStubs(input: TuneInput): TuneResult {
+  return stage("tune", () => tuneStubsTimed(input))
+}
+
+function tuneStubsTimed(input: TuneInput): TuneResult {
   const { lanes, minSegment: lmin } = input
   const m = input.measure
   const unit = m?.unit ?? "mm"
@@ -243,6 +248,7 @@ export function tuneStubs(input: TuneInput): TuneResult {
               if (!ok(L)) continue
               const next = state.map((x, k) => (k === i ? { start: s.pts, end: e.pts } : x))
               checks++
+              count("tuneChecks")
               if (!input.accept(next)) continue
               state[i] = next[i]!
               added[i] = laneLength(lane, s.pts, e.pts) - laneLength(lane, lane.start.variants[0]!, lane.end.variants[0]!)

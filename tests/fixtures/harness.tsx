@@ -26,6 +26,8 @@ export async function renderWithLanes(
   let report: GuidedLanesReport | undefined
   let srj: SimpleRouteJsonInput | undefined
   const c = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  c.schematicDisabled = true
   const lanes = guidedLanes({ ...options, ...(withCircuit ? { circuit: c } : {}), bundles, onReport: (r) => (report = r) })
   const algorithmFn = (s: any) => ((srj = s), lanes(s))
   const phase = <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />

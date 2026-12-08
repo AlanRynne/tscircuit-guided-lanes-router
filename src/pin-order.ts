@@ -46,7 +46,7 @@ export async function suggestPinOrder(
   }
 
   const { RootCircuit } = (await import(/* @vite-ignore */ CORE)) as {
-    RootCircuit: new () => { add(el: ReactElement): void; renderUntilSettled(): Promise<void>; getCircuitJson(): unknown[] }
+    RootCircuit: new () => { schematicDisabled: boolean; add(el: ReactElement): void; renderUntilSettled(): Promise<void>; getCircuitJson(): unknown[] }
   }
   const g = globalThis as { [CAPTURE]?: CaptureHook }
   const before = g[CAPTURE]
@@ -54,6 +54,8 @@ export async function suggestPinOrder(
   let cj: any[]
   try {
     const circuit = new RootCircuit()
+    // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+    circuit.schematicDisabled = true
     circuit.add(board)
     await circuit.renderUntilSettled()
     cj = circuit.getCircuitJson() as any[]

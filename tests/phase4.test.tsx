@@ -17,6 +17,8 @@ setDefaultTimeout(60_000)
 async function render(board: (phase: ReactElement, lanes?: GuidedLanesAlgorithm) => ReactElement, bundles: BundleConfig[]) {
   let report: GuidedLanesReport | undefined
   const c = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  c.schematicDisabled = true
   const lanes = guidedLanes({ bundles, circuit: c, onReport: (r) => (report = r) })
   c.add(board(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />, lanes))
   await c.renderUntilSettled()

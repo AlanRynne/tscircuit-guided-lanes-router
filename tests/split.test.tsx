@@ -142,6 +142,8 @@ describe("split bundles: config, injection, stackup", () => {
     let srj: SimpleRouteJsonInput | undefined
     const lanes = guidedLanes({ bundles })
     const c = new RootCircuit()
+    // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+    c.schematicDisabled = true
     const board = splitBoard()(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={async (s: any) => ((srj = s), lanes(s))} />)
     c.add(layers ? { ...board, props: { ...board.props, layers } } : board)
     await c.renderUntilSettled()

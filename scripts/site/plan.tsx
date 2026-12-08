@@ -29,6 +29,8 @@ const phases = P.phases((i, b) => {
   )
 })
 const c = new RootCircuit()
+// The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+c.schematicDisabled = true
 c.add(P.board(phases))
 await c.renderUntilSettled()
 const cj = c.getCircuitJson() as any[]

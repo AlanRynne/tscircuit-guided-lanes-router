@@ -20,3 +20,17 @@ jobs:
       - run: bun run build
       # The quick suite; the slow tests (SLOW=1) run in the nightly workflow.
       - run: bun run test
+  # The perf bench (scripts/perf/perf.ts): fails when a board's output changes, a board starts failing, or a work
+  # counter rises against bench/perf-baseline.json. Time is shown in the job summary, not gated: runners differ
+  # from the machine that wrote the baseline. A speed PR that changes routes on purpose updates the baseline.
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # The Bun that measured bench/perf-baseline.json ("bun" there): another may round floats differently.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run perf --compare --runs 1

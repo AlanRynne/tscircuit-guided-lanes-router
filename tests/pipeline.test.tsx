@@ -211,6 +211,8 @@ async function capture(f: (typeof allFixtures)[number]) {
     return lanes(s)
   }
   const c = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  c.schematicDisabled = true
   c.add(f.board(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={algorithmFn} />, lanes))
   await c.renderUntilSettled()
   return { srj: srj!, declarations: lanes[DECLARATIONS], circuit: c }
@@ -270,6 +272,8 @@ describe("relaxed routes pass tscircuit's DRC", () => {
       // A fixture's own relax: false (kept for its drawn shape) is overridden here.
       const lanes = guidedLanes({ bundles: f.bundles.map((b) => ({ ...b, relax: true })), onReport: (r) => (report = r) })
       const c = new RootCircuit()
+      // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+      c.schematicDisabled = true
       c.add(f.board(<autoroutingphase name="lanes" phaseIndex={1} algorithmFn={lanes} />, lanes))
       await c.renderUntilSettled()
       const cj = c.getCircuitJson() as any[]

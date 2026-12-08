@@ -22,6 +22,8 @@ const rows: Record<string, any>[] = []
 for (const [label, phase] of variants) {
   const t0 = performance.now()
   const c = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  c.schematicDisabled = true
   c.add(f.board(phase, label === "guided-lanes" ? lanes : undefined))
   let crashed = ""
   await c.renderUntilSettled().catch((e: any) => (crashed = String(e?.message ?? e)))

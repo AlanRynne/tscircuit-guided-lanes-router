@@ -1,3 +1,4 @@
+import { count } from "./perf"
 import { joinNet, type JoinGoal, type JoinWorld } from "./joins"
 import {
   type Pt,
@@ -32,7 +33,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { parseLength } from "./units"
-import { LayerIndex, obstacleIndex, segBox, traceIndex, type TraceSeg } from "./spatial"
+import { LayerIndex, obstacleIndex, segBox, traceIndex, type Box, type TraceSeg } from "./spatial"
 import { edgeClearance, outlineBox } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
 import { along, laneLayers, locateTap, nodeOrders, splitChains, treeParents } from "./order"
@@ -1901,7 +1902,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
 
   // Full lane polylines, their copper and the checks on them, for the lanes as built (and, when tuning, as tuned).
   type Built = (typeof built)[number]
-  const assemble = (bs: Built[]) => {
+  /** `focus`: check clearance only for copper of these lanes (the rest is known clear: see the tuner's accept). */
+  const assemble = (bs: Built[], focus?: Set<string>) => {
     // Raw (stub and lane pieces kept apart, for copper roles) and cleaned (for output).
     const rawPts = bs.map((x) => [...x.sStub.pts, ...x.core.slice(1, -1), ...x.eStub.pts.slice().reverse()])
     // A via is a vertex of its own: the run to it and the run from it are on different layers.
@@ -1969,7 +1971,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     })
 
     // Step 8: clearance.
-    checkClearance(ctx, rb, copper, ordered, !!free)
+    checkClearance(ctx, rb, copper, ordered, !!free, focus)
     return { lanesPts, copper, extraTraces }
   }
   /**
@@ -2133,6 +2135,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     const sigBuilt = built.filter((_, li) => isSig[li])
     const sigLead = lead.map((l, li) => l + viaLead[li]!).filter((_, li) => isSig[li])
     const lanesIn: TuneLane[] = sigBuilt.map((x, i) => ({ name: x.name, start: tuneEnd(x, "start"), end: tuneEnd(x, "end"), inner: x.core.slice(1, -1), ...(sigLead[i] ? { lead: sigLead[i] } : {}) }))
+    /** The stubs of the last lanes known clear: stage 1's, then each candidate the tuner accepts. */
+    let cleanStubs = built.map((x) => ({ start: x.sStub.pts, end: x.eStub.pts }))
     const expand = (stubs: { start: Pt[]; end: Pt[] }[]) => {
       let k = 0
       return built.map((x, li) => (isSig[li] ? stubs[k++]! : { start: x.sStub.pts, end: x.eStub.pts }))
@@ -2181,10 +2185,15 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
           }
         : rules),
       accept: (stubs) => {
-        const bs = withStubs(expand(stubs))
+        const full = expand(stubs)
+        const bs = withStubs(full)
         if (!bs) return false
+        // The tuner changes one lane per candidate, and the last accepted lanes are clear (stage 1's were checked
+        // above): only copper of lanes whose stubs changed since then can break clearance.
+        const changed = new Set(bs.filter((x, li) => full[li]!.start !== cleanStubs[li]!.start || full[li]!.end !== cleanStubs[li]!.end).map((x) => x.name))
         try {
-          assemble(bs)
+          assemble(bs, changed)
+          cleanStubs = full
           return true
         } catch (err) {
           if (err instanceof GuidedLanesError) return false
@@ -2875,14 +2884,20 @@ const toTrace = (id: string, connection: string, pts: Pt[], width: number, layer
  * thrown with the rest in `also`, as SEGMENT_TOO_SHORT does. Candidates come from spatial indexes
  * (src/spatial.ts); each is then measured exactly as before.
  */
-function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false) {
-  const found = clearanceViolations(ctx, rb, copper, lanes, freeEnds)
+function checkClearance(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false, focus?: Set<string>) {
+  const found = clearanceViolations(ctx, rb, copper, lanes, freeEnds, focus)
   if (found.length) throw Object.assign(found[0]!, { also: found })
 }
 
 /** Every clearance violation of a bundle's copper (see checkClearance), first first; empty when it's clear. */
-export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false): GuidedLanesError[] {
+export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, copper: CopperSeg[], lanes: LanePlan[], freeEnds = false, focus?: Set<string>): GuidedLanesError[] {
   const { srj } = ctx
+  count("clearanceChecks")
+  /**
+   * With `focus`, only copper of those connections is checked (alone, and in pairs with any other): the caller
+   * knows the rest was clear before and hasn't moved.
+   */
+  const checked = (c: CopperSeg) => !focus || focus.has(c.connection)
   const endPorts = new Set(lanes.flatMap((l) => l.endPads.map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const ownPadPorts = new Set(lanes.flatMap((l) => [...l.startPads, ...l.endPads].map((x) => x.point.pcb_port_id ?? x.point.pointId)))
   const holeClear = rb.rules.traceToHole
@@ -2899,6 +2914,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   // The board edge: copper keeps the board's edge clearance inside its outline, as the DRC measures it.
   const { outline, boardEdge } = rb.rules
   for (const c of copper) {
+    if (!checked(c)) continue
     const d = edgeClearance(c.a, c.b, c.width, outline)
     if (d < boardEdge - 1e-6)
       flag("OBSTACLE_COLLISION", d < 0 ? `copper leaves the board near ${fmt(c.a)}` : `copper comes within ${d.toFixed(3)} mm of the board edge; needs ${boardEdge} mm`, where(c))
@@ -2909,6 +2925,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   const needMax = Math.max(holeClear, rb.rules.viaToPad, rb.clearance)
   const padHits: { i: number; k: number; report: () => void }[] = []
   copper.forEach((c, k) => {
+    if (!checked(c)) return
     for (const i of obstacles.querySegment(c.layer, c.a, c.b, needMax + c.width / 2 + 1e-6)) {
       const o = srj.obstacles[i]!
       const need = o.isNonPlatedHole ? holeClear : c.role === "via" ? rb.rules.viaToPad : rb.clearance
@@ -2950,6 +2967,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   for (const o of traces.items) spacingMax = Math.max(spacingMax, spacingOf(o.width))
   const otherHits: { i: number; k: number; report: () => void }[] = []
   copper.forEach((c, k) => {
+    if (!checked(c)) return
     // Items are boxed with their own half-width, so the margin covers this segment's side only.
     const reach = Math.max(needOther + c.width / 2, spacingMax) + 1e-6
     const cand = [
@@ -2976,39 +2994,62 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   const own = new LayerIndex(copper, (c) => [c.layer], (c) => segBox(c.a, c.b, c.width / 2))
   const ownHits: { i: number; k: number; report: () => void }[] = []
   const ownReach = Math.max(rb.clearance, inner, rb.rules.viaToVia, rb.rules.viaToTrace, rb.rules.viaHoleToViaHole) + 1e-6
-  // Wide enough for the fold-back test too, which measures from this segment's edge to the other's centre line.
-  copper.forEach((c, i) => {
-    for (const k of own.querySegment(c.layer, c.a, c.b, ownReach + c.width)) {
-      if (k <= i) continue
-      const o = copper[k]!
-      if (c.layer !== o.layer) continue
-      if (c.connection === o.connection) {
-        if (c.role === "extra" || o.role === "extra" || c.role === "via" || o.role === "via" || c.s0 === undefined || o.s0 === undefined) continue
-        // Only segments far apart along the lane can fold onto each other; near ones are a jog.
-        const [first, second] = c.s0 < o.s0 ? [c, o] : [o, c]
-        if (second.s0! - (first.s0! + dist(first.a, first.b)) < 4 * (c.width + rb.clearance)) continue
-        const gap = segSegDist(c.a, c.b, o.a, o.b) - c.width
-        if (gap < rb.clearance - 1e-6)
-          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `lane ${c.connection} comes within ${Math.max(0, gap).toFixed(3)} mm of itself; the path folds back too tightly`, where(c)) })
-        continue
-      }
-      const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
-      // A via of this bundle (a fanout exit's layer change) keeps the via rules from the other lanes.
-      const need = c.role === "via" && o.role === "via" ? rb.rules.viaToVia - 1e-6 : c.role === "via" || o.role === "via" ? Math.min(inner, rb.rules.viaToTrace - 1e-6) : inner
-      if (gap < need)
-        ownHits.push({ i, k, report: () => flag(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c)) })
-      else if (c.viaRow || o.viaRow) {
-        // A via row's vias keep the board's via rules from the row's other vias and lanes.
-        const both = c.role === "via" && o.role === "via"
-        const need = both ? rb.rules.viaToVia : rb.rules.viaToTrace
-        const holes = both ? dist(c.a, o.a) - rb.viaHoleDiameter : Infinity
-        if (gap < need - 1e-6)
-          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts ${c.connection} and ${o.connection} ${Math.max(0, gap).toFixed(3)} mm apart; needs ${need} mm`, where(c)) })
-        else if (holes < rb.rules.viaHoleToViaHole - 1e-6)
-          ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts the holes of ${c.connection} and ${o.connection} ${holes.toFixed(3)} mm apart; needs ${rb.rules.viaHoleToViaHole} mm`, where(c)) })
-      }
+  /** One pair of this bundle's segments (i < k) the walk below visits. */
+  const pair = (i: number, k: number) => {
+    const c = copper[i]!
+    const o = copper[k]!
+    if (c.layer !== o.layer || !(checked(c) || checked(o))) return
+    if (c.connection === o.connection) {
+      if (c.role === "extra" || o.role === "extra" || c.role === "via" || o.role === "via" || c.s0 === undefined || o.s0 === undefined) return
+      // Only segments far apart along the lane can fold onto each other; near ones are a jog.
+      const [first, second] = c.s0 < o.s0 ? [c, o] : [o, c]
+      if (second.s0! - (first.s0! + dist(first.a, first.b)) < 4 * (c.width + rb.clearance)) return
+      const gap = segSegDist(c.a, c.b, o.a, o.b) - c.width
+      if (gap < rb.clearance - 1e-6)
+        ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `lane ${c.connection} comes within ${Math.max(0, gap).toFixed(3)} mm of itself; the path folds back too tightly`, where(c)) })
+      return
     }
-  })
+    const gap = segSegDist(c.a, c.b, o.a, o.b) - (c.width + o.width) / 2
+    // A via of this bundle (a fanout exit's layer change) keeps the via rules from the other lanes.
+    const need = c.role === "via" && o.role === "via" ? rb.rules.viaToVia - 1e-6 : c.role === "via" || o.role === "via" ? Math.min(inner, rb.rules.viaToTrace - 1e-6) : inner
+    if (gap < need)
+      ownHits.push({ i, k, report: () => flag(c.role === "lane" && o.role === "lane" ? "OBSTACLE_COLLISION" : "ENTRY_PITCH_TOO_SMALL", `lanes ${c.connection} and ${o.connection} come within ${Math.max(0, gap).toFixed(3)} mm`, where(c)) })
+    else if (c.viaRow || o.viaRow) {
+      // A via row's vias keep the board's via rules from the row's other vias and lanes.
+      const both = c.role === "via" && o.role === "via"
+      const need = both ? rb.rules.viaToVia : rb.rules.viaToTrace
+      const holes = both ? dist(c.a, o.a) - rb.viaHoleDiameter : Infinity
+      if (gap < need - 1e-6)
+        ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts ${c.connection} and ${o.connection} ${Math.max(0, gap).toFixed(3)} mm apart; needs ${need} mm`, where(c)) })
+      else if (holes < rb.rules.viaHoleToViaHole - 1e-6)
+        ownHits.push({ i, k, report: () => flag("OBSTACLE_COLLISION", `the via row puts the holes of ${c.connection} and ${o.connection} ${holes.toFixed(3)} mm apart; needs ${rb.rules.viaHoleToViaHole} mm`, where(c)) })
+    }
+  }
+  // Wide enough for the fold-back test too, which measures from this segment's edge to the other's centre line.
+  if (!focus)
+    copper.forEach((c, i) => {
+      for (const k of own.querySegment(c.layer, c.a, c.b, ownReach + c.width)) if (k > i) pair(i, k)
+    })
+  else {
+    // Only pairs with a segment in focus: query from those (wide enough for either side's reach), then keep
+    // exactly the pairs the full walk visits (the higher one's box meets the lower one's query box).
+    const maxW = Math.max(0, ...copper.map((c) => c.width))
+    const meets = (x: Box, y: Box) => !(x.maxX < y.minX || x.minX > y.maxX || x.maxY < y.minY || x.minY > y.maxY)
+    const visit: [number, number][] = []
+    copper.forEach((f, j) => {
+      if (!checked(f)) return
+      for (const k of own.querySegment(f.layer, f.a, f.b, ownReach + maxW + f.width + 1e-6)) {
+        // Both in focus: taken from the lower one.
+        if (k === j || (k < j && checked(copper[k]!))) continue
+        const [i, h] = j < k ? [j, k] : [k, j]
+        const lo = copper[i]!
+        const hi = copper[h]!
+        if (meets(segBox(lo.a, lo.b, ownReach + lo.width), segBox(hi.a, hi.b, hi.width / 2))) visit.push([i, h])
+      }
+    })
+    visit.sort((x, y) => x[0] - y[0] || x[1] - y[1])
+    for (const [i, h] of visit) pair(i, h)
+  }
   inOrder(ownHits)
   return out
 }

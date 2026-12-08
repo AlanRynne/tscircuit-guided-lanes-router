@@ -31,6 +31,8 @@ const keypad = (order: string[], extra: Partial<GuidedLanesConfig> = {}, bundle:
 
 async function render(el: (circuit: RootCircuit) => any) {
   const circuit = new RootCircuit()
+  // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+  circuit.schematicDisabled = true
   circuit.add(el(circuit))
   await circuit.renderUntilSettled()
   const cj = circuit.getCircuitJson() as any[]
@@ -58,6 +60,8 @@ describe("lane swaps (the default)", () => {
   test("the same plain wiring routes: the planner plans the cheapest tree and the lanes swap into the header's order", async () => {
     let report: any
     const circuit = new RootCircuit()
+    // The schematic has no effect on the PCB and is most of the render on some boards (CROSS-2L: 26 of 27 s).
+    circuit.schematicDisabled = true
     const board = keypad(PLAIN, { onReport: (r) => (report = r) })
     circuit.add(board)
     await circuit.renderUntilSettled()

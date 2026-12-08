@@ -1,4 +1,5 @@
 import { GuidedLanesSolver, phaseOptions } from "./solver"
+import { withTiming } from "./perf"
 import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
@@ -112,8 +113,11 @@ export function solveGuidedLanes(
   const farRows = expandFarRows(srj, declared)
   const routedSrj = farRows.srj
   const bundles = farRows.bundles
-  const solver = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
-  solver.solve()
+  const { result: solver, timing } = withTiming(config.timing, () => {
+    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
+    s.solve()
+    return s
+  })
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
     if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
@@ -126,7 +130,13 @@ export function solveGuidedLanes(
   const handed = report.unguided
   if (handed?.connections.length && autorouter) {
     try {
+      const t0 = performance.now()
       const rest = autorouter(handOffInput(srj, handed.connections, traces))
+      if (timing) {
+        const ms = Math.round((performance.now() - t0) * 10) / 10
+        timing.stages.handoff = ms
+        timing.totalMs = Math.round((timing.totalMs + ms) * 10) / 10
+      }
       traces = [...traces, ...rest]
       const routed = new Set(rest.map((t) => t.connection_name))
       handed.routed = handed.connections.filter((n) => routed.has(n) || [...routed].some((r) => r?.startsWith(`${n}_`)))
@@ -136,6 +146,7 @@ export function solveGuidedLanes(
       if (config.circuit) handed.error = nameTraces(handed.error, circuitJsonOf(config.circuit))
     }
   }
+  if (timing) report.timing = timing
   config.onReport?.(report)
   return { traces, report, solver }
 }

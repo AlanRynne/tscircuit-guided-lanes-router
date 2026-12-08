@@ -1,3 +1,4 @@
+import { stage } from "./perf"
 import { type Pt, add, dist, mul, norm, perpLeft, pointSegDist, segSegDist } from "./geometry"
 
 /**
@@ -214,6 +215,10 @@ export interface SwapBlock {
 
 /** Lay out every section of a swap block, one after another along `dir`. */
 export function placeSwapBlock(input: SwapBlockInput): SwapBlock {
+  return stage("swaps", () => placeSwapBlockTimed(input))
+}
+
+function placeSwapBlockTimed(input: SwapBlockInput): SwapBlock {
   const sections = input.sections ?? planSwapSections(input.target)
   const u = norm(input.dir)
   const nrm = perpLeft(u)
@@ -451,6 +456,10 @@ export function cutAcross(core: Pt[], P: Pt, u: Pt, len: number, margin: number)
  *   slot 0 ──╯   ╰── slot 1
  */
 export function placePairCross(input: SwapBlockInput): SwapBlock {
+  return stage("swaps", () => placePairCrossTimed(input))
+}
+
+function placePairCrossTimed(input: SwapBlockInput): SwapBlock {
   if (input.target.length !== 2 || input.target[0] !== 1 || input.target[1] !== 0) throw new Error("placePairCross: target must be [1, 0]")
   const u = norm(input.dir)
   const nrm = perpLeft(u)
