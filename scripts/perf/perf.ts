@@ -171,11 +171,15 @@ if (import.meta.main) {
       console.error("no bench/perf-baseline.json: run bun run perf --baseline first")
       process.exit(1)
     }
-    const base = new Map((JSON.parse(readFileSync(BASELINE, "utf8")).boards as PerfRow[]).map((b) => [b.id, b]))
+    const baseline = JSON.parse(readFileSync(BASELINE, "utf8"))
+    const base = new Map((baseline.boards as PerfRow[]).map((b) => [b.id, b]))
+    // Another Bun can round floats differently: a changed fingerprint then can't tell a route change from that.
+    const sameBun = baseline.bun === Bun.version
+    if (!sameBun) console.warn(`\nwarning: the baseline was measured on Bun ${baseline.bun}, this is ${Bun.version}: output changes are reported, not failed`)
     const md = table(rows, base)
     console.log("\n" + md)
     if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `## Perf bench\n\n${md}\n`, { flag: "a" })
-    const found = regressions(rows, base, { timeGate: flag("--time-gate"), ratio: opt("--ratio", 1.5), minMs: opt("--min-ms", 200), expectRouteChange: flag("--expect-route-change") })
+    const found = regressions(rows, base, { timeGate: flag("--time-gate"), ratio: opt("--ratio", 1.5), minMs: opt("--min-ms", 200), expectRouteChange: flag("--expect-route-change") || !sameBun })
     if (found.length) {
       console.error("\nRegressions:\n" + found.map((f) => `- ${f}`).join("\n"))
       process.exit(1)

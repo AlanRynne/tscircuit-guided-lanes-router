@@ -28,6 +28,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # The Bun that measured bench/perf-baseline.json ("bun" there): another may round floats differently.
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run perf --compare --runs 1

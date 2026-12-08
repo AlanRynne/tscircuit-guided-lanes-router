@@ -58,11 +58,15 @@ const t0 = performance.now()
 await c.renderUntilSettled()
 const renderMs = performance.now() - t0
 const cj = c.getCircuitJson() as any[]
-const bytes = JSON.stringify({
-  traces: cj.filter((e) => e.type === "pcb_trace"),
-  errors: cj.filter((e) => String(e.type).endsWith("_error")).map((e) => e.message),
-  reports: reports.map(({ timing: _, ...r }) => r),
-})
+// Numbers to 1e-6 (a nanometre): the last bits of a float can differ between Bun versions with the same routes.
+const bytes = JSON.stringify(
+  {
+    traces: cj.filter((e) => e.type === "pcb_trace"),
+    errors: cj.filter((e) => String(e.type).endsWith("_error")).map((e) => e.message),
+    reports: reports.map(({ timing: _, ...r }) => r),
+  },
+  (_, v) => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 1e6) / 1e6 : v),
+)
 const fingerprint = createHash("sha1").update(bytes).digest("hex").slice(0, 12)
 
 // Sum the phases' timings (a mixer board has one phase per strip).
