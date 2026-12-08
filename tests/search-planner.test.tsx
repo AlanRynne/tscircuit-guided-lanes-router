@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { GuidedLanesError, planBundle, solveGuidedLanes, type BundleConfig } from "../src"
-import { TREE_SEEDS, seedOrder } from "../src/tree"
+import { TREE_SEEDS, TREE_SEEDS_FIXED, seedOrder } from "../src/tree"
 import { allFixtures } from "../examples/fixtures"
 import { checkPlan, renderBoard, type Spec } from "./helpers/plan"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
@@ -72,6 +72,8 @@ describe("starting orders", () => {
     expect(seedOrder({ ...P, seed: 1 })).toEqual(seedOrder({ ...P, seed: 1 }))
     expect([...seedOrder({ ...P, seed: 2 })].sort()).toEqual([0, 1, 2, 3])
     expect(TREE_SEEDS).toEqual(["farthest", "nearest", "guide", 1, 2])
+    // Fixed pins: the guide seed most often wins, so it goes first and bounds the others.
+    expect(TREE_SEEDS_FIXED).toEqual(["guide", "farthest", "nearest"])
   })
 
   test("a thorough plan is never dearer than the farthest-first plan alone", () => {

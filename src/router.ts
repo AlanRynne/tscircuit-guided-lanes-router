@@ -40,7 +40,7 @@ import { along, laneLayers, locateTap, nodeOrders, splitChains, treeParents } fr
 import { defaultViaRow, type ViaRowFn } from "./split"
 import { diagnoseNoRoute } from "./diagnose"
 import { crossingExits, exitViaPlace, fanoutLayerChanges, type ExitViaPlace } from "./fanout"
-import { TREE_SEEDS, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
+import { TREE_SEEDS, TREE_SEEDS_FIXED, planTree, TreePlanError, type TreeLayers, type TreePlan, type TreeStart } from "./tree"
 import { stageConfig, type StagePlan } from "./stage-plan"
 import { viaBarrelLength, type Stackup } from "./stackup"
 import { defaultDelayPerMm, laneDelay, parseTime, type DelayPerMmFn } from "./delay"
@@ -690,10 +690,11 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     const thorough = opts.thorough ?? true
     // With fixed pins every seed also has to be fitted to the pins, which costs far more than the plan
     // itself; the shuffles there rarely win, so only free pins (choosing the pins) try them.
-    const seeds = !thorough ? (["farthest"] as const) : problem.endOrder ? TREE_SEEDS.filter((x) => typeof x !== "number") : TREE_SEEDS
+    const seeds = !thorough ? (["farthest"] as const) : problem.endOrder ? TREE_SEEDS_FIXED : TREE_SEEDS
     for (const seed of seeds) {
       try {
-        const p = planTree({ ...problem, seed, thorough })
+        // Fixed pins: a later seed gives up once it costs clearly more than the plan in hand.
+        const p = planTree({ ...problem, seed, thorough, ...(problem.endOrder && plan ? { bound: plan.cost } : {}) })
         if (!plan || p.cost < plan.cost - 1e-6) plan = p
       } catch (err) {
         if (!(err instanceof TreePlanError)) throw err
