@@ -10,16 +10,22 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The quick suite in two shards on two runners; the slow tests (SLOW=1) run in the nightly workflow. Bun splits the
+  # files by their time in tests/timings.json (refresh it with `bun run test --update-timings` when the suite changes).
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run build
-      # The quick suite; the slow tests (SLOW=1) run in the nightly workflow.
-      - run: bun run test
+      - if: matrix.shard == 1
+        run: bun run typecheck
+      - if: matrix.shard == 1
+        run: bun run build
+      - run: bun run test --shard=${{ matrix.shard }}/2
   # The perf bench (scripts/perf/perf.ts): fails when a board's output changes, a board starts failing, or a work
   # counter rises against bench/perf-baseline.json. Time is shown in the job summary, not gated: runners differ
   # from the machine that wrote the baseline. A speed PR that changes routes on purpose updates the baseline.
