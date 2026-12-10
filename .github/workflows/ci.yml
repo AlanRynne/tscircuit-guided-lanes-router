@@ -34,3 +34,30 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run perf --compare --runs 1
+  # The site, built where a release will deploy it from: on every push to dev and on release PRs (dev -> main).
+  # pages.yml deploys this build when the release commit has the same tree, instead of building again. Building here
+  # also shows broken links and boards that stop rendering before a release.
+  site:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      # Each render is cached under its own input hash inside site/.cache, so the newest cache from any commit helps.
+      - uses: actions/cache@v4
+        with:
+          path: site/.cache
+          key: site-cache-${{ github.sha }}
+          restore-keys: site-cache-
+      - run: bun run site
+      # Named by the commit's tree: a release merge commit has dev's tree, and pages.yml looks it up by that name.
+      - id: tree
+        run: echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-${{ steps.tree.outputs.tree }}
+          path: site/dist
+          include-hidden-files: true
+          retention-days: 14

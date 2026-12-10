@@ -20,10 +20,12 @@ jobs:
       - run: bun run test:all
       # The plan's benchmark: every board against the default router. Fails if the Phase 1 gate regresses
       # (a fixture stops routing completely with DRC 0, or stops raising its named error).
-      - uses: actions/cache/restore@v4
+      # Scheduled runs belong to main, so the cache this saves is one the Pages deploy on main can restore: a release
+      # that pages.yml has to build itself starts warm.
+      - uses: actions/cache@v4
         with:
           path: site/.cache
-          key: site-cache-${{ github.sha }}
+          key: site-cache-${{ github.sha }}-nightly-${{ github.run_id }}
           restore-keys: site-cache-
       - run: bun run bench --gate 1
       - uses: actions/upload-artifact@v4

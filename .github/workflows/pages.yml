@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -22,17 +23,54 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
+      # CI builds the site on dev pushes and release PRs and names it by the commit's tree (ci.yml, job `site`). A
+      # release merge commit has dev's tree, so that build is this one: deploy it instead of rendering every board
+      # again. While a CI run for this tree is still building, wait for it (up to 15 min); otherwise build here.
+      - id: prebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tree=$(git rev-parse HEAD^{tree})
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          for i in $(seq 1 30); do
+            run=$(gh api "repos/$REPO/actions/artifacts?name=site-$tree&per_page=5" --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+            if [ -n "$run" ]; then
+              echo "CI run $run built this tree: deploying its site"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            building=""
+            for sha in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?per_page=20" --jq '.workflow_runs[] | select(.status != "completed") | .head_sha'); do
+              if [ "$(gh api "repos/$REPO/commits/$sha" --jq .commit.tree.sha)" = "$tree" ]; then building=$sha; fi
+            done
+            if [ -z "$building" ]; then break; fi
+            echo "CI is still building this tree ($building); waiting"
+            sleep 30
+          done
+          echo "No CI build of tree $tree: building the site here"
+      - if: steps.prebuilt.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: site-${{ steps.prebuilt.outputs.tree }}
+          run-id: ${{ steps.prebuilt.outputs.run }}
+          github-token: ${{ github.token }}
+          path: site/dist
+      - if: steps.prebuilt.outputs.run == ''
+        uses: oven-sh/setup-bun@v2
+      - if: steps.prebuilt.outputs.run == ''
+        run: bun install --frozen-lockfile
       # Renders every board (tscircuit's default router has a per-board timeout) and checks every link.
-      - uses: actions/cache@v4
+      - if: steps.prebuilt.outputs.run == ''
+        uses: actions/cache@v4
         with:
           path: site/.cache
           # Each render is cached under its own input hash inside site/.cache, so a cache from an earlier
           # commit is still useful: restore the newest one and only changed renders re-run.
           key: site-cache-${{ github.sha }}
           restore-keys: site-cache-
-      - run: bun run site
+      - if: steps.prebuilt.outputs.run == ''
+        run: bun run site
       - uses: actions/configure-pages@v5
         with:
           enablement: true
