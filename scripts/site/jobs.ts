@@ -19,8 +19,7 @@ export function pruneCache(): number {
 
 /**
  * Hash of everything a render depends on, so cached assets are reused only when nothing changed.
- * `withRouter: false` leaves out src/ and the guided-lanes measuring code: the boards themselves and
- * tscircuit's default router don't depend on them, so a router change doesn't re-run the default router.
+ * `withRouter: false` leaves out src/ and the guided-lanes measuring code: the bare board doesn't depend on them.
  */
 export function sourceHash(withRouter = true): string {
   const h = createHash("sha256")
@@ -34,10 +33,19 @@ export function sourceHash(withRouter = true): string {
     }
   }
   for (const d of [...(withRouter ? ["src"] : []), "examples", "mixer", "tests/fixtures"]) walk(join(ROOT, d))
-  for (const f of ["worker.tsx", ...(withRouter ? ["plan.tsx"] : []), "measure.ts", "extra.tsx"]) h.update(readFileSync(join(ROOT, "scripts/site", f)))
-  // The default router's traces are measured with our geometry helpers.
-  if (!withRouter) h.update(readFileSync(join(ROOT, "src/geometry.ts")))
+  for (const f of ["worker.tsx", ...(withRouter ? ["plan.tsx", "guided-report.ts"] : []), "measure.ts", "extra.tsx"]) h.update(readFileSync(join(ROOT, "scripts/site", f)))
   h.update(readFileSync(join(ROOT, "bun.lock")))
+  return h.digest("hex").slice(0, 12)
+}
+
+/**
+ * Code hash for tscircuit's default-router render. Its board comes in through the bare render's `boardHash`
+ * (the rendered board and what the lane phase was handed), so a new or edited fixture elsewhere doesn't re-run
+ * the default router on every board: only this code, the lockfile (tscircuit's version) and its own board count.
+ */
+export function defaultRouterHash(): string {
+  const h = createHash("sha256")
+  for (const f of ["scripts/site/worker.tsx", "scripts/site/measure.ts", "src/geometry.ts", "tests/fixtures/snapshot.ts", "bun.lock"]) h.update(f).update(readFileSync(join(ROOT, f)))
   return h.digest("hex").slice(0, 12)
 }
 
@@ -101,8 +109,14 @@ export async function runVariant(
   timeoutMs: number,
 ): Promise<RunResult> {
   mkdirSync(CACHE, { recursive: true })
-  // The lines file is the unrouted render's output; hash its content so the key follows the board.
-  const lines = linesFile && existsSync(linesFile) ? createHash("sha256").update(readFileSync(linesFile)).digest("hex") : ""
+  // The lines file is the bare render's output; the key follows the board it describes. Its time (`ms`) is left
+  // out, or every re-run of the bare render would re-run the renders after it. The default router's key takes only
+  // the board's hash: what else the bare render records (guides, bundles) is for the guided render.
+  let lines = ""
+  if (linesFile && existsSync(linesFile)) {
+    const { ms: _ms, ...u } = JSON.parse(readFileSync(linesFile, "utf8"))
+    lines = variant === "default" && u.boardHash ? u.boardHash : createHash("sha256").update(JSON.stringify(u)).digest("hex")
+  }
   const prefix = join(CACHE, `${e.key}-${variant}-${keyFor(global, [e.kind, e.id, variant, env, timeoutMs, lines])}`)
   used.add(stem(prefix))
   const read = (cached: boolean, wall: number): RunResult => {
