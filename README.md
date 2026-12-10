@@ -13,7 +13,7 @@ tscircuit's default router treats each net on its own. For a 32-line bus to one 
 | p1, one strip | 6 | 175 mm, 16 bends | routes |
 | p5, two strips | 12 | 414 mm, 38 bends | routes (3 trace-width warnings) |
 | p6, four strips | 24 | 1254 mm, 164 bends, ~3 s | routes in ~80 s |
-| p7, four strips and a key column | 32 | 32/32, 0 DRC, ~10 s | times out after 200 s |
+| p7, four strips and a key column | 32 | 32/32, 0 DRC, ~10 s | times out after 90 s |
 
 The default router is often *shorter* on easy boards; guided-lanes trades a little length for parallel, predictable, groupable lanes, and for boards the default router can't finish. Every board is compared side by side, with the reference tree, on the [site](https://alanrynne.github.io/tscircuit-guided-lanes-router/compare.html).
 

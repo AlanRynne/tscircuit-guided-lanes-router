@@ -35,8 +35,10 @@ export interface Entry {
   withDefault?: boolean
 }
 
-const FIXTURE_TIMEOUT = 150_000
-const MIXER_TIMEOUT = 200_000
+// tscircuit's default router: the slowest board that finishes takes about 60 s on a 4-core machine (p6, MIXED-4L),
+// so 90 s keeps every finishing board on a slower CI runner. Boards it never finishes (MEM32, TZ1, p7) stop sooner.
+const FIXTURE_TIMEOUT = 90_000
+const MIXER_TIMEOUT = 90_000
 
 const fixtureEntries = (group: string, list: { id: string; title: string; expect?: string }[]): Entry[] =>
   list.map((f) => ({

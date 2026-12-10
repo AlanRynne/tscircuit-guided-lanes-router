@@ -1,5 +1,5 @@
 import { allEntries, type Entry } from "./entries"
-import { log, planOrder, pruneCache, runVariant, sourceHash, type RunResult } from "./jobs"
+import { defaultRouterHash, log, planOrder, pruneCache, runVariant, sourceHash, type RunResult } from "./jobs"
 import { writeFileSync } from "node:fs"
 
 export interface Result {
@@ -19,8 +19,10 @@ export interface Result {
  */
 export async function collect(extra: Entry[] = []): Promise<Result[]> {
   const global = sourceHash()
-  /** For renders that don't run our router (the bare board, tscircuit's default router). */
+  /** For the bare board, which doesn't run our router. */
   const boards = sourceHash(false)
+  /** For tscircuit's default router: its code only; each board's own hash comes from the bare render. */
+  const defaultCode = defaultRouterHash()
   const order = [...allEntries, ...extra].sort((a, b) => +(b.kind === "mixer") - +(a.kind === "mixer"))
   const results = new Map<string, Result>()
   const one = async (e: Entry) => {
@@ -39,7 +41,7 @@ export async function collect(extra: Entry[] = []): Promise<Result[]> {
     ;[r.guided, r.default] = await Promise.all([
       runVariant(global, e, "guided", env, linesFile, 300_000),
       // Unlisted boards nobody compares skip tscircuit's default router, the slow render.
-      e.withDefault === false ? undefined : runVariant(boards, e, "default", env, linesFile, e.defaultTimeoutMs),
+      e.withDefault === false ? undefined : runVariant(defaultCode, e, "default", env, linesFile, e.defaultTimeoutMs),
     ])
     const g = r.guided.data
     const d = r.default?.data
