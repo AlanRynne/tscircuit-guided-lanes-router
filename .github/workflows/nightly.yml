@@ -4,9 +4,14 @@ on:
     - cron: "37 3 * * *"
   workflow_dispatch:
 jobs:
+  # Every test, the slow ones included (fuzz, the mixer board, the auto-planned keyboards), in two shards on two runners.
   test-all:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       # Scheduled runs always start on the default branch (main), but work lands on dev first:
       # test dev on schedule, and the chosen branch on a manual run.
@@ -15,11 +20,20 @@ jobs:
           ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      # Every test, the slow ones included (fuzz, the mixer board, the auto-planned keyboards).
-      - run: bun run test:all
-      # The plan's benchmark: every board against the default router. Fails if the Phase 1 gate regresses
-      # (a fixture stops routing completely with DRC 0, or stops raising its named error).
+      - if: matrix.shard == 1
+        run: bun run typecheck
+      - run: bun run test:all --shard=${{ matrix.shard }}/2
+  # The plan's benchmark: every board against the default router. Fails if the Phase 1 gate regresses
+  # (a fixture stops routing completely with DRC 0, or stops raising its named error).
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
       # Scheduled runs belong to main, so the cache this saves is one the Pages deploy on main can restore: a release
       # that pages.yml has to build itself starts warm.
       - uses: actions/cache@v4

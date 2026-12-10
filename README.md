@@ -170,7 +170,7 @@ mergeNets needs the guides planner: with it the planner never falls back to the 
 
 ## Locked routes and stable output
 
-**Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism.test.tsx` renders every fixture twice and compares the bytes).
+**Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism-*.test.tsx` render every fixture twice and compares the bytes).
 
 **Locking a route.** Every routed bundle's report carries `locked`, a plain JSON object holding its traces, its copper and the pads it was routed between. Pass it back as the bundle's `lock` (the object, or its JSON text) and the bundle is replayed unchanged: no planning, relaxing or tuning, the same traces byte for byte. Store it once you like a route, so later edits elsewhere on the board don't move it:
 
@@ -756,7 +756,7 @@ The router never returns a partial bundle. Each error names the bundle, where it
 ```bash
 bun install
 bun run test         # the quick suite, about 50 s on 4 cores (bun test --parallel): geometry, validation, planners, every spec fixture rendered in tscircuit with DRC
-bun run test:all     # all ~420 tests, about 4.5 minutes (SLOW=1 bun test): adds the fuzz runs, the mixer boards and the auto-planned keyboards
+bun run test:all     # every test, about 8 minutes on 4 cores (SLOW=1 bun test --parallel): adds the fuzz runs, the mixer boards and the auto-planned keyboards
 bun run typecheck
 bun run render       # renders every fixture to snapshots/*.svg and screenshots/fixtures/*.png
 bun scripts/plan-overlay.tsx DIRECT-AUTO out.png   # one fixture, with its guides, planned tree and tap points drawn on top
@@ -786,7 +786,7 @@ Gate 3 (Layers) adds the crossing-buses board [`examples/cross.tsx`](examples/cr
 
 Gate 4 (Signal integrity and coexistence) adds two boards, both on JLCPCB's 4-layer stackup (`fabricatorPreset`): [`examples/mem32.tsx`](examples/mem32.tsx) (`MEM32`), a 32-line data bus and its strobe pair in one 0.1 mm match group (`maxLengthSkew` with `lengthMatchTo`), routed top → inner1 → top along one guide; and [`examples/usb-eth.tsx`](examples/usb-eth.tsx) (`USB-ETH-4L`), USB 2.0 (90 Ω) and Ethernet (100 Ω) pairs, each length-matched, whose widths and gaps come from the stackup. `--gate 4` passes when both complete with DRC 0, every match group the router reports passes, and every lane with an impedance target has the width and gap the stackup gives for it. Both are in the table above and on the site, and `bun run bench` lists their match groups and impedance after the table. The impedance check solves each target under the board's own minimum trace width, as the router does: USB-ETH-4L's 100 Ω pairs would need 0.144 mm traces at gap = width, under JLCPCB's 0.15 mm, so they run at 0.15 mm with the 0.171 mm gap that gives 100 Ω. Gate 4 passed on 7 Dec 2026 (Phase 4 U).
 
-CI runs typecheck, build and the quick suite on every pull request and every push to `dev` or `main`; `test:all` runs nightly and on demand (`.github/workflows/nightly.yml`), and before a release. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
+CI runs typecheck, build and the quick suite (in two shards) on every pull request and every push to `dev` or `main`, and builds the site on pushes to `dev` and on release PRs; the Pages deploy reuses that build. `test:all` runs nightly in two shards and on demand (`.github/workflows/nightly.yml`), and before a release. Both suites start the slowest files first from `tests/timings.json`; refresh it with `bun run test --update-timings` after adding a slow test file. A slow test is marked with `slowTest` / `slowDescribe` from `tests/helpers/slow.ts`, which skip unless `SLOW=1`.
 
 `examples/fixtures.tsx` defines every fixture from the spec (G1–G10, E1–E10, D1–D6, I1–I3), plus the fanout boards F1–F5 and FANOUT-QFN (`examples/fanout.tsx`, checked in `tests/fanout.test.tsx`), FIT1 for the fit check, and the crossing-buses board CROSS-2L (`examples/cross.tsx`, checked in `tests/cross.test.tsx`); the Phase 4 gate boards MEM32 and USB-ETH-4L (`examples/mem32.tsx`, `examples/usb-eth.tsx`, checked in `tests/phase4.test.tsx`) are in `allFixtures` through `examples/phase4.tsx`. The showcase board MIXED-4L (`examples/showcase.tsx`, checked in `tests/showcase.test.tsx`) puts the Phase 4 features together on one realistic 4-layer board: a delay-matched QSPI bus from a QFN-64 `<fanout>` with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 lane with `mergeNets`, and SWD, crystal, VBUS and ground vias left to the default router (`unguided: "pass"`), DRC 0. Each also has its own `examples/<id>.circuit.tsx`. E8 needs a multi-pad connection that tscircuit doesn't currently produce, so it is tested on hand-built routing data in `tests/srj.test.ts`. Snapshots are rendered with `circuit-to-svg`, which produces the same PCB view as `tsci snapshot`.
 
