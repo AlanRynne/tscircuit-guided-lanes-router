@@ -106,5 +106,200 @@
     "y": -3.4
    }
   ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -15.4
+   },
+   {
+    "x": -10.5,
+    "y": 8.6
+   },
+   {
+    "x": -7.1,
+    "y": 12
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps"
+  },
+  "note": "PASSES: L-shaped tap guide along J1, trunk 4 mm off the pins."
+ },
+ "dataset-srj13__dataset-dist~example-30__B4": {
+  "path": [
+   {
+    "x": 46.5,
+    "y": -6.3
+   },
+   {
+    "x": 40,
+    "y": -6.3
+   },
+   {
+    "x": 32,
+    "y": 1.7
+   },
+   {
+    "x": 32,
+    "y": 7.5
+   },
+   {
+    "x": 28.2,
+    "y": 7.5,
+    "layer": "top"
+   },
+   {
+    "x": 24,
+    "y": 7.5
+   }
+  ],
+  "extra": {
+   "layer": "bottom"
+  },
+  "note": "FAILS: lanes must reverse (ratsnest crosses); swap block errors with placeSwapBlock: a section gaps never all held."
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T2": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -15.4
+   },
+   {
+    "x": -10.5,
+    "y": -3.4
+   },
+   {
+    "x": -3.5,
+    "y": -3.4
+   },
+   {
+    "x": -0.5,
+    "y": -0.4
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps",
+   "branches": [
+    [
+     {
+      "x": -7.0,
+      "y": 8.5
+     },
+     {
+      "x": -7.0,
+      "y": -3.4
+     }
+    ]
+   ]
+  },
+  "note": "FAILS: true T at the pins (Alan 16 Dec). The trunk corner bevel (~2.4 mm) leaves pins with no straight to tap; needs a T-end feature."
+ },
+ "dataset-srj13__dataset-dist~example-18__B3": {
+  "path": [
+   {
+    "x": 42.8,
+    "y": -24.8
+   },
+   {
+    "x": 38.4,
+    "y": -24.8,
+    "layer": "bottom"
+   },
+   {
+    "x": 36.4,
+    "y": -24.8
+   },
+   {
+    "x": 29,
+    "y": -17.4
+   },
+   {
+    "x": 29,
+    "y": 3
+   },
+   {
+    "x": 26,
+    "y": 6
+   },
+   {
+    "x": 22.6,
+    "y": 6,
+    "layer": "top"
+   },
+   {
+    "x": 21,
+    "y": 6
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm"
+  }
+ },
+ "dataset-srj13__dataset-dist~example-40__B4": {
+  "path": [
+   {
+    "x": 55.3,
+    "y": -15.7
+   },
+   {
+    "x": 55.3,
+    "y": 0.5
+   },
+   {
+    "x": 23.3,
+    "y": 0.5
+   },
+   {
+    "x": 21.3,
+    "y": 2.5
+   },
+   {
+    "x": 21.3,
+    "y": 3.6,
+    "layer": "top"
+   },
+   {
+    "x": 21.3,
+    "y": 7.6
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps"
+  }
  }
 }

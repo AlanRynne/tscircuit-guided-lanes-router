@@ -52,6 +52,26 @@ Can we run guided lanes on the benchmarks in [tscircuit/tscircuit-autorouter](ht
 
 The parts between the srj12 connectors have copper only on top. Each guide drops the bus to the bottom layer in one via row by the HDMI connector and runs it to J1's through-hole pins. Each guide took 2–3 tries, mostly for SEGMENT_TOO_SHORT: a fanned end needs a long last straight, and a via row needs straight on both sides.
 
+Round 2 (16 Dec):
+
+| Job | Guide | Ours | Default |
+|---|---|---|---|
+| srj12 sample010 `#T` | L-shaped tap guide along J1 (trunk 4 mm off the pins) | pass, 19 vias, 706 mm | pass, 22 vias, 588 mm |
+| srj12 sample010 `#T2` | true T at J1: two arms parallel to the pins | **refused**: TAP_OFF_PATH | — |
+| srj13 example-18 B3 | bottom layer, via rows at both ends, `pcbTraceSpacing: 0.5mm` to match the pad pitch | pass, 16 vias, 405 mm, 0.12 s | pass, 10 vias, 360 mm, 6.2 s |
+| srj13 example-40 B4 | tap guide along the THT column, bottom layer, via row before the SMD row | pass, 6 vias, 322 mm, 0.33 s | pass, 7 vias, 267 mm, 4.8 s |
+| srj13 example-30 B4 | lanes must reverse (the ratsnest crosses) | **refused**: `placeSwapBlock: a section's gaps never all held` | pass, 14 vias |
+
+Lessons from drawing them:
+
+- **T ends aren't possible yet.** The trunk's 90° corner is cut into 45° bevels about 2.4 mm long (the minimum for the innermost lane), and a branch can't end inside a bevel. Pins at 1.27 mm pitch near the junction then have no straight to tap. Alan wants this (16 Dec), so it needs a T-end feature: the trunk arrives square and splits into two arms at the path end, and the junction counts as a tap point.
+- **Taps need about 4 mm from pin to trunk.** At 2–3 mm a tap is too short for a square exit plus a 45° jog.
+- **A via row needs straight on both sides.** Keep it clear of the end's fan-out (about half the pad span, at 45°).
+- **Match the bus pitch to the pad pitch for direct ends.** Otherwise the inner lanes get 0.07 mm jogs (SEGMENT_TOO_SHORT). The guide must also be centred exactly on the pad group.
+- **Reversals inside a tap or bottom-layer bundle fail in the swap placer.** That looks like a bug.
+
+`scripts/try.sh <jobId> '<entry json>'` saves an entry to `guides/hand-guides.json` and routes it. `scripts/plot2.py` draws the obstacle map with a grid, which is what the guides were read from. A `note` field on an entry records why it fails.
+
 Pictures are in `screenshots/autorouter-bench/`.
 
 ## Files

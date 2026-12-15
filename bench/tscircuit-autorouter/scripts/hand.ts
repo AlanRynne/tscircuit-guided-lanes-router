@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "fs"
 import { solveGuidedLanes } from "/home/user/tscircuit-guided-lanes-router/src/index"
 import { evaluateRelaxedDrc } from "/tmp/ext/ar/lib/testing/evaluate-relaxed-drc"
 const [id] = process.argv.slice(2)
-const srj = JSON.parse(readFileSync(`/tmp/jobs/${id}.json`, "utf8"))
+const srj = JSON.parse(readFileSync(`/tmp/jobs/${id.split("#")[0]}.json`, "utf8"))
 const entry = JSON.parse(readFileSync(new URL("../guides/hand-guides.json", import.meta.url), "utf8"))[id]
 const bus = srj.buses[0].busId
 const t0 = performance.now()
