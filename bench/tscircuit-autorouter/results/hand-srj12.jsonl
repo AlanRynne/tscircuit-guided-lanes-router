@@ -1,0 +1,4 @@
+{"s":"007","ours":{"s":"007","ok":true,"routed":19,"drc":0,"drcFirst":[],"vias":19,"len":483.5,"ms":126},"def":{"vias":3,"len":465.7,"ms":2895,"drc":0}}
+{"s":"008","ours":{"s":"008","ok":true,"routed":19,"drc":0,"drcFirst":[],"vias":19,"len":749.4,"ms":147},"def":{"vias":36,"len":623.5,"ms":3833,"drc":0}}
+{"s":"009","ours":{"s":"009","ok":true,"routed":19,"drc":0,"drcFirst":[],"vias":19,"len":573.6,"ms":131},"def":{"vias":12,"len":457.7,"ms":4356,"drc":0}}
+{"s":"010","ours":{"s":"010","ok":true,"routed":19,"drc":0,"drcFirst":[],"vias":19,"len":717.1,"ms":148},"def":{"vias":22,"len":588.4,"ms":3796,"drc":0}}

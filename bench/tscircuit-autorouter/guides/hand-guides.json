@@ -1,0 +1,110 @@
+{
+ "dataset-srj12-bus-routing__circuits~sample007~sample007.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": 1.2
+   },
+   {
+    "x": 2.7,
+    "y": 1.2,
+    "layer": "bottom"
+   },
+   {
+    "x": -12.5,
+    "y": 1.2
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample008~sample008.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": -10
+   },
+   {
+    "x": 3.5,
+    "y": -10,
+    "layer": "bottom"
+   },
+   {
+    "x": 1.5,
+    "y": -10
+   },
+   {
+    "x": -1.5,
+    "y": -7
+   },
+   {
+    "x": -1.5,
+    "y": 4.2
+   },
+   {
+    "x": -4.5,
+    "y": 7.2
+   },
+   {
+    "x": -13.5,
+    "y": 7.2
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample009~sample009.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": 0
+   },
+   {
+    "x": 3.2,
+    "y": 0,
+    "layer": "bottom"
+   },
+   {
+    "x": 0.5,
+    "y": 0
+   },
+   {
+    "x": -3.9,
+    "y": -4.4
+   },
+   {
+    "x": -3.9,
+    "y": -16
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 7.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "bottom"
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": -0.5,
+    "y": -0.4
+   },
+   {
+    "x": -3.5,
+    "y": -3.4
+   },
+   {
+    "x": -13.5,
+    "y": -3.4
+   }
+  ]
+ }
+}
