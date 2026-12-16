@@ -301,5 +301,98 @@
    "layer": "bottom",
    "entry": "taps"
   }
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T3": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -5.3
+   },
+   {
+    "x": -3.5,
+    "y": -5.3
+   },
+   {
+    "x": -0.5,
+    "y": -2.3
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps",
+   "branches": [
+    [
+     {
+      "x": -10.5,
+      "y": 8.5
+     },
+     {
+      "x": -10.5,
+      "y": -5.3
+     }
+    ],
+    [
+     {
+      "x": -10.5,
+      "y": -15.4
+     },
+     {
+      "x": -10.5,
+      "y": -5.3
+     }
+    ]
+   ]
+  }
+ },
+ "dataset-srj13__dataset-dist~example-30__B4#R": {
+  "path": [
+   {
+    "x": 46.5,
+    "y": -6.3
+   },
+   {
+    "x": 40.2,
+    "y": -6.3
+   },
+   {
+    "x": 37,
+    "y": -3.1
+   },
+   {
+    "x": 37,
+    "y": 7.85
+   },
+   {
+    "x": 31,
+    "y": 7.85,
+    "layer": "top"
+   },
+   {
+    "x": 24,
+    "y": 7.85
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "pcbTraceSpacing": "0.5mm"
+  },
+  "note": "PASSES with the swap-block fix (branch claude/swap-livelock-fix): lanes reverse in a swap block on the clear vertical leg at x=37; 0.5 mm pitch, guide 0.35 mm off the pad centre to clear the 0402s."
  }
 }
