@@ -66,7 +66,7 @@ export function placeViaRows(input: ViaRowsInput): ViaRowsResult {
         const P = add(ch.at, mul(n, l.offset))
         return x.core.some((a, i) => i < x.core.length - 1 && pointSegDist(P, a, x.core[i + 1]!) < 1e-6 && dist(P, x.core[0]!) > 1e-6)
       })
-    if (!here.length) fail("SEGMENT_TOO_SHORT", rb, `no lane runs on the line at the layer change at ${fmt(ch.at)}; move it past the first tap`, at)
+    if (!here.length) fail("SEGMENT_TOO_SHORT", rb, `no lane runs on the line at the layer change at ${fmt(ch.at)}: the lanes join the line after it or have left it for their pads before it (taps, or the stubs at a direct end); move it along the path to where the lanes run`, at)
     const row = placeViaRow({
       at: ch.at,
       dir: u,

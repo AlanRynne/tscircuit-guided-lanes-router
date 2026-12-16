@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { groupSections, placeSwapBlock, planSwapSections, type SwapSection } from "../src/swap"
+import { solveGuidedLanes } from "../src"
+import { dist, pointSegDist, segSegDist } from "../src/geometry"
+import { renderBoard } from "./helpers/plan"
 
 const perms = (n: number): number[][] => (n === 0 ? [[]] : perms(n - 1).flatMap((p) => Array.from({ length: n }, (_, i) => [...p.slice(0, i), n - 1, ...p.slice(i)])))
 
@@ -76,5 +79,48 @@ describe("groupSections (guard lanes stay put)", () => {
     const secs = groupSections(target, fixed)
     expect(apply(secs, 7)).toEqual(target)
     expect(() => groupSections([2, 1, 0], [false, true, false])).toThrow()
+  })
+})
+
+describe("swap blocks on a pitch under the via-to-trace gap (srj18 sample002 B1 at 0.25 mm)", () => {
+  // A via sits on its lane's slot, so at 0.25 mm a neighbour always passes it 0.25 mm away, under the
+  // 0.3 mm via-to-trace gap: no timing works, and the layout used to spin until it gave up. The block now
+  // spreads its slots with 45° fans either side.
+  const opts = { at: { x: 0, y: 0 }, dir: { x: 1, y: 0 }, layer: "bottom", under: "top", width: 0.1, traceGap: 0.1, via: { pad: 0.3, hole: 0.2 }, clearance: { viaToVia: 0.1, holeToHole: 0.1, viaToTrace: 0.1 }, minSegment: 0.2 }
+  test("every order of 2 to 5 lanes lays out, ends in its slots, and keeps every gap", () => {
+    for (const N of [2, 3, 4, 5]) {
+      const slots = Array.from({ length: N }, (_, i) => -0.875 + i * 0.25)
+      for (const target of perms(N)) {
+        if (target.every((t, i) => t === i)) continue
+        const L = placeSwapBlock({ ...opts, slots, target }).lanes
+        L.forEach((l, i) => {
+          expect(l.pts[0]!.y).toBeCloseTo(slots[i]!, 6)
+          expect(l.pts[l.pts.length - 1]!.y).toBeCloseTo(slots[target[i]!]!, 6)
+          for (let k = 1; k < l.pts.length; k++) expect(dist(l.pts[k - 1]!, l.pts[k]!)).toBeGreaterThan(0.2 - 1e-9)
+        })
+        for (let i = 0; i < N; i++)
+          for (let k = 0; k < N; k++) {
+            if (i === k) continue
+            for (const v of L[i]!.vias) {
+              const V = L[i]!.pts[v]!
+              for (let s = 1; s < L[k]!.pts.length; s++) expect(pointSegDist(V, L[k]!.pts[s - 1]!, L[k]!.pts[s]!)).toBeGreaterThan(0.3 - 1e-7)
+              for (const v2 of L[k]!.vias) expect(dist(V, L[k]!.pts[v2]!)).toBeGreaterThan(0.4 - 1e-7)
+            }
+            if (k > i)
+              for (let a = 1; a < L[i]!.pts.length; a++)
+                for (let b = 1; b < L[k]!.pts.length; b++)
+                  if (L[i]!.layers[a - 1] === L[k]!.layers[b - 1]) expect(segSegDist(L[i]!.pts[a - 1]!, L[i]!.pts[a]!, L[k]!.pts[b - 1]!, L[k]!.pts[b]!)).toBeGreaterThan(0.2 - 1e-7)
+          }
+      }
+    }
+  })
+
+  test("a reversed 0.25 mm bus routes with the spread block instead of an internal error", () => {
+    const names = ["a", "b", "c", "d"]
+    const srj = renderBoard({ starts: names.map((name, i) => ({ name, at: [-30, (1.5 - i) * 1.27] as [number, number] })), endOrder: { BUS: [...names].reverse() } })
+    ;(srj as any).minViaDiameter = 0.3
+    srj.buses![0]!.traceWidth = 0.1
+    const { report } = solveGuidedLanes(srj, { bundles: [{ bus: "BUS", path: [{ x: -27, y: 0 }, { x: 27, y: 0 }], pcbTraceSpacing: "0.25mm", maxUncoupled: "30mm" }] })
+    expect(report.bundles[0]!.swaps!.length).toBe(1)
   })
 })

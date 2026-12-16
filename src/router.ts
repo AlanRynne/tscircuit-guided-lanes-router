@@ -238,7 +238,10 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
     }
   } else if (c > 0.99) {
     const A = add(Q, mul(u, exitLen))
-    pts = Math.abs(qLat) < 1e-4 ? [Q, A] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
+    // A pad a hair off the lane line (under 1e-4 mm, float noise in imported boards) exits straight; the exit
+    // still ends on the lane line, so the lane's core keeps its offset exactly (via rows, swaps and zones find
+    // their lanes there).
+    pts = Math.abs(qLat) < 1e-4 ? [Q, add(A, mul(n, -qLat))] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
   } else if (c > 0.7) {
     if (Math.abs(qLat) < 1e-4) pts = [Q]
     else if (eLat !== toward) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits diagonally away from its lane", at)
