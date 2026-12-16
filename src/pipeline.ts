@@ -105,10 +105,10 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
     if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
       throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
     planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed }))
-    cfg = { ...cfg, autoPath: false, path: planned.path }
+    cfg = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
   }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
-  const report = planned ? { ...routed.report, autoPath: { path: planned.path, step: planned.step, standoff: planned.standoff, expanded: planned.expanded } } : routed.report
+  const report = planned ? { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded } } : routed.report
   // Every route is stored in its report, ready to pass back as `lock`.
   return { ...routed, report: { ...report, locked: lockOf(ctx.srj, cfg, index, routed) } }
 }

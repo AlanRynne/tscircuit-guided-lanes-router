@@ -1,8 +1,10 @@
-import { type Pt, type RectShape, EPS, add, dist, dot, mul, norm, perpLeft, segShapeDist, sub } from "./geometry"
+import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, segSegDist, segShapeDist, sub } from "./geometry"
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
 import { padExitDirection } from "./router"
+import { GuidedLanesError } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
+import { copperLayers, placeViaRow } from "./viarow"
 import type { GuidedPt, SimpleRouteJsonInput } from "./types"
 
 /**
@@ -20,11 +22,16 @@ import type { GuidedPt, SimpleRouteJsonInput } from "./types"
  * - The cell path becomes a polyline: one vertex per turn, the last straight moved sideways onto the end pad
  *   group's centre line (the turn before it slides to absorb the offset).
  *
- * One layer: the bundle's. The result is an ordinary guide: stage 1 routes it and checks everything.
+ * - Layers: each has its own field (top-only parts don't block the bottom). A layer change is a via row (placeViaRow's
+ *   geometry) on a straight, clear on both layers at the row's width, costing `viaCost` per lane plus 2 mm.
+ *
+ * The result is an ordinary guide: stage 1 routes it and checks everything.
  */
 
 export interface AutoPathResult {
   path: GuidedPt[]
+  /** The layer the guide starts on (its first straight's). */
+  layer: string
   /** Lattice spacing (mm) and states expanded, for the report. */
   step: number
   expanded: number
@@ -35,6 +42,16 @@ export interface AutoPathResult {
 export interface AutoPathOptions {
   /** Extra distance (mm) added to each end's stand-off, start then end. */
   extraStandoff?: [number, number]
+  /** Lattice step (mm). Default a third of the corner length, within 0.2–0.5 mm, then half that if nothing fits. */
+  step?: number
+  /** Extra stand-off (mm) at both ends. */
+  standoff?: number
+  /** Layers the guide may run on. Default every copper layer (one, the bundle's, with `vias: false`). */
+  layers?: string[]
+  /** false: stay on the bundle's layer, no via rows. */
+  vias?: boolean
+  /** What one via costs, in mm of guide (default 0.5); a row also costs 2 mm. */
+  viaCost?: number
   /** Copper routed earlier in the phase (other bundles), kept clear of like earlier phases' traces. */
   copper?: { a: Pt; b: Pt; width: number; layer: string; connection: string; role?: string }[]
 }
@@ -66,8 +83,28 @@ const DIRS: Pt[] = [
 /** Snap a direction to the nearest of the eight octilinear ones; returns its index. */
 const octant = (d: Pt) => (((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 8) + 8) % 8)
 
-/** The obstacle-free corridor a straight guide would take, from pad group to pad group. */
+/** Lattice step for a bundle whose corners take `c0` of straight: a third of it, within 0.2–0.5 mm. */
+const defaultStep = (c0: number) => Math.min(0.5, Math.max(0.2, c0 / 3))
+
+/**
+ * Plan the guide (see the file comment). The search runs at the default lattice step, and once more at half
+ * of it when nothing fits: a finer lattice threads gaps a coarse one rounds shut.
+ */
 export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathOptions = {}): AutoPathResult {
+  if (opts.step !== undefined) return planOnce(srj, rb, opts)
+  try {
+    return planOnce(srj, rb, opts)
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError) || e.code !== "BUNDLE_DOES_NOT_FIT") throw e
+    const N = rb.connections.length
+    const c0 = defaultCornerLength(((N - 1) * rb.pitch) / 2, rb.width)
+    const fine = defaultStep(c0) / 2
+    if (fine < 0.1) throw e
+    return planOnce(srj, rb, { ...opts, step: fine })
+  }
+}
+
+function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathOptions): AutoPathResult {
   const N = rb.connections.length
   const w = rb.width
   const p = rb.pitch
@@ -77,82 +114,196 @@ export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, op
   const c0 = defaultCornerLength(dMax, w)
 
   const [A, B] = endGroups(srj, rb)
-  // Stand-off: room for the widest stub to run square, jog 45° onto its lane and keep a minimum segment.
-  const reach = (g: EndGroup) => Math.max(0, g.halfSpan - dMax) + 2 * lmin + c0 / 2
-  const extra = opts.extraStandoff ?? [0, 0]
-  const sA = reach(A) + extra[0]
-  const sB = reach(B) + extra[1]
-  const S = add(A.c, mul(A.n, A.front + sA))
-  const E = add(B.c, mul(B.n, B.front + sB))
-
   // Lattice: fine enough to thread gaps, coarse enough that a corner length is a few steps.
-  const h = Math.min(0.5, Math.max(0.2, c0 / 3))
+  const h = opts.step ?? defaultStep(c0)
   const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
+  const halfK = Math.ceil(K / 2)
 
-  const box = searchBox(rb, S, E, halfBundle)
-  const ix0 = Math.floor((box.minX - S.x) / h)
-  const iy0 = Math.floor((box.minY - S.y) / h)
-  const nx = Math.ceil((box.maxX - S.x) / h) - ix0 + 1
-  const ny = Math.ceil((box.maxY - S.y) / h) - iy0 + 1
-  if (nx < 2 || ny < 2 || nx * ny * 8 * (K + 1) > 6e7) fail("CONFIG_INVALID", rb, `path: "auto" can't lay a search grid over the board (${nx}×${ny} cells)`)
-  const at = (i: number, j: number): Pt => ({ x: S.x + (i + ix0) * h, y: S.y + (j + iy0) * h })
+  // Each end: the guide starts `standoff` in front of the pads and runs straight out for a lead, the length the
+  // outermost stub needs to reach its lane at 45° (pads wider than the bundle), before it may turn or change
+  // layer. It may start off the pads' centre line by up to `maxOffset`, which costs `offsetCost` per mm and
+  // lengthens the lead by as much.
+  const extra = opts.extraStandoff ?? [0, 0]
+  const standoff = (k: 0 | 1) => Math.max(0.5, 2 * lmin) + (opts.standoff ?? 0) + extra[k]
+  const lead = (g: EndGroup) => Math.max(0, g.halfSpan - dMax) + lmin
+  const maxOffset = (g: EndGroup) => Math.max(2, g.halfSpan)
+  const offsetCost = 1
+  const S0 = add(A.c, mul(A.n, A.front + standoff(0)))
+  const E0 = add(B.c, mul(B.n, B.front + standoff(1)))
 
-  // Clearance field: the room each lattice point has (mm beyond what the bundle needs), on the bundle's layer.
+  const box = searchBox(rb, S0, E0, halfBundle)
+  const ix0 = Math.floor((box.minX - S0.x) / h)
+  const iy0 = Math.floor((box.minY - S0.y) / h)
+  const nx = Math.ceil((box.maxX - S0.x) / h) - ix0 + 1
+  const ny = Math.ceil((box.maxY - S0.y) / h) - iy0 + 1
+  if (nx < 2 || ny < 2) fail("CONFIG_INVALID", rb, `path: "auto" can't lay a search grid over the board (${nx}×${ny} cells)`)
+  const at = (i: number, j: number): Pt => ({ x: S0.x + (i + ix0) * h, y: S0.y + (j + iy0) * h })
+  const cellOf = (q: Pt) => {
+    const i = Math.round((q.x - S0.x) / h) - ix0
+    const j = Math.round((q.y - S0.y) / h) - iy0
+    return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : j * nx + i
+  }
+
+  // Layers the search may use, and the via row a layer change takes (placeViaRow: the same geometry stage 1 lays).
+  const names = copperLayers(rb.rules.layerCount)
+  // Default: the outer layers (inner ones are often planes, and reaching them takes two rows from surface pads).
+  const layers = opts.layers ?? (opts.vias === false ? [rb.layer] : names.filter((l) => l === "top" || l === "bottom"))
+  const L = layers.length
+  const padOn = (pad: Pad, l: string) => pad.layers.includes(l) || pad.point.layer === l
+  const startLayers = layers.map((l, i) => (A.pads.every((q) => padOn(q, l)) ? i : -1)).filter((i) => i >= 0)
+  const endLayers = new Set(layers.map((l, i) => (B.pads.every((q) => padOn(q, l)) ? i : -1)).filter((i) => i >= 0))
+  if (!startLayers.length || !endLayers.size)
+    fail("LAYER_MISMATCH", rb, `path: "auto": the ${startLayers.length ? "far" : "start"} end's pads share no layer the planner may use (${layers.join(", ")})`)
+  const row =
+    L > 1
+      ? placeViaRow({
+          at: { x: 0, y: 0 },
+          dir: { x: 1, y: 0 },
+          lanes: rb.connections.map((c, i) => ({ name: c.name, offset: -dMax + i * p })),
+          pitch: p,
+          via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
+          clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
+          from: layers[0]!,
+          to: layers[1]!,
+          width: w,
+          minSegment: lmin,
+        })
+      : undefined
+  // The row's straight in lattice steps (with a minimum segment either side), and the extra width it needs.
+  const rowSteps = row ? Math.max(2, Math.ceil((row.length + 2 * lmin) / h)) : 0
+  const rowExtra = row ? Math.max(0, row.halfWidth - halfBundle) + Math.max(0, rb.rules.viaToTrace - rb.clearance) : 0
+  const viaCost = opts.viaCost ?? 0.5
+  const rowCost = N * viaCost + 2
+
+  // Clearance field per layer: the room each lattice point has (mm beyond what the bundle needs).
   const margin = 1
-  const room = clearanceField(srj, rb, { nx, ny, at, h }, halfBundle, margin, [A, B], [S, E], opts.copper ?? [])
+  const rooms = layers.map((l) => clearanceField(srj, rb, l, { nx, ny, at, h }, dMax, margin, [A, B], [S0, E0], opts.copper ?? []))
 
-  // A* over (cell, heading, steps since the last turn).
+  // The ends: per lateral offset, the guide's end point, its lead's far point (a lattice cell), and the cost.
+  interface End {
+    pt: Pt
+    cell: number
+    cost: number
+    lead: number
+  }
+  const endsOf = (g: EndGroup, P0: Pt, okLayers: number[]): Map<number, End>[] => {
+    const lat = perpLeft(g.n)
+    const M = Math.ceil(maxOffset(g) / h)
+    const byLayer = layers.map(() => new Map<number, End>())
+    for (let o = -M; o <= M; o++) {
+      const off = o * h
+      const len = lead(g) + Math.abs(off)
+      const far = add(add(P0, mul(lat, off)), mul(g.n, len))
+      const cell = cellOf(far)
+      if (cell < 0) continue
+      const q = at(cell % nx, Math.floor(cell / nx))
+      // The end point: back from the lattice cell along the pads' direction, by the lead.
+      const along = dot(sub(q, add(P0, mul(lat, off))), g.n)
+      const pt = sub(q, mul(g.n, along))
+      // The lead must be clear on its layer, all the way from the end point to the cell.
+      const steps = Math.ceil(along / (h / 2))
+      for (const l of okLayers) {
+        let clear = along > 0
+        for (let t = 0; t <= steps && clear; t++) {
+          const c2 = cellOf(add(pt, mul(g.n, (along * t) / steps)))
+          clear = c2 >= 0 && rooms[l]![octant(g.n) % 4]![c2]! >= 0
+        }
+        if (!clear) continue
+        const e = { pt, cell, cost: along + Math.abs(off) * offsetCost, lead: along }
+        const was = byLayer[l]!.get(cell)
+        if (!was || was.cost > e.cost) byLayer[l]!.set(cell, e)
+      }
+    }
+    return byLayer
+  }
+  const starts = endsOf(A, S0, startLayers)
+  const goals = endsOf(B, E0, [...endLayers])
+  if (!starts.some((m) => m.size) || !goals.some((m) => m.size))
+    fail("BUNDLE_DOES_NOT_FIT", rb, `path: "auto": no room for the bundle to leave the ${starts.some((m) => m.size) ? "far" : "start"} end's pads straight on any layer they are on`, "path")
+
+  // A* over (layer, cell, heading, steps since the last turn).
   const cells = nx * ny
   const KS = K + 1
-  const nState = cells * 8 * KS
+  const nState = L * cells * 8 * KS
+  if (nState > 8e7) fail("CONFIG_INVALID", rb, `path: "auto" can't search this board at a ${h} mm step (${nx}×${ny} cells on ${L} layers)`)
   const g = new Float32Array(nState).fill(Infinity)
   const from = new Int32Array(nState).fill(-1)
   const closed = new Uint8Array(nState)
-  const sI = -ix0
-  const sJ = -iy0
-  const start = sJ * nx + sI
-  const goalCell = (() => {
-    const i = Math.round((E.x - S.x) / h) - ix0
-    const j = Math.round((E.y - S.y) / h) - iy0
-    return { i, j }
-  })()
-  if (goalCell.i < 0 || goalCell.j < 0 || goalCell.i >= nx || goalCell.j >= ny) fail("CONFIG_INVALID", rb, 'path: "auto": the end lies outside the board')
-  const goal = goalCell.j * nx + goalCell.i
   const dA = octant(A.n)
   const dB = (octant(B.n) + 4) % 8
-  const halfK = Math.ceil(K / 2)
-  const sid = (c: number, d: number, k: number) => (c * 8 + d) * KS + k
-  const heap = new MinHeap()
+  const sid = (l: number, c: number, d: number, k: number) => ((l * cells + c) * 8 + d) * KS + k
+  const unpack = (s: number) => {
+    const k = s % KS
+    const d = Math.floor(s / KS) % 8
+    const lc = Math.floor(s / KS / 8)
+    return { k, d, c: lc % cells, l: Math.floor(lc / cells) }
+  }
+  // Heuristic: octile distance to the box around every goal cell.
+  let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity
+  for (const m of goals)
+    for (const c of m.keys()) {
+      gx0 = Math.min(gx0, c % nx)
+      gx1 = Math.max(gx1, c % nx)
+      gy0 = Math.min(gy0, Math.floor(c / nx))
+      gy1 = Math.max(gy1, Math.floor(c / nx))
+    }
   const H = (c: number) => {
-    const dx = Math.abs((c % nx) - goalCell.i)
-    const dy = Math.abs(Math.floor(c / nx) - goalCell.j)
+    const i = c % nx
+    const j = Math.floor(c / nx)
+    const dx = Math.max(0, gx0 - i, i - gx1)
+    const dy = Math.max(0, gy0 - j, j - gy1)
     return h * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy))
   }
+  const heap = new MinHeap()
   const k0 = Math.max(0, K - halfK)
-  const s0 = sid(start, dA, k0)
-  g[s0] = 0
-  heap.push(s0, H(start))
+  starts.forEach((m, l) => {
+    for (const [c, e] of m) {
+      // The lead is straight already: it counts towards the straight a first turn or via row needs.
+      const s0 = sid(l, c, dA, k0)
+      if (e.cost < g[s0]!) {
+        g[s0] = e.cost
+        heap.push(s0, e.cost + H(c))
+      }
+    }
+  })
   const turnCost = 0.5 * h + 0.2
   const nearCost = 0.6
+  // A layer neither end's pads are on costs a little more per mm, so the guide comes back once it is past what
+  // it went under.
+  const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : 0.15))
+  const relax = (s: number, ns: number, cost: number, nc: number) => {
+    const ng = g[s]! + cost
+    if (ng < g[ns]! - 1e-6) {
+      g[ns] = ng
+      from[ns] = s
+      heap.push(ns, ng + H(nc))
+    }
+  }
+  // A goal reached is pushed once more as a terminal (id -1 - s) with its end's cost added; the first terminal popped wins.
   let expanded = 0
   let found = -1
   while (heap.size) {
     const s = heap.pop()
+    if (s < 0) {
+      found = -1 - s
+      break
+    }
     if (closed[s]) continue
     closed[s] = 1
     expanded++
-    const k = s % KS
-    const d = Math.floor(s / KS) % 8
-    const c = Math.floor(s / KS / 8)
-    if (c === goal && d === dB && k >= halfK) {
-      found = s
-      break
+    const { k, d, c, l } = unpack(s)
+    if (d === dB) {
+      const e = goals[l]!.get(c)
+      if (e && k >= halfK) heap.push(-1 - s, g[s]! + e.cost)
     }
     const ci = c % nx
     const cj = Math.floor(c / nx)
     for (const turn of [0, -1, 1]) {
       if (turn && k < K) continue
       const nd = (d + turn + 8) % 8
+      const room = rooms[l]![nd % 4]!
+      // A turn: the cross-section at the corner, in the new heading, must be clear too.
+      if (turn && room[c]! < 0) continue
       const v = DIRS[nd]!
       const ni = ci + v.x
       const nj = cj + v.y
@@ -161,14 +312,27 @@ export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, op
       const r = room[nc]!
       if (r < 0) continue
       const step = nd % 2 ? h * Math.SQRT2 : h
-      const cost = step * (1 + nearCost * Math.max(0, 1 - r / margin)) + (turn ? turnCost : 0)
-      const nk = turn ? 1 : Math.min(K, k + 1)
-      const ns = sid(nc, nd, nk)
-      const ng = g[s]! + cost
-      if (ng < g[ns]! - 1e-6) {
-        g[ns] = ng
-        from[ns] = s
-        heap.push(ns, ng + H(nc))
+      relax(s, sid(l, nc, nd, turn ? 1 : Math.min(K, k + 1)), step * (1 + layerCost[l]! + nearCost * Math.max(0, 1 - r / margin)) + (turn ? turnCost : 0), nc)
+    }
+    // A layer change: a via row on a straight ahead. Its first half runs on this layer, its second on the new one,
+    // both at the row's width.
+    if (row && k >= halfK) {
+      const v = DIRS[d]!
+      const ei = ci + v.x * rowSteps
+      const ej = cj + v.y * rowSteps
+      if (ei < 0 || ej < 0 || ei >= nx || ej >= ny) continue
+      for (let l2 = 0; l2 < L; l2++) {
+        if (l2 === l) continue
+        let ok = true
+        for (let t = 1; t <= rowSteps && ok; t++) {
+          const q = (cj + v.y * t) * nx + ci + v.x * t
+          if (2 * t <= rowSteps + 1) ok = rooms[l]![d % 4]![q]! >= rowExtra
+          if (ok && 2 * t >= rowSteps - 1) ok = rooms[l2]![d % 4]![q]! >= rowExtra
+        }
+        if (!ok) continue
+        const nc = ej * nx + ei
+        const step = (d % 2 ? h * Math.SQRT2 : h) * rowSteps
+        relax(s, sid(l2, nc, d, k0), step + rowCost, nc)
       }
     }
   }
@@ -176,45 +340,59 @@ export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, op
     fail(
       "BUNDLE_DOES_NOT_FIT",
       rb,
-      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S)} to ${fmt(E)} on ${rb.layer}; draw a path, or route the bus on another layer`,
+      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
       "path",
     )
 
-  // Cells back to a polyline: one vertex per heading change.
-  const cellsOnPath: { c: number; d: number }[] = []
-  for (let s = found; s >= 0; s = from[s]!) cellsOnPath.push({ c: Math.floor(s / KS / 8), d: Math.floor(s / KS) % 8 })
-  cellsOnPath.reverse()
-  const pts: Pt[] = [S]
-  for (let i = 1; i < cellsOnPath.length; i++) {
-    const { c, d } = cellsOnPath[i]!
-    const next = cellsOnPath[i + 1]
-    if (!next || next.d !== d) pts.push(at(c % nx, Math.floor(c / nx)))
+  // States back to a polyline: the start's end point, one vertex per heading change, one in the middle of each
+  // via row naming its new layer, and the far end's end point.
+  const trail: { c: number; d: number; l: number }[] = []
+  for (let s = found; s >= 0; s = from[s]!) trail.push(unpack(s))
+  trail.reverse()
+  const first = trail[0]!
+  const lastT = trail[trail.length - 1]!
+  const startEnd = starts[first.l]!.get(first.c)!
+  const goalEnd = goals[lastT.l]!.get(lastT.c)!
+  const pts: GuidedPt[] = [startEnd.pt]
+  if (startEnd.lead > 1e-9) pts.push(at(first.c % nx, Math.floor(first.c / nx)))
+  for (let i = 1; i < trail.length; i++) {
+    const { c, d, l } = trail[i]!
+    const prev = trail[i - 1]!
+    if (l !== prev.l) {
+      const a = at(prev.c % nx, Math.floor(prev.c / nx))
+      const b = at(c % nx, Math.floor(c / nx))
+      pts.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, layer: layers[l]! })
+    }
+    const next = trail[i + 1]
+    if (next && next.d !== d) pts.push(at(c % nx, Math.floor(c / nx)))
   }
-  return { path: alignEnd(pts, E, B.n), step: h, expanded, standoff: [sA, sB] }
+  pts.push(goalEnd.pt)
+  return {
+    path: tidy(pts),
+    layer: layers[first.l]!,
+    step: h,
+    expanded,
+    standoff: [standoff(0), standoff(1)],
+  }
 }
 
-/** Move the last straight sideways onto the end's centre line, sliding the vertex before it along its own segment. */
-function alignEnd(pts: Pt[], E: Pt, n: Pt): Pt[] {
-  const out = pts.map((q) => ({ ...q }))
-  const last = out.length - 1
-  if (last < 1) return [...out, E]
-  const lat = perpLeft(n)
-  const off = dot(sub(E, out[last]!), lat)
-  out[last] = E
-  if (Math.abs(off) < 1e-9) return out
-  if (last === 1) {
-    // A single straight from the start: the start can't move, so the offset becomes a jog stage 1's snap absorbs.
-    return out
+/** Drop repeated and collinear points (a layer-change vertex stays), so each vertex is a turn or a layer change. */
+function tidy(pts: GuidedPt[]): GuidedPt[] {
+  const out: GuidedPt[] = []
+  for (const q of pts) {
+    const last = out[out.length - 1]
+    if (last && dist(last, q) < 1e-6) {
+      if (q.layer) out[out.length - 1] = { ...last, layer: q.layer }
+      continue
+    }
+    out.push(q)
   }
-  // The vertex before the last straight moves sideways by `off`, along the segment that reaches it.
-  const prev = out[last - 1]!
-  const before = out[last - 2]!
-  const seg = norm(sub(prev, before))
-  const across = dot(seg, lat)
-  if (Math.abs(across) > 1e-6) {
-    const t = off / across
-    out[last - 1] = add(prev, mul(seg, t))
-  } else out[last - 1] = add(prev, mul(lat, off))
+  for (let i = out.length - 2; i >= 1; i--) {
+    const a = out[i - 1]!
+    const b = out[i]!
+    const c = out[i + 1]!
+    if (!b.layer && Math.abs(cross(norm(sub(b, a)), norm(sub(c, b)))) < 1e-9 && dot(sub(b, a), sub(c, b)) > 0) out.splice(i, 1)
+  }
   return out
 }
 
@@ -273,26 +451,43 @@ function searchBox(rb: ResolvedBundle, S: Pt, E: Pt, halfBundle: number) {
   }
 }
 
+/** Unit vectors across the bundle for each heading class (heading index mod 4: →, ↗, ↑, ↖). */
+const ACROSS: Pt[] = [
+  { x: 0, y: 1 },
+  { x: -Math.SQRT1_2, y: Math.SQRT1_2 },
+  { x: 1, y: 0 },
+  { x: Math.SQRT1_2, y: Math.SQRT1_2 },
+]
+
 /**
- * Per lattice point, how much room it has beyond what the bundle's centreline needs: negative where the bundle
- * would break a clearance. The bundle's own pads count too, except in front of each end, where its stubs fan in.
+ * Per heading class and lattice point, how much room the bundle's cross-section there has (mm beyond what it
+ * needs): the segment through the point, square to the heading, that the lane centres span, must keep half a
+ * lane width plus clearance (and half a lattice step, for what lies between two points) from other nets' pads,
+ * holes and copper and from the board edge. Negative where it would break a clearance. The bundle's own pads
+ * count too, except in front of each end, where its stubs fan in.
  */
 function clearanceField(
   srj: SimpleRouteJsonInput,
   rb: ResolvedBundle,
+  layer: string,
   grid: { nx: number; ny: number; at: (i: number, j: number) => Pt; h: number },
-  halfBundle: number,
+  dMax: number,
   margin: number,
   ends: EndGroup[],
   points: Pt[],
   copper: NonNullable<AutoPathOptions["copper"]>,
-): Float32Array {
+): Float32Array[] {
   const { nx, ny, at, h } = grid
-  const room = new Float32Array(nx * ny).fill(margin)
+  const w = rb.width
+  const halfBundle = dMax + w / 2
+  const rooms = ACROSS.map(() => new Float32Array(nx * ny).fill(margin))
+  const halfStep = ACROSS.map((_, dc) => (dc % 2 ? (h * Math.SQRT2) / 2 : h / 2))
   const p0 = at(0, 0)
   const names = rb.connections.map((c) => c.name)
   const sameNet = netMatcher(srj)
   const own = (net: string) => names.some((n) => sameNet(net, n))
+  // The bundle's own pads (their obstacles may not name the lanes' connections).
+  const ownPads = ends.flatMap((g) => g.pads.map((q) => q.pos))
   // In front of an end, between its pads and where the guide starts: the stubs' fan, not the trunk's way.
   const fan = (q: Pt) =>
     ends.some((g, k) => {
@@ -301,56 +496,70 @@ function clearanceField(
       const across = Math.abs(dot(d, perpLeft(g.n)))
       return along > g.front - 1e-6 - halfBundle && along <= dot(sub(points[k]!, g.c), g.n) + halfBundle + h && across <= Math.max(g.halfSpan, halfBundle) + h
     })
-  const mark = (minX: number, maxX: number, minY: number, maxY: number, need: number, d: (q: Pt) => number, skipFan: boolean) => {
-    const i0 = Math.max(0, Math.floor((minX - need - margin - p0.x) / h))
-    const i1 = Math.min(nx - 1, Math.ceil((maxX + need + margin - p0.x) / h))
-    const j0 = Math.max(0, Math.floor((minY - need - margin - p0.y) / h))
-    const j1 = Math.min(ny - 1, Math.ceil((maxY + need + margin - p0.y) / h))
+  const mark = (minX: number, maxX: number, minY: number, maxY: number, need: number, d: (a: Pt, b: Pt) => number, skipFan: boolean) => {
+    // A cross-section can come no closer than the point's own distance less dMax: far points are skipped.
+    const far = dMax + need + margin + h
+    const reach = need + halfBundle + margin + h
+    const i0 = Math.max(0, Math.floor((minX - reach - p0.x) / h))
+    const i1 = Math.min(nx - 1, Math.ceil((maxX + reach - p0.x) / h))
+    const j0 = Math.max(0, Math.floor((minY - reach - p0.y) / h))
+    const j1 = Math.min(ny - 1, Math.ceil((maxY + reach - p0.y) / h))
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
         const k = j * nx + i
         const q = at(i, j)
-        const r = d(q) - need
-        if (r < room[k]! && !(skipFan && fan(q))) room[k] = r
+        if (d(q, q) >= far) continue
+        if (skipFan && fan(q)) continue
+        for (let dc = 0; dc < 4; dc++) {
+          const u = ACROSS[dc]!
+          const r = d(add(q, mul(u, -dMax)), add(q, mul(u, dMax))) - need - halfStep[dc]!
+          if (r < rooms[dc]![k]!) rooms[dc]![k] = r
+        }
       }
   }
   for (const o of srj.obstacles) {
     if (o.isCopperPour) continue
-    if (!o.isNonPlatedHole && !o.layers.includes(rb.layer)) continue
+    if (!o.isNonPlatedHole && !o.layers.includes(layer)) continue
     const s = obstacleShape(o)
-    const need = halfBundle + (o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance)
+    const need = w / 2 + (o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance)
     const ext = Math.hypot(s.width, s.height) / 2
-    mark(s.center.x - ext, s.center.x + ext, s.center.y - ext, s.center.y + ext, need, (q) => segShapeDist(q, q, s), o.connectedTo.some(own))
+    mark(s.center.x - ext, s.center.x + ext, s.center.y - ext, s.center.y + ext, need, (a, b) => segShapeDist(a, b, s), o.connectedTo.some(own) || ownPads.some((q) => pointInShape(q, s, 1e-6)))
   }
   for (const t of traceIndex(srj, rb.rules.existingViaDiameter).items) {
-    if (t.layer !== rb.layer) continue
-    const isOwn = own(t.connection)
-    const need = halfBundle + rb.clearance + t.width / 2
-    const s = { center: t.a, width: 0, height: 0, circle: true }
-    mark(Math.min(t.a.x, t.b.x), Math.max(t.a.x, t.b.x), Math.min(t.a.y, t.b.y), Math.max(t.a.y, t.b.y), need, (q) => (t.kind === "via" ? segShapeDist(q, q, s) : segDist(q, t.a, t.b)), isOwn)
+    if (t.layer !== layer) continue
+    const need = w / 2 + rb.clearance + t.width / 2
+    mark(Math.min(t.a.x, t.b.x), Math.max(t.a.x, t.b.x), Math.min(t.a.y, t.b.y), Math.max(t.a.y, t.b.y), need, (a, b) => segSegDist(a, b, t.a, t.b), own(t.connection))
   }
   for (const t of copper) {
-    if (t.layer !== rb.layer) continue
-    const need = halfBundle + rb.clearance + t.width / 2
-    mark(Math.min(t.a.x, t.b.x), Math.max(t.a.x, t.b.x), Math.min(t.a.y, t.b.y), Math.max(t.a.y, t.b.y), need, (q) => segDist(q, t.a, t.b), own(t.connection))
+    if (t.layer !== layer) continue
+    const need = w / 2 + rb.clearance + t.width / 2
+    mark(Math.min(t.a.x, t.b.x), Math.max(t.a.x, t.b.x), Math.min(t.a.y, t.b.y), Math.max(t.a.y, t.b.y), need, (a, b) => segSegDist(a, b, t.a, t.b), own(t.connection))
   }
-  // The board edge.
+  // The board edge: both ends of the cross-section inside, and the edge kept clear of it.
   const outline = rb.rules.outline
-  const edge = halfBundle + rb.rules.boardEdge
+  const edge = w / 2 + rb.rules.boardEdge
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
       const q = at(i, j)
-      if (!pointInPolygon(q, outline)) {
-        room[j * nx + i] = -1
-        continue
-      }
-      let d = Infinity
-      for (let e = 0; e < outline.length; e++) d = Math.min(d, segDist(q, outline[e]!, outline[(e + 1) % outline.length]!))
-      const r = d - edge
       const k = j * nx + i
-      if (r < room[k]!) room[k] = r
+      let d0 = Infinity
+      for (let e = 0; e < outline.length; e++) d0 = Math.min(d0, segDist(q, outline[e]!, outline[(e + 1) % outline.length]!))
+      if (d0 >= dMax + edge + margin + h && pointInPolygon(q, outline)) continue
+      for (let dc = 0; dc < 4; dc++) {
+        const u = ACROSS[dc]!
+        const a = add(q, mul(u, -dMax))
+        const b = add(q, mul(u, dMax))
+        if (!pointInPolygon(a, outline) || !pointInPolygon(b, outline)) {
+          rooms[dc]![k] = -1
+          continue
+        }
+        let d = Infinity
+        for (let e = 0; e < outline.length; e++) d = Math.min(d, segSegDist(a, b, outline[e]!, outline[(e + 1) % outline.length]!))
+        const r = d - edge - halfStep[dc]!
+        if (r < rooms[dc]![k]!) rooms[dc]![k] = r
+      }
     }
-  return room
+  return rooms
 }
 
 function segDist(q: Pt, a: Pt, b: Pt) {
