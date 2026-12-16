@@ -2,7 +2,7 @@ import { type Pt, add, dir, dist, dot, mul, perpLeft, polylineLength, sub } from
 import { fail, type CopperSeg, type Pad, type ResolvedBundle } from "./bundle"
 import { along } from "./order"
 import { isGuard } from "./guard"
-import { cutAcross, groupSections, placePairCross, placeSwapBlock } from "./swap"
+import { SwapLayoutError, cutAcross, groupSections, placePairCross, placeSwapBlock } from "./swap"
 import type { LayerChange } from "./viarow"
 import type { SwapOptions, SwapReport } from "./types"
 
@@ -119,7 +119,7 @@ export function placeSwaps<S, L extends SwapLane<S>>(input: SwapPassInput<S, L>)
     let found: Hit | undefined
     const segs = V.slice(0, -1).map((a, i) => ({ a, b: V[i + 1]!, s0: polylineLength(V.slice(0, i + 1)) }))
     if (late) segs.reverse()
-    const blockCache = new Map<string, ReturnType<typeof placeSwapBlock>>()
+    const blockCache = new Map<string, ReturnType<typeof placeSwapBlock> | null>()
     search: for (const sg of segs) {
       const L = dist(sg.a, sg.b)
       const u = dir(sg.a, sg.b)
@@ -147,17 +147,25 @@ export function placeSwaps<S, L extends SwapLane<S>>(input: SwapPassInput<S, L>)
         if (under === layer) fail("UNKNOWN_LAYER", rb, `swaps.layer "${under}" is the layer the lanes already run on there`)
         const key = `${u.x.toFixed(6)},${u.y.toFixed(6)}|${slots.map((v) => v.toFixed(6)).join(",")}|${target.join(",")}|${layer}`
         let blk = blockCache.get(key)
-        if (!blk) {
+        if (blk === undefined) {
           const sections = rb.guards ? groupSections(target, order.map((i) => isGuard(names[i]!))) : undefined
-          blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
-            ...(sections ? { sections } : {}),
-            at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
-            via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
-            clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
-            minSegment: lmin,
-          })
+          try {
+            blk = (rb.kind === "pair" ? placePairCross : placeSwapBlock)({
+              ...(sections ? { sections } : {}),
+              at: { x: 0, y: 0 }, dir: u, slots, target, layer, under, width: w, traceGap: rb.clearance,
+              via: { pad: rb.viaDiameter, hole: rb.viaHoleDiameter },
+              clearance: { viaToVia: rb.rules.viaToVia, holeToHole: rb.rules.viaHoleToViaHole, viaToTrace: rb.rules.viaToTrace },
+              minSegment: lmin,
+            })
+          } catch (e) {
+            // A block that can't be laid out here (its slots, say) isn't an internal error: try elsewhere, and
+            // with nowhere left the bundle is refused with SWAP_NO_ROOM.
+            if (!(e instanceof SwapLayoutError)) throw e
+            blk = null
+          }
           blockCache.set(key, blk)
         }
+        if (!blk) continue
         swapNeed = Math.max(swapNeed, blk.length)
         if (sx + blk.length > hi + 1e-9 || rowSpans.some((r) => sx + blk!.length >= r.lo && sx <= r.hi)) continue
         const cuts = names.map((k) => cutAcross(cur.get(occ.get(k)!)!, P, u, blk!.length, lmin))
@@ -178,6 +186,7 @@ export function placeSwaps<S, L extends SwapLane<S>>(input: SwapPassInput<S, L>)
     }
     if (!found) return "no-room"
     const { P, cuts, blk, order, target } = found
+    if (process.env.DBG) console.error("DBGFOUND", JSON.stringify({ P, len: blk.length, cuts, lanes: blk.lanes.map((l) => l.pts.map((q) => add(P, q))) }))
     // Splice: heads up to the cut, the block, then the tails of the slots the lanes move to.
     const heads = cuts.map((c, i) => [...cur.get(occupants[i]!)!.slice(0, c.j + 1), c.A])
     const tails = cuts.map((c, i) => [c.B, ...cur.get(occupants[i]!)!.slice(c.j + 1)])

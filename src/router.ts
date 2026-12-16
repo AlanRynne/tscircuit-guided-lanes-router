@@ -282,7 +282,10 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
     }
   } else if (c > 0.99) {
     const A = add(Q, mul(u, exitLen))
-    pts = Math.abs(qLat) < 1e-4 ? [Q, A] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
+    // A pad a hair off the lane line (under 1e-4 mm, float noise in imported boards) exits straight; the exit
+    // still ends on the lane line, so the lane's core keeps its offset exactly (via rows, swaps and zones find
+    // their lanes there).
+    pts = Math.abs(qLat) < 1e-4 ? [Q, add(A, mul(n, -qLat))] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
   } else if (c > 0.7) {
     if (Math.abs(qLat) < 1e-4) pts = [Q]
     else if (eLat !== toward) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits diagonally away from its lane", at)
@@ -1254,6 +1257,16 @@ function routeBundleOnce(ctx: RouteContext, cfg: BundleConfig, index: number): R
     return withTee(routeStage1(ctx, cfg, index, { taperGroup: group, tees: [] }, state))
   } catch (e) {
     if (!(e instanceof GuidedLanesError) || !state.jogs) throw e
+    // Leave out the last groups' jogs, a few at a time, before giving up on tapering: one jog too many can
+    // bring a lane onto a pad the tapered lanes run past.
+    const why = `${e.code}: ${e.message}`
+    for (let n = 1; n < state.jogs && n <= TAPER_DROP_TRIES; n++) {
+      try {
+        return withTee(routeStage1(ctx, cfg, index, { taperGroup: group, tees: [], taperDrop: { n, why } }, { jogs: 0, tees: 0 }))
+      } catch (e2) {
+        if (!(e2 instanceof GuidedLanesError)) throw e2
+      }
+    }
     const r = routeStage1(ctx, cfg, index, { taperGroup: 0, tees: [] }, { jogs: 0, tees: 0 })
     r.report.taper = { group, jogs: [], untapered: `${e.code}: ${e.message}` }
     return withTee(r)
@@ -1262,10 +1275,13 @@ function routeBundleOnce(ctx: RouteContext, cfg: BundleConfig, index: number): R
 
 type TeeEnd = "start" | "end"
 
+/** How many of the last jogs a failed tapered bundle leaves out, one more per retry, before routing untapered. */
+const TAPER_DROP_TRIES = 2
+
 /** Taps per jog when a tap bundle doesn't set `taper`. */
 export const DEFAULT_TAPER = 3
 
-function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: { taperGroup: number; tees: TeeEnd[] }, taperState: { jogs: number; tees: number }): RoutedBundle {
+function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: { taperGroup: number; tees: TeeEnd[]; taperDrop?: { n: number; why: string } }, taperState: { jogs: number; tees: number }): RoutedBundle {
   const { taperGroup } = opts
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
@@ -1766,6 +1782,7 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
           return { taps: all.filter((t) => !t.fixed), fixed: all.filter((t) => t.fixed) }
         })(),
         cores: byName,
+        ...(opts.taperDrop ? { drop: opts.taperDrop.n, dropWhy: opts.taperDrop.why } : {}),
       })
       ordered.forEach((l, i) => (cores[i] = byName.get(l.conn.name)!))
       taperState.jogs = taper.jogs.length
@@ -1872,9 +1889,20 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
       // A tapered node's taps step onto their lane at the minimum segment: its jogs sit between the taps.
       const jog = taper?.nodes.has(tap.node) ? lmin : Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
-      if (qLat * Math.sign(tap.lat) <= 0 || Math.abs(qLat) < half + lmin + jog - 1e-9)
-        fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
-      const st = buildStub(tap.T, e, S, u, Math.abs(qLat) - jog, rb, at)
+      const dLat = Math.abs(qLat)
+      if (qLat * Math.sign(tap.lat) <= 0) fail("SEGMENT_TOO_SHORT", rb, `the tap sits on the wrong side of its lane`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+      let st: Stub
+      if (dLat >= half + lmin + jog - 1e-9) st = buildStub(tap.T, e, S, u, dLat - jog, rb, at)
+      else {
+        // Too close for a square exit and a jog (a big through-hole pad beside its lane): leave the pad at
+        // 45° straight onto the lane, when what sticks out of the pad (or the tap's via) is still a segment.
+        const g = norm(add(u, e))
+        const halfDiag = tap.vias.length ? tap.viaD / 2 : padHalfExtent(lane.start, g)
+        if (tap.approach.length || dLat * Math.SQRT2 < halfDiag + lmin - 1e-9)
+          fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${dLat.toFixed(2)} mm from its lane, too close for a square exit and a 45° jog, or a 45° exit`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+        const J = add(tap.T, mul(g, dLat * Math.SQRT2))
+        st = { pts: [tap.T, J], j: dot(sub(J, S), u) }
+      }
       st.pts.unshift(lane.start.pos, ...tap.vias.slice(0, -1), ...tap.approach.slice(0, -1))
       if (tap.approach.length) {
         // Pad → waypoints → T → square exit: cut each 90° corner to two 45° turns; refuse sharper ones.
