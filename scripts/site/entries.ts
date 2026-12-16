@@ -11,6 +11,7 @@ import { relaxFixtures } from "../../examples/relax"
 import { taperFixtures } from "../../examples/taper"
 import { teeFixtures } from "../../examples/tee"
 import { farViasFixtures } from "../../examples/far-vias"
+import { autoPathFixtures, autoPathOff } from "../../examples/auto-path"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -150,11 +151,12 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Tapered taps (TAPER)", blurb: "A 16-pin header column collected by a tap guide beside it. Untapered, every lane keeps its final slot along the whole column, so the stubs cross a wide empty strip. Tapered (taper, 3 by default), the lanes run by the pins and step out as a block before each group of new pins joins: in threes, or before every pin.", entries: fixtureEntries("Tapered taps (TAPER)", taperFixtures) },
   { name: "T ends (TEE)", blurb: "A bus leaving a long header column square from its middle. With the usual stubs the lines fan in as a V, and the fan's triangle beside the header is lost. As a T (tee), the middle pins run straight in and the others run along the header on tapered arms and turn in beside them.", entries: fixtureEntries("T ends (TEE)", teeFixtures) },
   { name: "Tap vias across the bundle (FAR-VIAS)", blurb: "A QFP-style corner tapped into a bus on bottom that runs to a header wired the other way round. With vias beside their pads the lanes arrive reversed and cross over in a swap block. With vias: \"far\" each pin crosses the bundle on top to a via past its far edge and joins from there, which mirrors the tap order: no swap block, half the vias.", entries: fixtureEntries("Tap vias across the bundle (FAR-VIAS)", farViasFixtures) },
+  { name: "Planned guides (AUTO-PATH)", blurb: "Two headers face each other with a part squarely between them. With no path the bus takes the straight line and runs into the part. With path: \"auto\" the router plans the guide itself: out of one header, around the part at 45°, into the other. The planned guide comes back in the report, ready to edit or lock.", entries: fixtureEntries("Planned guides (AUTO-PATH)", [autoPathOff, ...autoPathFixtures]) },
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
   { name: "Showcase (MIXED)", blurb: "A mixed-signal MCU board on JLCPCB's 4-layer stackup with the Phase 4 features together: a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 power lane with mergeNets, and the rest left to the default router.", entries: fixtureEntries("Showcase (MIXED)", showcaseFixtures) },
   { name: "Phase 4 gate boards (MEM32, USB-ETH-4L)", blurb: "The boards gate 4 is measured on. MEM32: a 32-bit memory-style bus and its strobe pair on a 4-layer board, one guide each running top → inner1 → top, all 34 lines in one 0.1 mm match group (the strobe pins sit 1.5 mm out, so the bus's tuning zone takes the skew). USB-ETH-4L: a 90 Ω USB pair and two 100 Ω Ethernet pairs whose width and gap come from the stackup, each pair length-matched.", entries: fixtureEntries("Phase 4 gate boards (MEM32, USB-ETH-4L)", phase4Fixtures) },
-  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f))) },
+  { name: "Errors (E)", blurb: "Boards built to fail. Each one raises the named error code; the message is shown as the router reports it.", entries: fixtureEntries("Errors (E)", errorFixtures.filter((f) => !isSplit(f) && !isImp(f) && !isZone(f) && f !== autoPathOff)) },
 ]
 
 /** The realistic boards the gallery opens with. p7 is a mixer board (mixer.html has its notes). */

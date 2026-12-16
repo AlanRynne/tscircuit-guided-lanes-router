@@ -1,11 +1,11 @@
 import type { ReactElement } from "react"
-import { guidedLanes, type BundleConfig, type GuidedLanesAlgorithm, type GuidedLanesConfig } from "../src"
+import { guidedLanes, type BundleConfig, type BundleInput, type GuidedLanesAlgorithm, type GuidedLanesConfig } from "../src"
 
 export type AlgorithmFn = (srj: any) => Promise<any>
 export interface Fixture {
   id: string
   title: string
-  bundles: BundleConfig[]
+  bundles: BundleInput[]
   /** Phase options besides the bundles (`unguided: "pass"`). */
   options?: Omit<GuidedLanesConfig, "bundles">
   /** Pass the rendered circuit as the config's `circuit`, so the router reads tscircuit's stackup (`fabricatorPreset`) and pair names. */
