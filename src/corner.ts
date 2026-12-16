@@ -1,19 +1,19 @@
 /**
- * Corner ends: a direct end whose pads face more than one way (pins on two or more sides of a chip, or one pin
- * peeling off to another side). No single exit suits all of them, so each pad that doesn't face along the path
+ * Corner ends: a direct end whose pads face more than one way (pins on two sides of a chip corner, or one pin
+ * peeling off round the corner). No single exit suits all of them, so each pad that doesn't face along the path
  * (u) gets its own lead first, and its stub is then built from the lead's end (its virtual pad, facing along u)
  * as for any pad: straight, then one 45° jog onto its lane.
  *
  * - A pad facing 45° off u leaves along its exit and turns once onto u.
  * - A pad facing square to u (a side of the chip) leaves along its exit, turns 90° (two 45° turns) and runs
  *   along u beside the chip.
- * - A pad facing back (the chip's far side) leaves along its exit, turns to run along the far side, past the
- *   chip's corner, and turns again to run along u beside the chip: it wraps round the corner on its side.
  *
- * Each side of the bundle is a chain: its side pads, the one nearest the front first, then the far-side pads
- * that wrap round that corner, the one nearest the corner first. Each next lead runs at least a pitch further
- * out than the last, both beside the chip and along the far side, so the leads nest like rings and never
- * cross. Lanes are ordered by their virtual pads (router.ts step 3): the order round the chip.
+ * The side pads on each side of the bundle nest: the one nearest the front turns first and each next one runs at
+ * least a pitch further out, so the leads never cross. Lanes are ordered by their virtual pads (router.ts step 3):
+ * the order round the corner.
+ *
+ * Pads facing away from the path (the chip's far side) are refused: a bus from three or four sides of a chip is
+ * a job for a fanout region first (`<fanout>`, entry: "fanout"), which escapes the chip before the lanes start.
  */
 import { add, dot, isMultipleOf45, mul, norm, perpLeft, type Pt } from "./geometry"
 
@@ -37,7 +37,7 @@ const oct = (d: Pt) => (((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 8) 
 
 /**
  * Leads for the pads at one end that don't face along u (unit, into the bundle). Undefined when the end's pads
- * all face one way (the usual stubs apply), or when a pad faces 135° off u or off the 45° grid.
+ * all face one way (the usual stubs apply), or when a pad faces 135° or more off u, or off the 45° grid.
  */
 export function cornerLeads<K>(pads: CornerPad<K>[], u: Pt, pitch: number, lmin: number): Map<K, CornerLead> | undefined {
   if (pads.length < 2 || !isMultipleOf45(u, 1)) return undefined
@@ -46,7 +46,7 @@ export function cornerLeads<K>(pads: CornerPad<K>[], u: Pt, pitch: number, lmin:
   const m = perpLeft(u)
   const kind = (q: CornerPad<K>) => {
     const c = dot(q.e, u)
-    return c > 0.99 ? "front" : c > 0.7 ? "diag" : Math.abs(c) < 0.01 ? "side" : c < -0.99 ? "back" : "bad"
+    return c > 0.99 ? "front" : c > 0.7 ? "diag" : Math.abs(c) < 0.01 ? "side" : "bad"
   }
   if (pads.some((q) => kind(q) === "bad")) return undefined
   const reach = (q: CornerPad<K>, d: Pt) => (q.reach ? q.reach(d) : Math.abs(dot(q.e, d)) > 0.99 ? q.half : 0)
@@ -73,18 +73,12 @@ export function cornerLeads<K>(pads: CornerPad<K>[], u: Pt, pitch: number, lmin:
     }
   }
 
-  // Side and back pads: one chain per side of the bundle.
+  // Side pads: one chain per side of the bundle.
   const sides = pads.filter((q) => kind(q) === "side")
-  const backs = pads.filter((q) => kind(q) === "back")
-  if (!sides.length && !backs.length) return out
-  const mid = pads.reduce((s, q) => s + lat(q.pos), 0) / pads.length
-  // The far side's first level: past every pad's copper behind the chip.
-  const backBase = Math.max(...pads.map((q) => -dot(q.pos, u) + reach(q, mul(u, -1)))) + lmin
   for (const sigma of [1, -1]) {
     const sm = mul(m, sigma)
     const side = sides.filter((q) => Math.sign(dot(q.e, m)) === sigma).sort((a, b) => dot(b.pos, u) - dot(a.pos, u))
-    const back = backs.filter((q) => (sigma > 0 ? lat(q.pos) >= mid : lat(q.pos) < mid)).sort((a, b) => sigma * (lat(b.pos) - lat(a.pos)))
-    if (!side.length && !back.length) continue
+    if (!side.length) continue
     // The first run beside the chip: past every pad's copper on this side.
     let last = Math.max(...pads.map((q) => sigma * lat(q.pos) + reach(q, sm))) + lmin - pitch
     for (const q of side) {
@@ -93,18 +87,6 @@ export function cornerLeads<K>(pads: CornerPad<K>[], u: Pt, pitch: number, lmin:
       last = want
       const A = add(q.pos, mul(sm, want - sigma * lat(q.pos) - c45))
       out.set(q.key, { pts: [q.pos, A, add(A, mul(norm(add(sm, u)), lmin))] })
-    }
-    let depth = backBase - pitch
-    for (const q of back) {
-      depth = Math.max(depth + pitch, -dot(q.pos, u) + q.half + lmin)
-      last += pitch
-      // Out to the far side's level, cut, along the far side to the run (less two cuts), cut, along u.
-      const P1b = add(q.pos, mul(u, -(depth + dot(q.pos, u))))
-      const P2 = add(P1b, mul(norm(add(mul(u, -1), sm)), lmin))
-      const run = last - c45 - sigma * lat(P2)
-      if (run < lmin - 1e-9) return undefined
-      const P3 = add(P2, mul(sm, run))
-      out.set(q.key, { pts: [q.pos, P1b, P2, P3, add(P3, mul(norm(add(sm, u)), lmin))] })
     }
   }
   return out

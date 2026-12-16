@@ -465,8 +465,8 @@ function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd, 
   const sum = exit ?? exitsOf.reduce((s, e) => add(s, e), { x: 0, y: 0 })
   let nu = norm(DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!)
   let leads = leadsFor(nu)
-  // Pads on three or four sides: the average can face 135° off some of them; leave along the side that faces
-  // the other end most instead (the other sides' pads wrap round to it).
+  // Pads on three sides: the average can face 135° off some of them; leave along the side that faces the other end
+  // most and still lets every pad take a lead (the middle side: the other two become side pads).
   const classes = [...new Set(exitsOf.map((e) => octant(e)))]
   if (!exit && !leads && classes.length > 1) {
     const best = classes.map((k) => norm(DIRS[k]!)).sort((a, b) => dot(b, towards) - dot(a, towards)).find((d) => leadsFor(d))

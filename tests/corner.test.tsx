@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { cornerFixtures, CORNER_PINS, PEEL_PINS, WRAP_PINS } from "../examples/corner"
+import { cornerFixtures, CORNER_PINS, PEEL_PINS } from "../examples/corner"
 import { cornerLeads, leadEnd } from "../src/corner"
 import { padCrowd } from "../src/router"
 import { dir, isMultipleOf45, segSegDist, turnDeg, type Pt } from "../src/geometry"
@@ -27,7 +27,6 @@ const minGap = (traces: any[]) => {
 describe("corner ends (examples/corner.tsx)", () => {
   for (const [id, n] of [
     ["CORNER", CORNER_PINS.length],
-    ["CORNER-WRAP", WRAP_PINS.length],
     ["CORNER-PEEL", PEEL_PINS.length],
   ] as const)
     test(`${id}: every line routes, DRC clean, no swap block, every turn 45° or 90°`, async () => {
@@ -52,13 +51,12 @@ describe("corner ends (examples/corner.tsx)", () => {
 })
 
 describe("cornerLeads", () => {
-  // Two pins facing up (front), two facing right (side) and one facing down (back), leaving upwards.
+  // Two pins facing up (front) and two facing right (side), leaving upwards.
   const pads = [
     { key: "t1", pos: { x: 0, y: 2 }, e: { x: 0, y: 1 }, half: 0.4 },
     { key: "t2", pos: { x: 0.5, y: 2 }, e: { x: 0, y: 1 }, half: 0.4 },
     { key: "r1", pos: { x: 2, y: 1 }, e: { x: 1, y: 0 }, half: 0.4 },
     { key: "r2", pos: { x: 2, y: 0.5 }, e: { x: 1, y: 0 }, half: 0.4 },
-    { key: "b1", pos: { x: 1.8, y: -1 }, e: { x: 0, y: -1 }, half: 0.4 },
   ]
   const u = { x: 0, y: 1 }
 
@@ -66,19 +64,19 @@ describe("cornerLeads", () => {
     expect(cornerLeads(pads.slice(0, 2), u, 0.5, 0.2)).toBeUndefined()
   })
 
-  test("front pads get none; side pads nest outwards, the one nearest the front innermost; back pads wrap outside them", () => {
+  test("front pads get none; side pads nest outwards a pitch apart, the one nearest the front innermost", () => {
     const leads = cornerLeads(pads, u, 0.5, 0.2)!
     expect(leads.has("t1")).toBe(false)
     const x = (k: string) => leadEnd(leads.get(k)!).x
     expect(x("r2") - x("r1")).toBeCloseTo(0.5, 9)
-    expect(x("b1") - x("r2")).toBeCloseTo(0.5, 9)
-    // The back pad's lead goes down past its pad, right past the chip, then up.
-    const b = leads.get("b1")!.pts
-    expect(Math.min(...b.map((q) => q.y))).toBeLessThan(-1 - 0.4)
-    expect(dir(b[b.length - 2]!, b[b.length - 1]!).y).toBeGreaterThan(0)
+    // Each lead leaves its pad sideways, then turns up.
+    const r = leads.get("r1")!.pts
+    expect(dir(r[0]!, r[1]!)).toEqual({ x: 1, y: 0 })
+    expect(dir(r[1]!, r[2]!).y).toBeGreaterThan(0)
   })
 
-  test("a pad facing 135° off the path is refused (undefined)", () => {
+  test("a pad facing away from the path (135° or 180°) is refused: that end needs a fanout first", () => {
+    expect(cornerLeads([...pads, { key: "b", pos: { x: 1, y: -1 }, e: { x: 0, y: -1 }, half: 0.4 }], u, 0.5, 0.2)).toBeUndefined()
     expect(cornerLeads([...pads.slice(0, 2), { key: "d", pos: { x: 0, y: 0 }, e: { x: Math.SQRT1_2, y: -Math.SQRT1_2 }, half: 0.4 }], u, 0.5, 0.2)).toBeUndefined()
   })
 })

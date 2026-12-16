@@ -3,17 +3,17 @@ import type { BundleInput } from "../src"
 import { Pads, type Fixture } from "./lib"
 
 /**
- * Corner ends: a bus whose pins sit on more than one side of a chip. U1 is a 24-pin QFN-style chip (6 pins a
+ * Corner ends: a bus whose pins sit on two sides of a chip corner. U1 is a 24-pin QFN-style chip (6 pins a
  * side at 0.5 mm pitch, numbered anticlockwise from the top of its left side). No single exit suits pins on
  * different sides, so each pin that doesn't face along the guide gets its own lead first (src/corner.ts):
  *
  * - CORNER: 3 pins on U1's top side and 2 on its right side, to header J1 up and to the right. The right-side
  *   pins leave sideways, turn and run up beside the chip; `path: "auto"` plans the guide.
- * - CORNER-WRAP: 2 pins from each of U1's four sides to J1 on the right. Side pins turn along the chip; the
- *   left side's pins, facing away from J1, run out, along the top or bottom, round the corner and back along
- *   the chip like rings.
  * - CORNER-PEEL: 5 pins along U1's top side and the top pin of its right side (one line peeling off round the
  *   corner), on a drawn guide.
+ *
+ * Pins on three or four sides of a chip (some facing away from the bus) are a job for a <fanout> region first
+ * (examples/fanout.tsx); the lanes then start at its exits.
  */
 const side = 6
 const pitch = 0.5
@@ -50,11 +50,6 @@ const bundles = (extra: Partial<BundleInput> = {}): BundleInput[] => [{ bus: "BU
 
 /** Top side's three right-hand pins (21, 20, 19 from left to right) and the right side's top two (18, 17). */
 export const CORNER_PINS = [21, 20, 19, 18, 17]
-/**
- * Two pins a side, wired so no lanes cross: J1's pins take them in the order round the chip, starting from the
- * left side's upper pin (which wraps over the top, outermost) and ending with its lower one (under the bottom).
- */
-export const WRAP_PINS = [3, 24, 23, 16, 15, 10, 9, 4]
 /** The top side (24 … 20, left to right) and the right side's top pin (18), peeling off round the corner. */
 export const PEEL_PINS = [24, 23, 22, 21, 20, 18]
 
@@ -65,13 +60,7 @@ export const cornerFixtures: Fixture[] = [
     bundles: bundles({ path: "auto" }),
     board: cornerBoard(CORNER_PINS, { x: 12, y: 6 }),
   },
-  {
-    id: "CORNER-WRAP",
-    title: 'Pins on all four sides: side pins turn along the chip, far-side pins wrap round a corner (path: "auto")',
-    // The far-side leads run round the chip outside the bundle: let them run up to 15 mm.
-    bundles: bundles({ path: "auto", maxUncoupled: "15mm" }),
-    board: cornerBoard(WRAP_PINS, { x: 12, y: -4 }),
-  },
+
   {
     id: "CORNER-PEEL",
     title: "Five pins along the top and one peeling off round the corner, on a drawn guide",
