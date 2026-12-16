@@ -28,6 +28,16 @@ test("swap blocks lay out at a 1.27 mm pitch for a few orders", () => {
   }
 })
 
+test("at a pitch tighter than two vias, lanes that both drop still settle (every order of 6 lanes)", () => {
+  // Two lanes dropping side by side: the via rule and the trace rule must push the same lane, or they
+  // leapfrog until the layout gives up (srj13 example-30 in the tscircuit-autorouter datasets).
+  const slots = [0, 0.3, 0.6, 0.9, 1.2, 1.5]
+  for (const target of perms(6)) {
+    const blk = placeSwapBlock({ at: { x: 0, y: 0 }, dir: { x: 1, y: 0 }, slots, target, layer: "top", under: "bottom", width: 0.1, traceGap: 0.1, via: { pad: 0.3, hole: 0.2 }, clearance: { viaToVia: 0.1, holeToHole: 0.1, viaToTrace: 0.1 }, minSegment: 0.2 })
+    blk.lanes.forEach((l, i) => expect(l.pts[l.pts.length - 1]!.y).toBeCloseTo(slots[target[i]!]!, 6))
+  }
+})
+
 test("bend skew follows lanes through a swap: two opposite bends cancel, unless the lanes trade slots between them", async () => {
   const { bendSkews } = await import("../src/skew")
   const { offsetPolyline } = await import("../src")
