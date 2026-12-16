@@ -5,8 +5,8 @@ import { resolveBundle } from "./bundle"
 import { fanOut, fanoutChoices, fanoutEnds, withFannedEnds, type ChipEnd, type FannedEnd } from "./chip-fanout"
 
 /** At most this many lane routes over fanout combinations, and this long fanning out and routing, per phase. */
-export const FANOUT_ROUTE_TRIES = 8
-export const FANOUT_BUDGET_MS = 60_000
+export const FANOUT_ROUTE_TRIES = 16
+export const FANOUT_BUDGET_MS = 150_000
 /** At most this many fanouts made for one end (each is an autorouter run). */
 const FANOUTS_PER_END = 6
 
