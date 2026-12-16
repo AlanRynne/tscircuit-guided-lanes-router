@@ -44,6 +44,7 @@ async function route(boardProps: Record<string, unknown>, extra: { stackup?: Sta
 const JLC4: StackupInput = {
   plated_hole_copper_thickness: 0.018,
   layers: [
+    { layer_type: "soldermask", thickness: 0.01524, relative_permittivity: 3.8 },
     { layer_type: "copper", layer: "top", thickness: 0.035 },
     { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1 },
     { layer_type: "copper", layer: "inner1", thickness: 0.0152 },
@@ -51,6 +52,7 @@ const JLC4: StackupInput = {
     { layer_type: "copper", layer: "inner2", thickness: 0.0152 },
     { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1 },
     { layer_type: "copper", layer: "bottom", thickness: 0.035 },
+    { layer_type: "soldermask", thickness: 0.01524, relative_permittivity: 3.8 },
   ],
 }
 
@@ -102,7 +104,7 @@ describe("stackup from tscircuit", () => {
     expect(same.report!.stackup!.source).toBe("tscircuit")
 
     const thicker = structuredClone(JLC4)
-    ;(thicker.layers[3] as { thickness: number }).thickness = 1.2
+    ;(thicker.layers[4] as { thickness: number }).thickness = 1.2
     const diff = await route({ fabricatorPreset: "jlcpcb_standard", layers: 4 }, { stackup: thicker })
     expect(diff.errors.join()).toContain("CONFIG_CONFLICT")
     expect(diff.errors.join()).toContain("the dielectric under inner1 is 1.2 mm thick against 1.265 mm")

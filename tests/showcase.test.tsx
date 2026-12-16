@@ -69,4 +69,15 @@ describe("MIXED-4L, the mixed-signal showcase board", () => {
     expect(u.error).toBeUndefined()
     expect(u.connections.length).toBeGreaterThan(20)
   })
+
+  // Core 0.0.2536 credits a trace with no source_trace_id to the source trace whose pads it touches, which gave
+  // the lane's pieces between tap pads to the taps and left V3V3_LANE with no pcb_trace. The lanes name it.
+  test("3V3: the lane's copper is credited to its own connection, every guided connection has a pcb_trace", async () => {
+    const r = await render()
+    const lane = (await bundle("P3V3")).lanes[0]!.connection
+    const owned = new Set(r.circuitJson.filter((e) => e.type === "pcb_trace").map((e) => e.source_trace_id))
+    expect(owned.has(lane)).toBe(true)
+    const guided = r.report!.bundles.flatMap((b) => b.lanes.map((l) => l.connection))
+    expect(guided.filter((c) => c.startsWith("source_trace_") && !owned.has(c))).toEqual([])
+  })
 })
