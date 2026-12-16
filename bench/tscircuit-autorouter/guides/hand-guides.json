@@ -394,5 +394,212 @@
    "pcbTraceSpacing": "0.5mm"
   },
   "note": "PASSES with the swap-block fix (branch claude/swap-livelock-fix): lanes reverse in a swap block on the clear vertical leg at x=37; 0.5 mm pitch, guide 0.35 mm off the pad centre to clear the 0402s."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#e14.35": {
+  "path": [
+   {
+    "x": 54.7,
+    "y": -21.5
+   },
+   {
+    "x": 54.7,
+    "y": -1.5
+   },
+   {
+    "x": 48,
+    "y": -1.5
+   },
+   {
+    "x": 48,
+    "y": 11.2
+   },
+   {
+    "x": 14.35,
+    "y": 11.2
+   },
+   {
+    "x": 14.35,
+    "y": 9.9
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps"
+  },
+  "note": "PASSES (dev + PR 57/59): 6/6, DRC 0, 0 vias, 372 mm, 0.33 s (default: 1 via, 291 mm, 6.4 s). Pins face away from the header, so the bus comes down the header's far (east) side as a tap row, which keeps lane order. Chip end shifted 0.1 mm so the 0.3 mm lanes meet the 0.5 mm pins with no tiny jogs. The straight guide #h3 also passes but with a 10-via swap block."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#h3": {
+  "path": [
+   {
+    "x": 14.25,
+    "y": 10.6
+   },
+   {
+    "x": 14.25,
+    "y": 12.2
+   },
+   {
+    "x": 42,
+    "y": 12.2
+   },
+   {
+    "x": 42,
+    "y": -13.84
+   },
+   {
+    "x": 50,
+    "y": -13.84
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm"
+  },
+  "note": "passes with a 10-via swap block (410.9 mm); superseded by #e14.35"
+ },
+ "dataset-srj13__dataset-dist~example-09__B5#no186": {
+  "drop": [
+   "source_trace_186"
+  ],
+  "path": [
+   {
+    "x": 50.6,
+    "y": -7.5
+   },
+   {
+    "x": 50.6,
+    "y": -16.5
+   },
+   {
+    "x": 5,
+    "y": -16.5
+   },
+   {
+    "x": 5,
+    "y": 7.75
+   },
+   {
+    "x": 11.0,
+    "y": 7.75
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.28mm",
+   "entry": "taps"
+  },
+  "note": "5 of 6 route (DRC 0, 0 vias, 410 mm): U-turn under the board keeps lane order; taps along the SOIC column from inside the chip outline. The 6th pin (source_trace_186) is a corner pin on the QFP top row: a direct-entry end cannot split one lane off to another side. Default: 6/6, 16 vias, 308 mm."
+ },
+ "dataset-srj13__dataset-dist~example-15__B10#v-22.6": {
+  "path": [
+   {
+    "x": -7.2,
+    "y": -21
+   },
+   {
+    "x": -7.2,
+    "y": -22.6,
+    "layer": "bottom"
+   },
+   {
+    "x": -7.2,
+    "y": -24.5
+   },
+   {
+    "x": 5.53,
+    "y": -37.23
+   },
+   {
+    "x": 5.53,
+    "y": -41.3,
+    "layer": "top"
+   },
+   {
+    "x": 5.53,
+    "y": -42.4
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.4mm"
+  },
+  "note": "FAILS SWAP_NO_ROOM: 17-lane full reversal needs 17.4 mm of straight; kinks added for room (#h4-#h10) leave sub-0.2 mm jogs. Default: 36 vias, 586 mm."
+ },
+ "dataset-srj18__samples~sample002__B1#y-21.85": {
+  "dedupe": true,
+  "path": [
+   {
+    "x": 19,
+    "y": -21.85
+   },
+   {
+    "x": -10.5,
+    "y": -21.85
+   },
+   {
+    "x": -10.5,
+    "y": 16.5
+   },
+   {
+    "x": -2.62,
+    "y": 16.5
+   },
+   {
+    "x": -2.62,
+    "y": 12.9,
+    "layer": "top"
+   },
+   {
+    "x": -2.62,
+    "y": 9.9
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps",
+   "layer": "bottom"
+  },
+  "note": "FAILS tap stand-off: dataset lists each line twice (source_trace_N and source_net_N); routed 8 with dedupe. Everything fits except the tap under the big TH part: lane 1.22 mm from a 1.7 mm TH pad centre, router wants a square exit + 45 jog. 0.25 mm pitch variant (#u12.9) hit placeSwapBlock \"gaps never all held\" again."
+ },
+ "dataset-srj13__dataset-dist~example-23__B0#cw": {
+  "path": [
+   {
+    "x": -17.5,
+    "y": -2.6
+   },
+   {
+    "x": -7.4,
+    "y": -2.6
+   },
+   {
+    "x": -7.4,
+    "y": 13.5
+   },
+   {
+    "x": -30.6,
+    "y": 13.5
+   },
+   {
+    "x": -30.6,
+    "y": -17.6
+   },
+   {
+    "x": -37.1,
+    "y": -24.1
+   },
+   {
+    "x": -40.6,
+    "y": -24.1,
+    "layer": "top"
+   },
+   {
+    "x": -42.3,
+    "y": -24.1
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": "auto"
+  },
+  "note": "FAILS SWAP_NO_ROOM: QFP corner group into a connector needs a full 17-lane reversal whichever way round the corner the tap row runs (both directions tried, #p5 and #cw); no 20.5 mm straight clear on both layers found. Default: 58 vias, 824 mm."
  }
 }
