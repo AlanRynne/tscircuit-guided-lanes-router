@@ -693,7 +693,8 @@ export interface BundleReport {
   /**
    * `path: "auto"`: the guide the planner drew and the layer it starts on (pass both back as `path` and `layer` to
    * edit it), the lattice step (mm),
-   * how far each end starts in front of its pads (mm), and the search states expanded.
+   * how far each end starts in front of its pads (mm), and the search states expanded. `tries`: plans that were
+   * refused before this one (other exits, larger stand-offs), each with its refusal's code.
    */
   autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */

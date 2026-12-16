@@ -4,6 +4,7 @@ import { bundleLabel } from "./bundle"
 import { planBundle } from "./router"
 import type { TreePlan } from "./tree"
 import type { BundleConfig, SimpleRouteJsonInput, TreeOptions } from "./types"
+import { solveGuidedLanes } from "./index"
 
 export interface SuggestOptions {
   /** Grid the suggested points are snapped to, in mm. Default 0.5; 0 turns snapping off. */
@@ -15,11 +16,26 @@ export interface SuggestedGuides {
   path: Pt[]
   /** Each ends on the trunk or on another branch. */
   branches: Pt[][]
-  /** The guides planner's plan for these guides (its `order` is the order they deliver the lanes in). */
-  plan: TreePlan
+  /** The guides planner's plan for these guides (its `order` is the order they deliver the lanes in). Absent for direct entry. */
+  plan?: TreePlan
+  /** Direct entry: the layer the guide starts on (pass it as the bundle's `layer` with the path). */
+  layer?: string
   /** How tidy the suggestion is ("snapped", "merged": collinear points merged but not snapped, "raw": the search tree as found), and anything the designer should know. */
   tidy: "snapped" | "merged" | "raw"
   notes: string[]
+}
+
+/**
+ * Direct entry at both ends: the guide `path: "auto"` plans (src/autopath.ts), validated by routing the bundle on
+ * it alone (other connections are left unrouted). Its refusal is thrown when no plan routes. Not snapped: the
+ * planner's ends sit exactly in front of the pads.
+ */
+function suggestDirect(srj: SimpleRouteJsonInput, cfg: BundleConfig): SuggestedGuides {
+  const { autoPath: _auto, path: _path, layer: _layer, ...rest } = cfg
+  const { report } = solveGuidedLanes(srj, { bundles: [{ ...rest, path: "auto" }], unguided: "pass" })
+  const planned = report.bundles[0]!.autoPath!
+  const notes = (planned.tries ?? []).map((t) => `refused first: ${t}`)
+  return { path: planned.path, branches: [], layer: planned.layer, tidy: "raw", notes }
 }
 
 const treeOpts = (cfg: BundleConfig): TreeOptions => (typeof cfg.tree === "object" ? cfg.tree : {})
@@ -41,6 +57,7 @@ const BESIDE = 2.5
  * does, TREE_NO_ROUTE says why.
  */
 export function suggestGuides(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0, opts: SuggestOptions = {}): SuggestedGuides {
+  if ((cfg.entry ?? "direct") === "direct" && !cfg.tree && !cfg.branches?.length) return suggestDirect(srj, cfg)
   const label = bundleLabel(cfg, index)
   if (cfg.vias === "auto") throw new GuidedLanesError("CONFIG_INVALID", label, 'suggestGuides can\'t suggest guides for vias: "auto": the guides planner places no vias')
   const pins = treeOpts(cfg).pins
@@ -208,7 +225,7 @@ function checkLines(lines: Pt[][]): string | undefined {
 }
 
 const num = (v: number) => String(Math.round(v * 1000) / 1000 + 0)
-const ptText = (q: Pt) => `{ x: ${num(q.x)}, y: ${num(q.y)} }`
+const ptText = (q: Pt & { layer?: string }) => `{ x: ${num(q.x)}, y: ${num(q.y)}${q.layer ? `, layer: ${JSON.stringify(q.layer)}` : ""} }`
 
 /** The guides as TypeScript to paste into a bundle config: `path: [...],` and `branches: [...],`, numbers rounded to µm. */
 export function formatGuides(g: { path: Pt[]; branches: Pt[][] }): string {

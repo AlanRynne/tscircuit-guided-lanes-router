@@ -9,7 +9,7 @@ import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { lockOf, replayLock } from "./lock"
-import { type AutoPathResult, planDirectPath } from "./autopath"
+import { type AutoPathResult, exitCandidates, planDirectPath } from "./autopath"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -98,19 +98,88 @@ const PIN_REACH = 1.5
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
   // A locked bundle (Phase 4 S) replays its stored route: no stage 1, relax or tune, only the recheck.
   if (cfg.lock !== undefined) return stage("stage1", () => replayLock(ctx, cfg, index))
-  // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one.
-  let planned: AutoPathResult | undefined
+  // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one; if that route fails in a
+  // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
-    const rb = resolveBundle(ctx.srj, cfg, index)
-    if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
-      throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
-    planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed }))
-    cfg = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
+    const { routed, planned, cfg: used, tries } = planAndRoute(ctx, cfg, index, relax, opts)
+    const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}) } }
+    return { ...routed, report: { ...report, locked: lockOf(ctx.srj, used, index, routed) } }
   }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
-  const report = planned ? { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded } } : routed.report
+  const report = routed.report
   // Every route is stored in its report, ready to pass back as `lock`.
   return { ...routed, report: { ...report, locked: lockOf(ctx.srj, cfg, index, routed) } }
+}
+
+/** Route failures a different plan may avoid: stubs that can't take the exit, or too little room near an end. */
+const EXIT_CODES = new Set(["AMBIGUOUS_PAD_EXIT", "BUNDLE_DOES_NOT_FIT"])
+const STANDOFF_CODES = new Set(["SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION", "UNCOUPLED_TOO_LONG"])
+/** At most this many plans per bundle, and no new one after this long (ms). */
+const MAX_TRIES = 6
+const TRY_BUDGET_MS = 15_000
+/** Extra stand-offs (mm, start then end) to try after a failure near the ends. */
+const STANDOFFS: [number, number][] = [
+  [1, 0],
+  [0, 1],
+  [1, 1],
+  [2, 2],
+]
+
+interface PlanVariant {
+  exits?: [Pt | undefined, Pt | undefined]
+  fitStubs?: boolean
+  extraStandoff?: [number, number]
+}
+
+const dirName = (d: Pt | undefined) => (d ? ["→", "↗", "↑", "↖", "←", "↙", "↓", "↘"][((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 8) + 8) % 8] : "avg")
+const variantName = (v: PlanVariant) => `exits ${dirName(v.exits?.[0])}/${dirName(v.exits?.[1])}${v.fitStubs ? " (offset for stubs)" : ""}, stand-off +${(v.extraStandoff ?? [0, 0]).join("/")} mm`
+
+/**
+ * path: "auto": plan, route, and on a failure another plan may avoid, plan again. A stub that can't take the
+ * end's exit (pads on two sides of a corner) tries the other ways the end's pads face; a too-short segment or a
+ * collision near an end tries larger stand-offs. The first route that passes wins; if none does, the first
+ * failure is thrown (the plan a user would get without the retries).
+ */
+function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions) {
+  const rb = resolveBundle(ctx.srj, cfg, index)
+  if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
+    throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
+  const t0 = performance.now()
+  const queue: PlanVariant[] = [{}]
+  const seen = new Set<string>()
+  const tries: string[] = []
+  let first: unknown
+  let candidates: [Pt[], Pt[]] | undefined
+  while (queue.length && tries.length < MAX_TRIES && (tries.length === 0 || performance.now() - t0 < TRY_BUDGET_MS)) {
+    const v = queue.shift()!
+    const key = variantName(v)
+    if (seen.has(key)) continue
+    seen.add(key)
+    let planned: AutoPathResult | undefined
+    try {
+      planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, ...v }))
+      const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
+      const routed = routeAndRelax(ctx, used, index, relax, opts)
+      return { routed, planned, cfg: used, tries }
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      first ??= e
+      tries.push(`${key}: ${e.code}`)
+      const exits: [Pt | undefined, Pt | undefined] = v.exits ?? (planned ? [planned.exits[0], planned.exits[1]] : [undefined, undefined])
+      if (EXIT_CODES.has(e.code)) {
+        // The same exits again, offset so sideways pads reach their lanes, before other exits.
+        if (e.code === "AMBIGUOUS_PAD_EXIT" && v.exits && !v.fitStubs) queue.unshift({ ...v, fitStubs: true })
+        candidates ??= exitCandidates(ctx.srj, rb)
+        // Other exits at the end the refusal names (both, when it names neither), keeping the other end's.
+        const end = /end stub|far end/.test(e.message) ? 1 : /start stub|start end/.test(e.message) ? 0 : -1
+        for (const k of end === -1 ? [0, 1] : [end])
+          for (const d of candidates[k]!.slice(1)) queue.push({ ...v, exits: k === 0 ? [d, exits[1]] : [exits[0], d] })
+      }
+      if (STANDOFF_CODES.has(e.code) || (e.code === "BUNDLE_DOES_NOT_FIT" && !planned))
+        for (const st of STANDOFFS) queue.push({ exits, extraStandoff: st })
+    }
+  }
+  throw first
 }
 
 function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions): RoutedBundle {

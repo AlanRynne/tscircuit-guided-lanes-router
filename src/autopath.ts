@@ -37,11 +37,17 @@ export interface AutoPathResult {
   expanded: number
   /** How far each end starts in front of its pads (mm). */
   standoff: [number, number]
+  /** The direction each end was left in (octilinear unit vectors), start then end. */
+  exits: [Pt, Pt]
 }
 
 export interface AutoPathOptions {
   /** Extra distance (mm) added to each end's stand-off, start then end. */
   extraStandoff?: [number, number]
+  /** Leave an end in this direction (octilinear) instead of the one its pads face on average, start then end. */
+  exits?: [Pt | undefined, Pt | undefined]
+  /** Start each end offset so pads facing sideways or diagonally can reach their lanes (EndGroup.offsets). */
+  fitStubs?: boolean
   /** Lattice step (mm). Default a third of the corner length, within 0.2–0.5 mm, then half that if nothing fits. */
   step?: number
   /** Extra stand-off (mm) at both ends. */
@@ -67,6 +73,13 @@ interface EndGroup {
   front: number
   /** Half the group's spread across n. */
   halfSpan: number
+  /**
+   * Lateral offsets (mm along perpLeft(n), from c) the guide may start at so every pad that faces sideways or
+   * diagonally can reach its lane: its lane must lie on the side the pad faces (past the pad, when sideways).
+   * Only with `fitStubs` (a retry): plans are left free first, as the lane order it assumes isn't always the
+   * router's.
+   */
+  offsets: [number, number]
 }
 
 const DIRS: Pt[] = [
@@ -113,7 +126,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const halfBundle = dMax + w / 2
   const c0 = defaultCornerLength(dMax, w)
 
-  const [A, B] = endGroups(srj, rb)
+  const [A, B] = endGroups(srj, rb, opts.exits, opts.fitStubs)
   // Lattice: fine enough to thread gaps, coarse enough that a corner length is a few steps.
   const h = opts.step ?? defaultStep(c0)
   const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
@@ -188,10 +201,12 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   }
   const endsOf = (g: EndGroup, P0: Pt, okLayers: number[]): Map<number, End>[] => {
     const lat = perpLeft(g.n)
-    const M = Math.ceil(maxOffset(g) / h)
+    const [lo, hi] = g.offsets
+    const M = Math.ceil(Math.max(maxOffset(g), Number.isFinite(lo) ? Math.abs(lo) : 0, Number.isFinite(hi) ? Math.abs(hi) : 0) / h)
     const byLayer = layers.map(() => new Map<number, End>())
     for (let o = -M; o <= M; o++) {
       const off = o * h
+      if (off < lo - 1e-9 || off > hi + 1e-9) continue
       const len = lead(g) + Math.abs(off)
       const far = add(add(P0, mul(lat, off)), mul(g.n, len))
       const cell = cellOf(far)
@@ -373,6 +388,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     step: h,
     expanded,
     standoff: [standoff(0), standoff(1)],
+    exits: [A.n, B.n],
   }
 }
 
@@ -397,7 +413,7 @@ function tidy(pts: GuidedPt[]): GuidedPt[] {
 }
 
 /** Split the bundle's pads into its two ends and find how each is left. */
-function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [EndGroup, EndGroup] {
+function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | undefined, Pt | undefined], fitStubs = false): [EndGroup, EndGroup] {
   const pads = rb.connections.map((conn) => padsOf(srj, conn, rb, "direct", false))
   for (const [k, ps] of pads.entries())
     if (ps.length !== 2) fail("MULTI_DROP_NET", rb, `connection ${rb.connections[k]!.name} has ${ps.length} pad(s); path: "auto" needs one at each end`, rb.connections[k]!.name)
@@ -409,13 +425,35 @@ function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [EndGroup, En
   if (A.length !== B.length) fail("MULTI_DROP_NET", rb, "path: \"auto\" can't tell the bundle's two ends apart: each lane needs one pad at each")
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
-  return [group(A, cA, cB, rb), group(B, cB, cA, rb)]
+  return [group(A, cA, cB, rb, exits?.[0], fitStubs), group(B, cB, cA, rb, exits?.[1], fitStubs)]
 }
 
-function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle): EndGroup {
+/**
+ * The directions worth trying to leave each end in, start then end, best first: the one its pads face on
+ * average, then each way some of its pads face, most pads first. Pads on two sides of a part's corner face two
+ * ways, and the average (the diagonal between them) leaves both sets of stubs at an angle they can't take.
+ */
+export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [Pt[], Pt[]] {
+  const [A, B] = endGroups(srj, rb)
+  const list = (g: EndGroup, other: EndGroup): Pt[] => {
+    const towards = norm(sub(other.c, g.c))
+    const count = new Map<number, number>()
+    for (const pad of g.pads) {
+      const k = octant(padExitDirection(pad, g.pads, towards, other.c, rb))
+      count.set(k, (count.get(k) ?? 0) + 1)
+    }
+    const first = octant(g.n)
+    const rest = [...count.entries()].filter(([k]) => k !== first).sort((a, b) => b[1] - a[1] || dot(norm(DIRS[b[0]]!), towards) - dot(norm(DIRS[a[0]]!), towards))
+    return [first, ...rest.map(([k]) => k)].map((k) => norm(DIRS[k]!))
+  }
+  return [list(A, B), list(B, A)]
+}
+
+function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, exit?: Pt, fitStubs = false): EndGroup {
   const towards = norm(sub(other, c))
   let sum = { x: 0, y: 0 }
-  for (const pad of pads) sum = add(sum, padExitDirection(pad, pads, towards, other, rb))
+  if (exit) sum = exit
+  else for (const pad of pads) sum = add(sum, padExitDirection(pad, pads, towards, other, rb))
   const n = DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!
   const nu = norm(n)
   const lat = perpLeft(nu)
@@ -426,7 +464,33 @@ function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle): EndGroup {
     front = Math.max(front, dot(sub(pad.pos, c), nu) + r)
     halfSpan = Math.max(halfSpan, Math.abs(dot(sub(pad.pos, c), lat)))
   }
-  return { pads, c, n: nu, front, halfSpan }
+  return { pads, c, n: nu, front, halfSpan, offsets: fitStubs ? stubOffsets(pads, c, nu, towards, other, rb) : [-Infinity, Infinity] }
+}
+
+/**
+ * The offsets an end's guide may start at (see EndGroup.offsets), assuming lanes take the pads' order across
+ * the guide (as they do unless the far end swaps them). Unbounded when no pad faces off the guide, or when the
+ * constraints conflict (the router then says which stub can't be built).
+ */
+function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle): [number, number] {
+  const lat = perpLeft(n)
+  const N = pads.length
+  const dMax = ((N - 1) * rb.pitch) / 2
+  const sorted = pads.map((pad) => ({ pad, l: dot(sub(pad.pos, c), lat) })).sort((a, b) => a.l - b.l)
+  let lo = -Infinity
+  let hi = Infinity
+  for (const [i, { pad, l }] of sorted.entries()) {
+    const e = padExitDirection(pad, pads, towards, other, rb)
+    const along = dot(e, n)
+    const side = dot(e, lat)
+    if (along > 0.99 || along < -0.01 || Math.abs(side) < 0.1) continue
+    // Sideways: the lane runs past the pad's edge (plus half a lane); diagonally: just on the pad's side.
+    const need = along < 0.5 ? (pad.shape ? reachAlong(pad.shape, lat) : 0) + rb.width / 2 + 0.05 : 0.05
+    const base = l + dMax - i * rb.pitch
+    if (side > 0) lo = Math.max(lo, base + need)
+    else hi = Math.min(hi, base - need)
+  }
+  return lo <= hi ? [lo, hi] : [-Infinity, Infinity]
 }
 
 /** Half a shape's extent along a unit direction. */
