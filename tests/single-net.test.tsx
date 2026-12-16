@@ -162,3 +162,18 @@ describe("power nets (tree.mergeNets, supported)", () => {
     expect(r.report!.bundles[0]!.kind).toBe("trace")
   })
 })
+
+describe("a pad a hair off the lane line (srj05 SD socket)", () => {
+  // Imported boards put pads 1e-5 mm or so off a drawn guide. The straight exit used to end on the pad's
+  // line, not the lane's, so the lane's last straight came out a hair skewed and a via row on it found no
+  // lane there ("no lane runs on the line").
+  const P = (x: number, y: number, layer?: string) => (layer ? { x, y, layer } : { x, y })
+  const path = [P(-29, 0), P(-20, 0, "bottom"), P(10, 0, "top"), P(29, 0)]
+  for (const bundle of [{ trace: "clk" }, { bus: "BUS" }] as const)
+    test(`a via row on a ${"trace" in bundle ? "single trace" : "bus of one"} routes`, () => {
+      const srj = renderBoard({ starts: [{ name: "clk", at: [-30, 0.00005] }] })
+      const { traces, report } = solveGuidedLanes(srj, { bundles: [{ ...bundle, path } as BundleConfig] })
+      expect(traces[0]!.route.filter((r: any) => r.route_type === "via").length).toBe(2)
+      expect(report.bundles[0]!.viaRows!.length).toBe(2)
+    })
+})

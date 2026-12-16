@@ -218,7 +218,85 @@ export function placeSwapBlock(input: SwapBlockInput): SwapBlock {
   return stage("swaps", () => placeSwapBlockTimed(input))
 }
 
+/** A swap block that can't be laid out (its gaps never all hold); the caller tries another place or refuses. */
+export class SwapLayoutError extends Error {}
+
 function placeSwapBlockTimed(input: SwapBlockInput): SwapBlock {
+  const spread = spreadSlots(input)
+  return spread ? placeSpread(input, spread) : placeBlock(input)
+}
+
+/**
+ * Slots for a block whose bundle is too tight for it, or undefined when the slots will do. A via sits on its
+ * lane's slot, so a neighbouring lane passes it one slot gap away: under pad/2 + width/2 + viaToTrace, no timing
+ * of the section can keep that gap, at any order. The slots then spread about their middle (as a via row's lanes
+ * do), far enough that every lane that moves jogs a whole segment at 45° and two jogging side by side keep the
+ * trace gap.
+ */
+function spreadSlots(input: SwapBlockInput): number[] | undefined {
+  const { width: w, traceGap, minSegment: lmin } = input
+  const passGap = input.via.pad / 2 + w / 2 + input.clearance.viaToTrace
+  const ys = [...input.slots].sort((a, b) => a - b)
+  if (ys.length < 2) return undefined
+  const p = Math.min(...ys.slice(1).map((y, i) => y - ys[i]!))
+  if (p >= passGap - 1e-9) return undefined
+  const c = (ys[0]! + ys[ys.length - 1]!) / 2
+  let P = Math.max(passGap, Math.SQRT2 * (w + traceGap))
+  for (let i = 0; i < 400; i++, P += 0.01) {
+    const D = input.slots.map((y) => c + ((y - c) * P) / p)
+    const shifts = D.map((x, k) => Math.abs(x - input.slots[k]!))
+    if (shifts.every((sh) => sh < 1e-9 || sh * Math.SQRT2 >= lmin - 1e-9)) return D
+  }
+  throw new SwapLayoutError("placeSwapBlock: no spread of the slots gives every jog a whole segment")
+}
+
+/** The block on spread slots, with 45° fans out of the bundle's slots before it and back in after. */
+function placeSpread(input: SwapBlockInput, D: number[]): SwapBlock {
+  const u = norm(input.dir)
+  const nrm = perpLeft(u)
+  const at = (t: number, y: number) => add(input.at, add(mul(u, t), mul(nrm, y)))
+  const { width: w, traceGap, minSegment: lmin } = input
+  const { pad, hole } = input.via
+  const viaGap = Math.max(pad + input.clearance.viaToVia, hole + input.clearance.holeToHole)
+  const passGap = pad / 2 + w / 2 + input.clearance.viaToTrace
+  const d = input.slots
+  const n = input.target.length
+  const shift = (k: number) => Math.abs(D[k]! - d[k]!)
+  const fan = Math.max(...D.map((_, k) => shift(k)))
+  const F = lmin + fan
+  const ok = (lanes: SwapLane[]) => {
+    const segs = lanes.map((l) => l.pts.slice(0, -1).map((a, k) => ({ a, b: l.pts[k + 1]!, layer: l.layers[k]! })))
+    const vias = lanes.map((l) => l.vias.map((k) => l.pts[k]!))
+    for (let i = 0; i < n; i++)
+      for (let k = 0; k < n; k++) {
+        if (i === k) continue
+        for (const v of vias[i]!) {
+          if (segs[k]!.some((s) => pointSegDist(v, s.a, s.b) < passGap - 1e-7)) return false
+          if (vias[k]!.some((v2) => dist(v, v2) < viaGap - 1e-7)) return false
+        }
+        if (k > i) for (const a of segs[i]!) for (const b of segs[k]!) if (a.layer === b.layer && segSegDist(a.a, a.b, b.a, b.b) < w + traceGap - 1e-7) return false
+      }
+    return true
+  }
+  for (let g = 0; g < 10; g += 0.05) {
+    const t0 = F + g
+    const core = placeBlock({ ...input, at: at(t0, 0), slots: D })
+    const t1 = t0 + core.length + g
+    const L = t1 + fan + lmin
+    const lanes: SwapLane[] = core.lanes.map((cl, i) => {
+      const j = input.target[i]!
+      const pts = [at(0, d[i]!), at(F - shift(i), d[i]!), at(F, D[i]!), ...cl.pts, at(t1, D[j]!), at(t1 + shift(j), d[j]!), at(L, d[j]!)]
+      const layers = [input.layer, input.layer, input.layer, ...cl.layers, input.layer, input.layer, input.layer]
+      const l: SwapLane = { pts, layers, vias: cl.vias.map((k) => k + 3) }
+      mergeCollinear(l)
+      return l
+    })
+    if (ok(lanes)) return { sections: core.sections, lanes, length: L, viaCount: core.viaCount }
+  }
+  throw new SwapLayoutError("placeSwapBlock: the fans into the spread block never clear its vias")
+}
+
+function placeBlock(input: SwapBlockInput): SwapBlock {
   const sections = input.sections ?? planSwapSections(input.target)
   const u = norm(input.dir)
   const nrm = perpLeft(u)
@@ -425,7 +503,7 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
       return L.map((l) => ({ ...l, pts: l.pts.map((p) => ({ ...p })) }))
     }
   }
-  throw new Error("placeSwapBlock: a section's gaps never all held")
+  throw new SwapLayoutError("placeSwapBlock: a section's gaps never all held")
 }
 
 /**
