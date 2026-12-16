@@ -32,6 +32,7 @@ import {
   type CornerArc,
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
+import { SNAP_TRIES, shiftEnd, shortJogs, snapCandidates } from "./snap"
 import { parseLength } from "./units"
 import { LayerIndex, obstacleIndex, segBox, traceIndex, type Box, type TraceSeg } from "./spatial"
 import { edgeClearance, outlineBox } from "./rules"
@@ -1125,7 +1126,59 @@ function rowFromExits(ctx: RouteContext, cfg: BundleConfig, index: number, end: 
   return last
 }
 
+/**
+ * Route one bundle. A direct-entry bundle on a drawn guide that fails only on jogs under the minimum segment
+ * (its end a hair off the pads) is snapped: that end's last straight shifts sideways and the bundle routes again
+ * (see snap.ts). The report says how far each end moved (`snapped`).
+ */
 export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
+  try {
+    return routeBundleOnce(ctx, cfg, index)
+  } catch (err) {
+    const snapped = snapAndRetry(ctx, cfg, index, err)
+    if (snapped) return snapped
+    throw err
+  }
+}
+
+function snapAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
+  if (!(first instanceof GuidedLanesError) || first.code !== "SEGMENT_TOO_SHORT") return undefined
+  if (cfg.tree || (cfg.entry ?? "direct") !== "direct" || !cfg.path || cfg.path.length < 2 || cfg.snap === false) return undefined
+  const lmin = minSegmentLength(resolveBundle(ctx.srj, cfg, index).width)
+  const path0 = cfg.path
+  // Breadth-first over shifts of the end nearest each failing jog (each try is one more route of the bundle), so
+  // a one-shift fix is always found before a deeper one.
+  let tries = 0
+  let queue: { path: GuidedPt[]; err: GuidedLanesError; shifts: [number, number] }[] = [{ path: path0, err: first, shifts: [0, 0] }]
+  for (let depth = 0; depth < 3 && queue.length; depth++) {
+    const next: typeof queue = []
+    for (const { path, err, shifts } of queue) {
+      const jogs = shortJogs(err)
+      if (!jogs.length) continue
+      const A = path[0]!
+      const B = path[path.length - 1]!
+      const endOf = (q: Pt): 0 | 1 => (dist(q, A) <= dist(q, B) ? 0 : 1)
+      const end = endOf(jogs[0]!.at)
+      for (const d of snapCandidates(jogs.filter((j) => endOf(j.at) === end), lmin)) {
+        const moved = shiftEnd(path, end, d, lmin)
+        if (!moved) continue
+        if (tries++ >= SNAP_TRIES) return undefined
+        const s: [number, number] = end === 0 ? [shifts[0] + d, shifts[1]] : [shifts[0], shifts[1] + d]
+        try {
+          const r = routeBundleOnce(ctx, { ...cfg, path: moved }, index)
+          r.report.snapped = { start: Math.round(s[0] * 1e4) / 1e4, end: Math.round(s[1] * 1e4) / 1e4 }
+          return r
+        } catch (e) {
+          if (e instanceof GuidedLanesError && e.code === "SEGMENT_TOO_SHORT" && e.segment) next.push({ path: moved, err: e, shifts: s })
+        }
+      }
+    }
+    queue = next
+  }
+  return undefined
+}
+
+function routeBundleOnce(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
@@ -1936,7 +1989,7 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         const L = dist(pts[s]!, pts[s + 1]!)
         const inPad = own.some((x) => pointInShape(pts[s]!, x.shape!) || pointInShape(pts[s + 1]!, x.shape!))
         if (L < lmin - 1e-9 && !inPad && !onExitJog(pts[s]!, pts[s + 1]!) && !onFanIn(pts[s]!, pts[s + 1]!) && !arcChord(pts[s]!, pts[s + 1]!))
-          tooShort.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${bs[li]!.name}, near ${fmt(pts[s]!)}`))
+          tooShort.push(Object.assign(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${bs[li]!.name}, near ${fmt(pts[s]!)}`), { segment: { at: pts[s]!, length: L } }))
       }
     })
     if (tooShort.length) throw Object.assign(tooShort[0]!, { also: tooShort })

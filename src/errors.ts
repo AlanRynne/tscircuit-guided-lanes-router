@@ -53,6 +53,8 @@ export class GuidedLanesError extends Error {
   readonly fix: string
   /** Stage 1 only: every lane's refusal on one pass (this error is the first), so a planner can blame without regard to lane order. */
   also?: GuidedLanesError[]
+  /** SEGMENT_TOO_SHORT from the final check: the short segment's first point and its exact length (for `snap`). */
+  segment?: { at: { x: number; y: number }; length: number }
   /** `planner: "guides"` TREE_NO_ROUTE: what to do about the pad (also summed up at the end of `message`). */
   hint?: { pad: string; nearestGuide?: { at: { x: number; y: number }; distance: number }; suggestMaxUncoupled?: string; exit?: { x: number; y: number } }
   /**
