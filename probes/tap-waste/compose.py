@@ -30,9 +30,15 @@ def sheet(name, title, panels, box):
         for j, t in enumerate(lines): d.text((x, th+ph+56+j*32), t, font=body_f, fill="#333")
     out.save(f"{D}/{name}.png")
     print(name, out.size)
-sheet("sheet-side", "Bus leaves along the pin column (your L case): 16 pins, 2.54 mm, lanes 0.6 mm",
+if len(sys.argv) == 1: sheet("sheet-side", "Bus leaves along the pin column (your L case): 16 pins, 2.54 mm, lanes 0.6 mm",
       [("SIDE-GUIDE-6", "Router today (each lane keeps its slot)"), ("SIDE-TAPER", "A. Tapered taps (prototype)"), ("SIDE-STEP3", "A'. Tapered in steps of 3 (prototype)")],
       (-32, -22, 8, 34))
-sheet("sheet-mid", "Bus leaves from the middle of the column (your V case)",
+if len(sys.argv) == 1: sheet("sheet-mid", "Bus leaves from the middle of the column (your V case)",
       [("MID-AUTO45", "Router today: T guide refused, auto finds this"), ("MID-V-FAN", "V fan (shape in your screenshot)"), ("MID-T-TAPER", "B. T end with tapered arms (prototype)")],
       (-33, -27, 8, 27))
+if len(sys.argv) > 1 and sys.argv[1] == "taper":
+    sheet("taper-before-after", "Tapered taps in the router: 16-pin 2.54 mm header, 0.6 mm lanes",
+          [("TAPER-OFF", "Before: taper: false"), ("TAPER-3", "After: the default, taper: 3"), ("TAPER-1", "taper: 1")], (-32, -22, 8, 34))
+if len(sys.argv) > 1 and sys.argv[1] == "tee":
+    sheet("tee-before-after", "T ends: a bus leaving a 16-pin header from its middle",
+          [("TEE-OFF", "Before: usual stubs (V fan)"), ("TEE", 'After: tee: "start"')], (-32, -22, 0, 22))

@@ -48,6 +48,12 @@ export const cases: Case[] = [
     board: board({ j2: MID_J2 }),
     bundles: [{ bus: "BUS", entry: "taps", path: [{ x: J1X + 3, y: 20 }, { x: J1X + 3, y: 19 }, { x: J1X + 22, y: 0 }, { x: 27, y: 0 }], branches: [[{ x: J1X + 3, y: -20 }, { x: J1X + 3, y: -19 }, { x: J1X + 22, y: 0 }]], tree: { planner: "guides" }, maxUncoupled: "14mm" }],
   },
+  {
+    id: "MID-DIRECT",
+    title: "Column exits square from its middle: plain bus (entry direct)",
+    board: board({ j2: MID_J2 }),
+    bundles: [{ bus: "BUS", path: [{ x: J1X + 3, y: 0 }, { x: 27, y: 0 }], maxUncoupled: "30mm" }],
+  },
   midT(4), midT(6), midT(8), midT(10),
   side(5), side(6), side(7), side(8), side(10),
   {

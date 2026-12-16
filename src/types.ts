@@ -275,6 +275,29 @@ export interface BundleConfig {
    */
   approach?: Pt[][] | Record<string, Pt[]>
   /**
+   * Taps only: tapered taps. Beside a row of taps, lanes run close to the pads instead of keeping their final
+   * slot along the whole row: before a group of taps joins, the lanes already running on that side shift out
+   * by the group's width with one 45° jog, so the bundle widens as lines join. A number is the group size
+   * (taps per jog): 1 jogs before every tap, 3 (the default) before every third. `false` (or 0) keeps every
+   * lane in its final slot from its tap on, as before. A jog that doesn't fit (a tap, a bend or a merging
+   * branch too near) is left out, so those lanes keep their slots there; if the tapered lanes still fail a
+   * check, the bundle is routed untapered. Not with vias, approach waypoints, layer changes, lane swaps,
+   * guard lanes or pairs (those bundles route untapered).
+   */
+  taper?: number | false
+  /**
+   * T ends. At an end where the lines leave a row of pads square to the path (a header column, a connector)
+   * and the row is wider than the bundle, join it like a T instead of a V fan: the pads nearest the path run
+   * straight in as the bundle's middle lanes, the others leave their pads, run along the row close to it
+   * (tapered: each arm is only as wide as the lanes it carries) and turn into the bundle beside the middle.
+   * `true` tries both ends, `"start"` or `"end"` one. The path's end point must sit at least 0.6 mm (two
+   * corner cuts) past the pads' copper, with straight room after it for the arms to turn in. An end that
+   * can't take a T keeps its usual stubs, and `report.tee` says why; if a T fails a later check, the bundle
+   * is routed without it (`report.tee.fallback`). Not at a taps start, nor with pairs, swaps, guard lanes,
+   * split bundles, layer changes or fanout exits.
+   */
+  tee?: boolean | "start" | "end"
+  /**
    * Taps only: more paths, making the guide a tree. Each branch ends on the trunk or on another
    * branch (on a straight, at 90° or less); lines tap into whichever straight of the tree is nearest,
    * and a branch's lanes merge into its parent as one group, at exact pitch. A branch point may carry
@@ -725,6 +748,18 @@ export interface BundleReport {
   negotiation?: NegotiationReport
   /** Where the bundle changes layer: one via row per change, in order along the path. */
   viaRows?: ViaRowReport[]
+  /**
+   * Taps with `taper`: the group size, each jog made (the line of the group it made room for, how many lines
+   * that group brought and how many lanes moved out), the jogs left out and why, and `untapered` when the
+   * tapered lanes failed a check and the bundle was routed with every lane in its final slot instead. `off`
+   * says why a bundle wasn't tapered at all (a pair, swaps, vias, ...).
+   */
+  taper?: { group: number; jogs: { before: string; width: number; moved: number }[]; skipped?: { before: string; reason: string }[]; untapered?: string; off?: string }
+  /**
+   * With `tee`: for each end asked for, the lines that run straight in (the T's middle) when it got a T, or
+   * why it didn't. `fallback` is the check a T failed, when the bundle was then routed without one.
+   */
+  tee?: { start?: { straight: string[] } | string; end?: { straight: string[] } | string; fallback?: string }
   /** Lane swaps (custom pin mappings): one entry per swap block, in the order they were placed (leaves first). */
   swaps?: SwapReport[]
   /** With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` counts each via as the DRC does (a fixed 1.6 mm). */

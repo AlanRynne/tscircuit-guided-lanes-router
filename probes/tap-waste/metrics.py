@@ -53,8 +53,10 @@ def metrics(path, zone_x=-15):
     bends = sum(len(t["route"]) - 2 for t in traces)
     return dict(length=total, min=mn, excess=100*(total/mn-1), worst=worst, blocked=blocked, blocked_zone=blocked_zone, standoff=far, vias=sum(1 for e in cj if e["type"]=="pcb_via"), bends=bends)
 if __name__ == "__main__":
-    rows = {}
+    import os
+    mp = f"{sys.path[0]}/out/metrics.json"
+    rows = json.load(open(mp)) if os.path.exists(mp) else {}
     for id in sys.argv[1:]:
         m = metrics(f"{sys.path[0]}/out/{id}.json"); rows[id] = m
         print(f"{id:14s} copper {m['length']:7.1f} mm (min {m['min']:.1f}, +{m['excess']:.1f}%, worst line {m['worst']:.2f}x)  blocked {m['blocked']:6.1f} mm²  J1 zone {m['blocked_zone']:6.1f} mm²  stand-off {m['standoff']:5.2f} mm  vias {m['vias']}  vertices {m['bends']}")
-    json.dump(rows, open(f"{sys.path[0]}/out/metrics.json", "w"), indent=1)
+    json.dump(rows, open(mp, "w"), indent=1)

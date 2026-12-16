@@ -148,7 +148,8 @@ describe("guides planner: TREE_NO_ROUTE says why and what to do", () => {
   test("a straight stage 1 keeps refusing: its last words are in the message", () => {
     // `near` is 2.4 mm under a trunk that five other lines have spread to within 1 mm of it, and no other guide is there.
     const five = [-20, -16, -12, -4, 0].map((x, i) => ({ name: `l${i}`, at: [x, -6] as P }))
-    const err = fails([...five, { name: "near", at: [8, -2.4] }], cfg({ branches: [] }))
+    // Untapered: tapered lanes would hug the five pads and leave `near` room on the trunk.
+    const err = fails([...five, { name: "near", at: [8, -2.4] }], cfg({ branches: [], taper: false }))
     expect(err.at).toBe("near")
     expect(err.message).toContain("stage 1 refused every straight it tried (last: SEGMENT_TOO_SHORT")
   })
@@ -221,7 +222,8 @@ describe("guides planner: checked by stage 1", () => {
     // for its tap there. It joins the branch beside it instead, with a bend to clear the merge.
     const five = [-20, -16, -12, -4, 0].map((x, i) => ({ name: `l${i}`, at: [x, -6] as P }))
     const side = [{ x: 12, y: -20 }, { x: 12, y: 0 }]
-    const { free, routed } = planAndRoute([...five, { name: "near", at: [8, -2.4] }], cfg({ branches: [side] }))
+    // Untapered (taper: false): tapered, the lanes hug the five pads and `near` has room on the trunk.
+    const { free, routed } = planAndRoute([...five, { name: "near", at: [8, -2.4] }], cfg({ branches: [side], taper: false }))
     expect(free.tapPoints.near!.x).toBe(12)
     expect(free.approach!.near).toHaveLength(1)
     expect(routed.traces.length).toBe(6)

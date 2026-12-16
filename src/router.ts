@@ -49,6 +49,8 @@ import { planZones, spliceZone, zoneStraights, zoneToWorld, type ZonePlan, type 
 import { checkZoneFit, type FitSpot } from "./fit"
 import { bendSkews, estimateLine } from "./skew"
 import { guardNetOf, isGuard, stitchTrace, stitchVias } from "./guard"
+import { taperCores, type TaperResult } from "./taper"
+import { planTee } from "./tee"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
 import { placeSwaps } from "./swap-pass"
 import type {
@@ -1126,10 +1128,49 @@ function rowFromExits(ctx: RouteContext, cfg: BundleConfig, index: number, end: 
 }
 
 export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number): RoutedBundle {
+  if (cfg.tree) {
+    const rb = resolveBundle(ctx.srj, cfg, index)
+    return routePlan(ctx, cfg, planFor(ctx, cfg, rb, cfg.entry ?? "direct", index), index)
+  }
+  // Tapered taps (src/taper.ts): if the tapered lanes fail a check, route with every lane in its final slot.
+  // T ends (src/tee.ts) likewise: if a T fails a check, the bundle is routed with its usual stubs there.
+  const group = cfg.entry === "taps" ? (cfg.taper === undefined ? DEFAULT_TAPER : cfg.taper || 0) : 0
+  const tees: TeeEnd[] = cfg.tee === true ? ["start", "end"] : cfg.tee === "start" || cfg.tee === "end" ? [cfg.tee] : []
+  let teeFailed: string | undefined
+  if (tees.length) {
+    const state = { jogs: 0, tees: 0 }
+    try {
+      return routeStage1(ctx, cfg, index, { taperGroup: group, tees }, state)
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError) || !state.tees) throw e
+      teeFailed = `${e.code}: ${e.message}`
+    }
+  }
+  const withTee = (r: RoutedBundle) => {
+    if (teeFailed) r.report.tee = { ...r.report.tee, fallback: teeFailed }
+    return r
+  }
+  const state = { jogs: 0, tees: 0 }
+  try {
+    return withTee(routeStage1(ctx, cfg, index, { taperGroup: group, tees: [] }, state))
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError) || !state.jogs) throw e
+    const r = routeStage1(ctx, cfg, index, { taperGroup: 0, tees: [] }, { jogs: 0, tees: 0 })
+    r.report.taper = { group, jogs: [], untapered: `${e.code}: ${e.message}` }
+    return withTee(r)
+  }
+}
+
+type TeeEnd = "start" | "end"
+
+/** Taps per jog when a tap bundle doesn't set `taper`. */
+export const DEFAULT_TAPER = 3
+
+function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: { taperGroup: number; tees: TeeEnd[] }, taperState: { jogs: number; tees: number }): RoutedBundle {
+  const { taperGroup } = opts
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
   const entry = cfg.entry ?? "direct"
-  if (cfg.tree) return routePlan(ctx, cfg, planFor(ctx, cfg, rb, entry, index), index)
   const N = rb.connections.length
   const w = rb.width
   const p = rb.pitch
@@ -1534,6 +1575,55 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     return pl ? offsetPolyline(virtualOf(pl.node), pl.d) : offsetPolyline(centerline, offsets[i]!)
   })
 
+  // Step 5b: tapered taps (src/taper.ts): lanes beside a row of taps run close to the pads and step out
+  // before each group of taps joins. Bundles whose lanes change layer, swap, carry guards or come in through
+  // vias or approaches keep every lane in its final slot.
+  let taper: TaperResult | undefined
+  let taperReport: BundleReport["taper"] | undefined
+  if (taps && taperGroup > 0) {
+    const off =
+      rb.kind === "pair"
+        ? "a pair"
+        : rb.layers
+          ? "a split bundle"
+          : rb.guards
+            ? "guard lanes"
+            : swapEnds
+              ? "lane swaps"
+              : layeredTree || deferLayers || changes.length
+                ? "layer changes or vias"
+                : undefined
+    if (off) taperReport = { group: taperGroup, jogs: [], off }
+    else {
+      const byName = new Map(ordered.map((l, i) => [l.conn.name, cores[i]!]))
+      taper = taperCores({
+        group: taperGroup,
+        pitch: p,
+        lmin,
+        stubJog: lmin,
+        nodeLines,
+        parentOf,
+        // Lines that come in through vias or approach waypoints stay in their slots; a jog they'd have to take is left out.
+        ...(() => {
+          const all = ordered.flatMap((l) => {
+            const t = tapOf.get(l.conn.name)
+            const pl = placeOf.get(l.conn.name)
+            return t && pl ? [{ name: l.conn.name, node: t.node, s: t.s, lat: t.lat, segA: t.segA, segB: t.segB, T: t.T, d: pl.d, fixed: t.vias.length > 0 || t.approach.length > 0 || !!t.autoVia }] : []
+          })
+          return { taps: all.filter((t) => !t.fixed), fixed: all.filter((t) => t.fixed) }
+        })(),
+        cores: byName,
+      })
+      ordered.forEach((l, i) => (cores[i] = byName.get(l.conn.name)!))
+      taperState.jogs = taper.jogs.length
+      taperReport = {
+        group: taperGroup,
+        jogs: taper.jogs.map(({ before, width, moved }) => ({ before, width, moved })),
+        ...(taper.skipped.length ? { skipped: taper.skipped.map(({ before, reason }) => ({ before, reason })) } : {}),
+      }
+    }
+  }
+
   // Step 6: segment lengths on the lane cores (stub-adjusted ends are checked below).
   // All of them are collected, as in step 7 below: the first would depend on the lane order.
   const checkCores = (cs: Pt[][]) => {
@@ -1626,7 +1716,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       const qLat = dot(sub(tap.T, S), n)
       const e = mul(n, -Math.sign(qLat))
       const half = tap.vias.length ? tap.viaD / 2 : tap.approach.length ? w / 2 : padHalfExtent(lane.start, e)
-      const jog = Math.max(lmin, p)
+      // A tapered node's taps step onto their lane at the minimum segment: its jogs sit between the taps.
+      const jog = taper?.nodes.has(tap.node) ? lmin : Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       if (qLat * Math.sign(tap.lat) <= 0 || Math.abs(qLat) < half + lmin + jog - 1e-9)
         fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${Math.abs(qLat).toFixed(2)} mm from its lane, too close for a square exit and a 45° jog`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
@@ -1716,6 +1807,57 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
         done.push({ st, via: viaAt(x.pad, st) })
       }
     }
+  // T ends (src/tee.ts): a row of pads square to the path at a plain end joins the bundle like a T (the
+  // middle pads straight in, the others along tapered arms) instead of a V fan. Its stubs replace the usual ones.
+  let teeReport: BundleReport["tee"] | undefined
+  if (opts.tees.length) {
+    teeReport = {}
+    const off =
+      rb.kind === "pair"
+        ? "a pair"
+        : rb.layers
+          ? "a split bundle"
+          : rb.guards
+            ? "guard lanes"
+            : swapEnds
+              ? "lane swaps"
+              : changes.length || layeredTree || deferLayers
+                ? "layer changes or vias"
+                : entry === "fanout"
+                  ? "fanout exits"
+                  : undefined
+    for (const which of opts.tees) {
+      if (off || (which === "start" && taps)) {
+        teeReport[which] = off ?? "the lines tap in along the path"
+        continue
+      }
+      const u = which === "start" ? u0 : uN
+      const pads = ordered.map((l) => (which === "start" ? l.start : l.end))
+      const facing = pads.every((pd) => pd.shape && dot(exits.get(pd)!, u) > 1 - 1e-6)
+      if (!facing) {
+        teeReport[which] = "the pads don't all face along the path"
+        continue
+      }
+      const plan = planTee({
+        origin: which === "start" ? P0 : Pn,
+        u,
+        pitch: p,
+        lmin,
+        lanes: ordered.map((l, li) => {
+          const pd = pads[li]!
+          const core = cores[li]!
+          return { name: l.conn.name, pad: pd.pos, half: padHalfExtent(pd, u), core: which === "start" ? core[0]! : core[core.length - 1]! }
+        }),
+      })
+      if (typeof plan === "string") {
+        teeReport[which] = plan
+        continue
+      }
+      ordered.forEach((l, li) => exitStubs.set(pads[li]!, { pts: plan.stubs.get(l.conn.name)!, j: plan.join.get(l.conn.name)! }))
+      teeReport[which] = { straight: plan.straight }
+      taperState.tees++
+    }
+  }
   const built = ordered.flatMap((lane, li) => {
     try {
       return [buildLane(lane, li)]
@@ -2426,6 +2568,8 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
       ...(delaySkew !== undefined ? { delaySkew } : {}),
       ...(bendSkew.length ? { bendSkew } : {}),
       ...(swapsReport.length ? { swaps: swapsReport } : {}),
+      ...(taperReport ? { taper: taperReport } : {}),
+      ...(teeReport ? { tee: teeReport } : {}),
       ...(rows.length || split?.rows.length ? { viaRows: [...rows.map((r) => ({ at: r.at, from: r.from, to: r.to, rows: r.rows, length: r.length, halfWidth: r.halfWidth, rowPitch: r.rowPitch })), ...(split?.rows ?? [])] } : {}),
       ...(split ? { split: { layers: rb.layers!, lanes: split.byLayer } } : {}),
       totalLength: signal(planarOf(lanesPts)).reduce((a, b) => a + b, 0),
