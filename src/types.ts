@@ -691,10 +691,11 @@ export interface ViaRowReport {
 export interface BundleReport {
   bundle: string
   /**
-   * `path: "auto"`: the guide the planner drew (pass it back as `path` to edit it), the lattice step (mm),
+   * `path: "auto"`: the guide the planner drew and the layer it starts on (pass both back as `path` and `layer` to
+   * edit it), the lattice step (mm),
    * how far each end starts in front of its pads (mm), and the search states expanded.
    */
-  autoPath?: { path: GuidedPt[]; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
+  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /** "trace": a single guided net (`trace`). */
