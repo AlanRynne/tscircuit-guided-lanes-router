@@ -75,16 +75,15 @@ describe('planned guides with layer changes (path: "auto")', () => {
       expect(traces.reduce((k, t) => k + t.route.filter((p) => p.route_type === "via").length, 0)).toBe(19)
     })
 
-  // Pins on two sides of a QFP corner: the average exit (the diagonal) leaves the right-side pins no stub, so the
-  // first plan is refused; the retry leaves along the top-side pins' exit, and then offset so the right-side
-  // pins' lanes run past them.
-  test("QFP corner pins: retried with another exit, all lines routed", () => {
+  // Pins on two sides of a QFP corner: the guide leaves along the average exit (the diagonal between them) and
+  // each pin gets its own lead onto it (src/corner.ts), so the first plan routes.
+  test("QFP corner pins: per-pin leads, all lines routed on the first plan", () => {
     const { traces, report } = solveGuidedLanes(cornerSrj() as any, { bundles: [{ bus: "B0", path: "auto", maxUncoupled: "15mm" }] })
     expect(traces.length).toBe(5)
     const planned = report.bundles[0]!.autoPath!
-    // Leaving up along the top-side pins, centred, still leaves the right-side pins' lanes behind them; offset, it routes.
-    expect(planned.tries).toEqual(["exits avg/avg, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT", "exits ↑/↓, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT"])
-    expect(planned.path[1]!.x).toBeCloseTo(planned.path[0]!.x, 6)
+    expect(planned.tries).toBeUndefined()
+    const d = { x: planned.path[1]!.x - planned.path[0]!.x, y: planned.path[1]!.y - planned.path[0]!.y }
+    expect(d.x).toBeCloseTo(d.y, 6)
   })
 
   test("suggestGuides on a direct-entry bus returns the planned guide, layer vertex included", () => {

@@ -1,6 +1,7 @@
 import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, segSegDist, segShapeDist, sub } from "./geometry"
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
-import { padExitDirection } from "./router"
+import { type Crowd, padCrowd, padExitDirection } from "./router"
+import { cornerLeads, leadEnd } from "./corner"
 import { GuidedLanesError } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
@@ -425,7 +426,8 @@ function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | 
   if (A.length !== B.length) fail("MULTI_DROP_NET", rb, "path: \"auto\" can't tell the bundle's two ends apart: each lane needs one pad at each")
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
-  return [group(A, cA, cB, rb, exits?.[0], fitStubs), group(B, cB, cA, rb, exits?.[1], fitStubs)]
+  const crowd = padCrowd(srj)
+  return [group(A, cA, cB, rb, crowd, exits?.[0], fitStubs), group(B, cB, cA, rb, crowd, exits?.[1], fitStubs)]
 }
 
 /**
@@ -439,7 +441,7 @@ export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [
     const towards = norm(sub(other.c, g.c))
     const count = new Map<number, number>()
     for (const pad of g.pads) {
-      const k = octant(padExitDirection(pad, g.pads, towards, other.c, rb))
+      const k = octant(padExitDirection(pad, g.pads, towards, other.c, rb, false, padCrowd(srj)))
       count.set(k, (count.get(k) ?? 0) + 1)
     }
     const first = octant(g.n)
@@ -449,22 +451,41 @@ export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [
   return [list(A, B), list(B, A)]
 }
 
-function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, exit?: Pt, fitStubs = false): EndGroup {
+function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd, exit?: Pt, fitStubs = false): EndGroup {
   const towards = norm(sub(other, c))
-  let sum = { x: 0, y: 0 }
-  if (exit) sum = exit
-  else for (const pad of pads) sum = add(sum, padExitDirection(pad, pads, towards, other, rb))
-  const n = DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!
-  const nu = norm(n)
+  const exitsOf = pads.map((pad) => padExitDirection(pad, pads, towards, other, rb, false, crowd))
+  // Pads facing other ways than n (a corner) take their own leads first (src/corner.ts): the end is where those end.
+  const leadsFor = (nu: Pt) =>
+    cornerLeads(
+      pads.map((pad, i) => ({ key: i, pos: pad.pos, e: exitsOf[i]!, half: pad.shape ? reachAlong(pad.shape, exitsOf[i]!) : 0, reach: (d: Pt) => (pad.shape ? reachAlong(pad.shape, d) : 0) })),
+      nu,
+      rb.pitch,
+      minSegmentLength(rb.width),
+    )
+  const sum = exit ?? exitsOf.reduce((s, e) => add(s, e), { x: 0, y: 0 })
+  let nu = norm(DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!)
+  let leads = leadsFor(nu)
+  // Pads on three or four sides: the average can face 135° off some of them; leave along the side that faces
+  // the other end most instead (the other sides' pads wrap round to it).
+  const classes = [...new Set(exitsOf.map((e) => octant(e)))]
+  if (!exit && !leads && classes.length > 1) {
+    const best = classes.map((k) => norm(DIRS[k]!)).sort((a, b) => dot(b, towards) - dot(a, towards)).find((d) => leadsFor(d))
+    if (best) {
+      nu = best
+      leads = leadsFor(best)
+    }
+  }
   const lat = perpLeft(nu)
   let front = -Infinity
   let halfSpan = 0
-  for (const pad of pads) {
-    const r = pad.shape ? reachAlong(pad.shape, nu) : 0
-    front = Math.max(front, dot(sub(pad.pos, c), nu) + r)
-    halfSpan = Math.max(halfSpan, Math.abs(dot(sub(pad.pos, c), lat)))
+  for (const [i, pad] of pads.entries()) {
+    const lead = leads?.get(i)
+    const q = lead ? leadEnd(lead) : pad.pos
+    const r = lead ? 0 : pad.shape ? reachAlong(pad.shape, nu) : 0
+    front = Math.max(front, dot(sub(q, c), nu) + r)
+    halfSpan = Math.max(halfSpan, Math.abs(dot(sub(q, c), lat)))
   }
-  return { pads, c, n: nu, front, halfSpan, offsets: fitStubs ? stubOffsets(pads, c, nu, towards, other, rb) : [-Infinity, Infinity] }
+  return { pads, c, n: nu, front, halfSpan, offsets: fitStubs && !leads ? stubOffsets(pads, c, nu, towards, other, rb, crowd) : [-Infinity, Infinity] }
 }
 
 /**
@@ -472,7 +493,7 @@ function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, exit?: Pt, fit
  * the guide (as they do unless the far end swaps them). Unbounded when no pad faces off the guide, or when the
  * constraints conflict (the router then says which stub can't be built).
  */
-function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle): [number, number] {
+function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd): [number, number] {
   const lat = perpLeft(n)
   const N = pads.length
   const dMax = ((N - 1) * rb.pitch) / 2
@@ -480,7 +501,7 @@ function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: Reso
   let lo = -Infinity
   let hi = Infinity
   for (const [i, { pad, l }] of sorted.entries()) {
-    const e = padExitDirection(pad, pads, towards, other, rb)
+    const e = padExitDirection(pad, pads, towards, other, rb, false, crowd)
     const along = dot(e, n)
     const side = dot(e, lat)
     if (along > 0.99 || along < -0.01 || Math.abs(side) < 0.1) continue
