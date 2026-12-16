@@ -125,7 +125,7 @@ export function solveGuidedLanes(
     throw err
   }
   const report = solver.getReport()
-  let traces = finishFarRows(solver.getOutput(), farRows, report)
+  let traces = ownTraces(finishFarRows(solver.getOutput(), farRows, report), srj)
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
   const handed = report.unguided
@@ -150,6 +150,19 @@ export function solveGuidedLanes(
   if (timing) report.timing = timing
   config.onReport?.(report)
   return { traces, report, solver }
+}
+
+/**
+ * Each lane's copper names its connection's source trace. Without it core (0.0.2536) works out the owner from
+ * the pads a piece touches, and a mergeNets lane's pieces between tap pads go to the taps' own source traces,
+ * leaving the lane's connection with no pcb_trace.
+ */
+function ownTraces(traces: SrjTrace[], srj: SimpleRouteJsonInput): SrjTrace[] {
+  const owner = new Map(srj.connections.flatMap((c) => (c.source_trace_id ? [[c.name, c.source_trace_id] as const] : [])))
+  return traces.map((t) => {
+    const id = t.connection_name !== undefined ? owner.get(t.connection_name) : undefined
+    return id && !t.source_trace_id ? { ...t, source_trace_id: id } : t
+  })
 }
 
 /** What guidedLanes() returns: the phase's `algorithmFn`, also the `phase` of `<GuidedBus>`/`<GuidedPair>`. */

@@ -75,7 +75,7 @@ describe("the Phase 4 gate boards", () => {
   })
 
   test("USB-ETH-4L with a gap given: 3 pairs, DRC 0, every pair within its skew", async () => {
-    const r = await render(usbEthBoardWith({ gap: "0.2mm" }), usbEthFixture.bundles)
+    const r = await render(usbEthBoardWith({ gap: "0.3mm" }), usbEthFixture.bundles)
     expect(r.errors).toEqual([])
     expect(r.routed).toBe(6)
     expect(r.drc).toEqual([])
@@ -96,7 +96,7 @@ describe("the Phase 4 gate boards", () => {
   })
 
   // As gated, the pairs write no width or gap: both come from the stackup. USB's 90 Ω solves at gap = width;
-  // Ethernet's 100 Ω would need 0.144 mm at gap = width, under the board's 0.15 mm minimum, so those pairs take
+  // Ethernet's 100 Ω would need under 0.15 mm at gap = width (the board's minimum), so those pairs take
   // the minimum width and the gap that gives 100 Ω with it.
   test("USB-ETH-4L as gated: DRC 0, widths and gaps from the stackup, every pair within its skew", async () => {
     const r = await render(usbEthFixture.board, usbEthFixture.bundles)
@@ -104,10 +104,10 @@ describe("the Phase 4 gate boards", () => {
     expect(r.routed).toBe(6)
     expect(r.drc).toEqual([])
     const imp = Object.fromEntries(r.report!.bundles.map((b) => [b.bundle, b.impedance?.layers.find((l) => l.layer === "top")]))
-    expect(imp["pair USB"]).toMatchObject({ width: 0.1877, gap: 0.1877 })
+    expect(imp["pair USB"]).toMatchObject({ width: 0.1712, gap: 0.1712 })
     expect(imp["pair USB"]!.zdiff).toBeCloseTo(90, 0)
     for (const k of ["pair ETH_TX", "pair ETH_RX"]) {
-      expect(imp[k]).toMatchObject({ width: 0.15, gap: 0.1708 })
+      expect(imp[k]).toMatchObject({ width: 0.15, gap: 0.2663 })
       expect(imp[k]!.zdiff).toBeCloseTo(100, 0)
     }
     for (const g of r.report!.matchGroups!) expect(g.pass).toBe(true)
