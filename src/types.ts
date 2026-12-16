@@ -265,8 +265,11 @@ export interface BundleConfig {
    * "auto": the router places them. A line gets one via when its pad isn't on the bundle layer, or
    * when all of its net's existing copper runs on the other layer; the via sits on its square exit
    * line just outside the bundle, so auto vias line up along the bundle's edge.
+   * "far": every start pad runs square across the bundle on `viaLayer` (over its lanes) to a via just past
+   * its far edge, and joins from there. Joining from the far side mirrors the tap order, so a tap row that
+   * would otherwise reach the far end reversed (a QFP corner into a connector) needs no lane swaps.
    */
-  vias?: (Pt | Pt[])[] | "auto"
+  vias?: (Pt | Pt[])[] | "auto" | "far"
   /**
    * Taps only: waypoints a start pad's lane follows on the bundle layer before it joins, e.g. out of
    * a row and up the side of a keyboard. The last waypoint is where the lane leaves square to the

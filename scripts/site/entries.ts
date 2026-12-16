@@ -10,6 +10,7 @@ import { negotiateFixtures } from "../../examples/negotiate"
 import { relaxFixtures } from "../../examples/relax"
 import { taperFixtures } from "../../examples/taper"
 import { teeFixtures } from "../../examples/tee"
+import { farViasFixtures } from "../../examples/far-vias"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -148,6 +149,7 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Length tuning: zones (TZ)", blurb: "Skew no stub can absorb, taken by a tuning zone on a straight of the guide: the bus fans out to a wider pitch, the short lanes meander, and the bus closes back to its exact pitch. Each board shows its match groups pass or fail.", entries: fixtureEntries("Length tuning: zones (TZ)", [...integrationFixtures, ...errorFixtures].filter(isZone).sort((a, b) => a.id.localeCompare(b.id))) },
   { name: "Tapered taps (TAPER)", blurb: "A 16-pin header column collected by a tap guide beside it. Untapered, every lane keeps its final slot along the whole column, so the stubs cross a wide empty strip. Tapered (taper, 3 by default), the lanes run by the pins and step out as a block before each group of new pins joins: in threes, or before every pin.", entries: fixtureEntries("Tapered taps (TAPER)", taperFixtures) },
   { name: "T ends (TEE)", blurb: "A bus leaving a long header column square from its middle. With the usual stubs the lines fan in as a V, and the fan's triangle beside the header is lost. As a T (tee), the middle pins run straight in and the others run along the header on tapered arms and turn in beside them.", entries: fixtureEntries("T ends (TEE)", teeFixtures) },
+  { name: "Tap vias across the bundle (FAR-VIAS)", blurb: "A QFP-style corner tapped into a bus on bottom that runs to a header wired the other way round. With vias beside their pads the lanes arrive reversed and cross over in a swap block. With vias: \"far\" each pin crosses the bundle on top to a via past its far edge and joins from there, which mirrors the tap order: no swap block, half the vias.", entries: fixtureEntries("Tap vias across the bundle (FAR-VIAS)", farViasFixtures) },
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
   { name: "Showcase (MIXED)", blurb: "A mixed-signal MCU board on JLCPCB's 4-layer stackup with the Phase 4 features together: a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 power lane with mergeNets, and the rest left to the default router.", entries: fixtureEntries("Showcase (MIXED)", showcaseFixtures) },
