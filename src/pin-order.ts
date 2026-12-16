@@ -2,7 +2,8 @@ import type { ReactElement } from "react"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { bundleLabel } from "./bundle"
 import { planBundle } from "./router"
-import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
+import type { BundleConfig, BundleInput, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
+import { bundleFromInput } from "./bundle"
 import { applyDeclarations } from "./declared"
 import type { Declarations } from "./wrapper"
 
@@ -27,15 +28,17 @@ const CORE = "@tscircuit/core"
  */
 export async function suggestPinOrder(
   board: ReactElement,
-  bundle?: string | BundleConfig,
+  bundle?: string | BundleConfig | BundleInput,
 ): Promise<PinOrderSuggestion> {
   let found: { srj: SimpleRouteJsonInput; cfg: BundleConfig; index: number; declarations?: Declarations } | undefined
+  const asked = typeof bundle === "object" ? bundleFromInput(bundle) : bundle
   const pick = (config: GuidedLanesConfig) => {
-    const bundles = config.bundles ?? []
+    const raw = config.bundles ?? []
+    const bundles = raw.map(bundleFromInput)
     const match = (b: BundleConfig, i: number) =>
-      bundle === undefined ? !!b.tree : typeof bundle === "string" ? bundleLabel(b, i) === bundle || b.pair === bundle : b === bundle || (bundle.bus !== undefined && b.bus === bundle.bus) || (bundle.pair !== undefined && b.pair === bundle.pair)
+      bundle === undefined ? !!b.tree : typeof bundle === "string" ? bundleLabel(b, i) === bundle || b.pair === bundle : raw[i] === bundle || (bundle.bus !== undefined && b.bus === bundle.bus) || (bundle.pair !== undefined && b.pair === bundle.pair)
     const index = bundles.findIndex(match)
-    return index >= 0 ? { cfg: typeof bundle === "object" ? bundle : bundles[index]!, index } : undefined
+    return index >= 0 ? { cfg: asked && typeof asked === "object" ? asked : bundles[index]!, index } : undefined
   }
   const hook: CaptureHook = (srj, config, declarations) => {
     if (found) return false
@@ -64,7 +67,7 @@ export async function suggestPinOrder(
   }
   if (!found)
     throw new Error(
-      `suggestPinOrder: no guidedLanes() phase on the board holds ${typeof bundle === "string" ? `bundle "${bundle}"` : bundle ? `bundle "${bundleLabel(bundle, 0)}"` : "a bundle with a tree"}`,
+      `suggestPinOrder: no guidedLanes() phase on the board holds ${typeof bundle === "string" ? `bundle "${bundle}"` : asked && typeof asked === "object" ? `bundle "${bundleLabel(asked, 0)}"` : "a bundle with a tree"}`,
     )
   const { srj, index, declarations } = found
   // What the board's <GuidedBus>/<GuidedPair> declared for the bundle (its pitch, say).

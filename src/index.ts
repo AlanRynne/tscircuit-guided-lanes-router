@@ -1,6 +1,7 @@
 import { GuidedLanesSolver, phaseOptions } from "./solver"
 import { withTiming } from "./perf"
 import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import { bundleFromInput } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
@@ -170,7 +171,7 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     const emit = (event: string, payload: any) => (listeners[event] ?? []).forEach((cb) => cb(payload))
     let timer: ReturnType<typeof setTimeout> | undefined
     // Until the phase runs: an unsolved solver for the phase's data. Once it runs, the solver that routed it.
-    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles, ...phaseOptions(config) })
+    const solver = new GuidedLanesSolver({ srj, bundles: config.bundles.map(bundleFromInput), ...phaseOptions(config) })
     // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
     // A load failure only matters if something is handed on: it then lands in report.unguided.error.
     const autorouter: UnguidedRouter | undefined =

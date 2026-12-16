@@ -2,7 +2,7 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import type { ReactElement } from "react"
 import { guidedLanes } from "../../src"
-import type { BundleConfig, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput } from "../../src"
+import type { BundleConfig, BundleInput, GuidedLanesAlgorithm, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput } from "../../src"
 
 export interface RenderResult {
   circuitJson: any[]
@@ -18,7 +18,7 @@ export interface RenderResult {
 /** Render a board whose phase 1 is routed by guided-lanes, then run tscircuit's routing DRC. */
 export async function renderWithLanes(
   board: (lanesPhase: ReactElement, phase?: GuidedLanesAlgorithm) => ReactElement,
-  bundles: BundleConfig[],
+  bundles: BundleInput[],
   options: Omit<GuidedLanesConfig, "bundles"> = {},
   /** Pass the circuit as the config's `circuit` (tscircuit's stackup and pair names reach the router). */
   withCircuit = false,

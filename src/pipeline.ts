@@ -9,6 +9,7 @@ import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { lockOf, replayLock } from "./lock"
+import { type AutoPathResult, planDirectPath } from "./autopath"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -97,9 +98,19 @@ const PIN_REACH = 1.5
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
   // A locked bundle (Phase 4 S) replays its stored route: no stage 1, relax or tune, only the recheck.
   if (cfg.lock !== undefined) return stage("stage1", () => replayLock(ctx, cfg, index))
+  // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one.
+  let planned: AutoPathResult | undefined
+  if (cfg.autoPath) {
+    const rb = resolveBundle(ctx.srj, cfg, index)
+    if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
+      throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
+    planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed }))
+    cfg = { ...cfg, autoPath: false, path: planned.path }
+  }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
+  const report = planned ? { ...routed.report, autoPath: { path: planned.path, step: planned.step, standoff: planned.standoff, expanded: planned.expanded } } : routed.report
   // Every route is stored in its report, ready to pass back as `lock`.
-  return { ...routed, report: { ...routed.report, locked: lockOf(ctx.srj, cfg, index, routed) } }
+  return { ...routed, report: { ...report, locked: lockOf(ctx.srj, cfg, index, routed) } }
 }
 
 function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions): RoutedBundle {

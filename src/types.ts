@@ -184,8 +184,13 @@ export interface BundleConfig {
   /**
    * Centerline in absolute board mm. Defaults to a straight line between the two pad-group centres. A vertex
    * may carry `layer` to change the bundle's layer there, through a via row (see GuidedPt).
+   *
+   * In a config (`BundleInput`), `"auto"` plans the guide instead (src/autopath.ts): direct entry at both
+   * ends, no tree. The planned guide is in the report (`autoPath`), ready to edit or lock.
    */
   path?: GuidedPt[]
+  /** @internal Set for `path: "auto"`: the guide is planned when the bundle is routed. */
+  autoPath?: boolean
   layer?: string
   /**
    * Buses only (direct or fanout entry, no tree): route the bus on two layers along the one guide, half of
@@ -553,8 +558,11 @@ export interface TreeOptions {
   layers?: "all" | string[]
 }
 
+/** A bundle as a config gives it: `path` may be `"auto"` (plan the guide, src/autopath.ts). */
+export type BundleInput = Omit<BundleConfig, "path" | "autoPath"> & { path?: GuidedPt[] | "auto" }
+
 export interface GuidedLanesConfig {
-  bundles: BundleConfig[]
+  bundles: BundleInput[]
   /**
    * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
    * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
@@ -680,6 +688,11 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
+  /**
+   * `path: "auto"`: the guide the planner drew (pass it back as `path` to edit it), the lattice step (mm),
+   * how far each end starts in front of its pads (mm), and the search states expanded.
+   */
+  autoPath?: { path: GuidedPt[]; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /** "trace": a single guided net (`trace`). */

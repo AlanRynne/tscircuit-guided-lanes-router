@@ -14,7 +14,7 @@ import { type Stackup } from "./stackup"
 import { analyzeImpedance, meetsTarget, parseImpedance, solveImpedance, type ImpedanceResult } from "./impedance"
 import { guardConnections, guardNetId, guardNetOf, guardOptions, type GuardOptions } from "./guard"
 import { copperLayers } from "./viarow"
-import type { BundleConfig, Length, BundleReport, SimpleRouteJsonInput, SrjConnection, SrjPoint, SrjTrace, SrjWire } from "./types"
+import type { BundleConfig, BundleInput, Length, BundleReport, SimpleRouteJsonInput, SrjConnection, SrjPoint, SrjTrace, SrjWire } from "./types"
 
 /* ------------------------------------------------------------------ */
 /* Constants from the spec's routing-practice table                    */
@@ -734,4 +734,11 @@ export function netMatcher(srj: SimpleRouteJsonInput) {
     return r
   }
   return (x: string, y: string) => x === y || net(x) === net(y)
+}
+
+/** A config's bundle as the router takes it: `path: "auto"` becomes `autoPath`. */
+export function bundleFromInput(b: BundleInput | BundleConfig): BundleConfig {
+  if (b.path !== "auto") return b as BundleConfig
+  const { path: _auto, ...rest } = b
+  return { ...rest, autoPath: true }
 }

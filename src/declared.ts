@@ -1,5 +1,6 @@
 import { circuitJsonOf } from "./names"
 import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
+import { bundleFromInput } from "./bundle"
 import type { Declarations } from "./wrapper"
 
 /**
@@ -17,7 +18,7 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
     return pairIndexByName.get(name)
   }
   let traceNames: Map<string, string> | undefined
-  return withGuardNets(config, config.bundles.map((b) => {
+  return withGuardNets(config, config.bundles.map(bundleFromInput).map((b) => {
     if (b.trace !== undefined) {
       // A <trace name> is only in the circuit; the routing data names the connection by its trace id.
       if (b.traceConnection !== undefined || !config.circuit || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b
