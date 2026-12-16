@@ -371,6 +371,13 @@ export interface BundleConfig {
    * phase's `relax`. Default on (see GuidedLanesConfig.relax); `false` keeps the drawn guide's shape.
    */
   relax?: RelaxConfig
+  /**
+   * Direct entry on a drawn guide: when the only refusal is a jog under the minimum segment (the guide's end a
+   * hair off its pads, or a lane pitch a little off the pad pitch), shift that end's last straight sideways by
+   * the jog and route again (a few tries at most). The report's `snapped` says how far each end moved.
+   * Default on; `false` refuses instead.
+   */
+  snap?: boolean
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
   /** Set from the circuit when `trace` names a `<trace name>`: the connection it is. Not for direct use. */
@@ -670,6 +677,8 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
+  /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
+  snapped?: { start: number; end: number }
   /** "trace": a single guided net (`trace`). */
   kind: "bus" | "pair" | "trace"
   layer: string
