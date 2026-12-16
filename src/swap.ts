@@ -380,6 +380,9 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
                 const dirK = Math.sign(yt[k]! - yf[k]!)
                 const d = dirI || dirK
                 let behind = d ? ((yf[i]! - yf[k]!) * d < 0 ? i : k) : a[i]! >= a[k]! ? i : k
+                // A lane still waiting in its first slot can't make room by waiting longer: the lane moving
+                // into it waits instead (two lanes trading slots in opposite directions).
+                if ((j1 === 0) !== (j2 === 0)) behind = j1 === 0 ? k : i
                 if (!moves(behind)) behind = behind === i ? k : i
                 a[behind]! += 0.05
                 if (sec.under[behind]) fixB(behind)
@@ -405,8 +408,13 @@ function placeSection(input: SwapBlockInput, sec: SwapSection, T: number): Secti
               if (!v2.drop) b[k]! += 0.05
               else if (!v.drop) b[i]! += 0.05
               else {
-                a[k]! += 0.05
-                fixB(k)
+                // Both drop: the lane behind (relative to travel) drops later, as the trace rule above does.
+                // Always pushing k could fight that rule forever, each push undoing the other.
+                const d = Math.sign(yt[i]! - yf[i]!) || Math.sign(yt[k]! - yf[k]!)
+                let behind = d ? ((yf[i]! - yf[k]!) * d < 0 ? i : k) : k
+                if (!moves(behind)) behind = behind === i ? k : i
+                a[behind]! += 0.05
+                fixB(behind)
               }
               fixed = true
               break outer
