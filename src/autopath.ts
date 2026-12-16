@@ -1,6 +1,7 @@
 import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, segSegDist, segShapeDist, sub } from "./geometry"
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
 import { padExitDirection } from "./router"
+import { keepoutHeading } from "./chip-fanout"
 import { GuidedLanesError } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
@@ -425,7 +426,10 @@ function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | 
   if (A.length !== B.length) fail("MULTI_DROP_NET", rb, "path: \"auto\" can't tell the bundle's two ends apart: each lane needs one pad at each")
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
-  return [group(A, cA, cB, rb, exits?.[0], fitStubs), group(B, cB, cA, rb, exits?.[1], fitStubs)]
+  // Fanout exits (no pad to face): leave square off the keepout edge they sit on.
+  const eA = exits?.[0] ?? (A.every((q) => !q.shape) ? keepoutHeading(srj, A.map((q) => q.pos)) : undefined)
+  const eB = exits?.[1] ?? (B.every((q) => !q.shape) ? keepoutHeading(srj, B.map((q) => q.pos)) : undefined)
+  return [group(A, cA, cB, rb, eA, fitStubs), group(B, cB, cA, rb, eB, fitStubs)]
 }
 
 /**

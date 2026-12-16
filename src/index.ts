@@ -8,6 +8,7 @@ import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
 import { resolveStackup } from "./stackup"
+import { routeWithFanouts, fanoutTraces } from "./fanout-pass"
 export {
   solveImpedance,
   analyzeImpedance,
@@ -114,18 +115,26 @@ export function solveGuidedLanes(
   const farRows = expandFarRows(srj, declared)
   const routedSrj = farRows.srj
   const bundles = farRows.bundles
-  const { result: solver, timing } = withTiming(config.timing, () => {
-    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
-    s.solve()
-    return s
-  })
+  // `fanout` ends: escaped by the autorouter first, the lanes then routed from the exits (src/fanout-pass.ts).
+  const { result: pass, timing } = withTiming(config.timing, () =>
+    routeWithFanouts(routedSrj, bundles, autorouter, (s0, bs) => {
+      const s = new GuidedLanesSolver({ srj: s0, bundles: bs, ...phaseOptions(config, stackup) })
+      s.solve()
+      return s
+    }),
+  )
+  const solver = pass.solver
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
     if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
     throw err
   }
   const report = solver.getReport()
-  let traces = ownTraces(finishFarRows(solver.getOutput(), farRows, report), srj)
+  let traces = [...fanoutTraces(pass.fanned, srj), ...ownTraces(finishFarRows(solver.getOutput(), farRows, report), srj)]
+  for (const b of report.bundles) {
+    const f = pass.info.get(b.bundle)
+    if (f) b.fanout = f
+  }
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
   const handed = report.unguided
@@ -188,7 +197,7 @@ export function guidedLanes(config: GuidedLanesConfig): GuidedLanesAlgorithm {
     // unguided: "pass" hands the rest to tscircuit's default autorouter, loaded here so routing stays synchronous.
     // A load failure only matters if something is handed on: it then lands in report.unguided.error.
     const autorouter: UnguidedRouter | undefined =
-      config.unguided === "pass"
+      config.unguided === "pass" || config.bundles.some((b) => b.fanout)
         ? await loadDefaultAutorouter().catch((error) => () => {
             throw error
           })

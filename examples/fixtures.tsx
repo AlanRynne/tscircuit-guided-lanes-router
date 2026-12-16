@@ -22,6 +22,7 @@ import { teeFixtures } from "./tee"
 import { farViasFixtures } from "./far-vias"
 import { autoPathFixtures, autoPathOff } from "./auto-path"
 import { bigPadFixtures } from "./big-pad-taps"
+import { chipFanoutFixtures, chipFanoutOff } from "./chip-fanout"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
 
@@ -485,6 +486,7 @@ integrationFixtures.push(...fanoutFixtures)
 integrationFixtures.push(splitFixture, splitDetourFixture, splitSwapFixture, splitRiffleFixture)
 errorFixtures.push(splitOneLayerFixture)
 errorFixtures.push(autoPathOff)
+errorFixtures.push(chipFanoutOff)
 
 integrationFixtures.push(crossFixture)
 integrationFixtures.push(...impedanceFixtures)
@@ -496,4 +498,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...layerTreeFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures, ...taperFixtures, ...teeFixtures, ...farViasFixtures, ...autoPathFixtures, ...bigPadFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...layerTreeFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures, ...taperFixtures, ...teeFixtures, ...farViasFixtures, ...autoPathFixtures, ...bigPadFixtures, ...chipFanoutFixtures]

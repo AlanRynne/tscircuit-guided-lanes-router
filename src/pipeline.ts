@@ -142,8 +142,8 @@ const variantName = (v: PlanVariant) => `exits ${dirName(v.exits?.[0])}/${dirNam
  */
 function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions) {
   const rb = resolveBundle(ctx.srj, cfg, index)
-  if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
-    throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
+  if (!["direct", "fanout"].includes(cfg.entry ?? "direct") || cfg.tree || cfg.branches?.length || rb.layers)
+    throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct- and fanout-entry bundles only (no taps, tree, branches or split layers); draw a path for this one')
   const t0 = performance.now()
   const queue: PlanVariant[] = [{}]
   const seen = new Set<string>()

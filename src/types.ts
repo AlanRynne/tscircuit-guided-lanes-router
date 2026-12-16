@@ -265,6 +265,14 @@ export interface BundleConfig {
    */
   entry?: "direct" | "fanout" | "taps"
   /**
+   * Fan square-chip ends out before routing the lanes (src/chip-fanout.ts). "auto": each end on a QFP/QFN whose
+   * bus pins sit on two or more of its sides, and only when the lanes are refused without it; "start", "end", "both": those ends when on a square chip. tscircuit's
+   * default autorouter escapes the pins to one edge of a box round the chip, then the lanes start from the box's
+   * exits (as with `entry: "fanout"`). Needs the default autorouter (guidedLanes() loads it; solveGuidedLanes takes
+   * it as its `autorouter`). Direct entry with `path: "auto"` only.
+   */
+  fanout?: "auto" | "start" | "end" | "both" | false
+  /**
    * Taps only: via positions. A start pad with a via runs to it on `viaLayer`, changes layer there,
    * and joins its lane from the via. An entry may be a chain of vias: the runs alternate layers,
    * ending on `viaLayer` into the last via (e.g. an SMD pad on top → via → bottom → via → top).
@@ -697,6 +705,11 @@ export interface BundleReport {
    * refused before this one (other exits, larger stand-offs), each with its refusal's code.
    */
   autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
+  /**
+   * `fanout`: the ends fanned out (0 start, 1 end), which box edge the exits sit on, the box margin round the chip
+   * (mm), the exits' layer and whether the escape stayed on it (no vias); `tries`: fanout combinations whose lanes were refused before this one, with the code.
+   */
+  fanout?: { ends: { end: 0 | 1; direction: string; margin: number; layer: string; singleLayer: boolean }[]; tries: string[]; ms: number }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /** "trace": a single guided net (`trace`). */
