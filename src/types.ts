@@ -709,7 +709,7 @@ export interface BundleReport {
    * `fanout`: the ends fanned out (0 start, 1 end), which box edge the exits sit on, the box margin round the chip
    * (mm), the exits' layer and whether the escape stayed on it (no vias); `tries`: fanout combinations whose lanes were refused before this one, with the code.
    */
-  fanout?: { ends: { end: 0 | 1; direction: string; margin: number; layer: string; singleLayer: boolean }[]; tries: string[]; ms: number }
+  fanout?: { ends: { end: 0 | 1; direction: string; margin: number; layer: string; singleLayer: boolean }[]; tries: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /** "trace": a single guided net (`trace`). */

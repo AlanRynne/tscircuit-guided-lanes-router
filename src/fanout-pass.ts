@@ -107,8 +107,7 @@ export function routeWithFanouts<S extends { failed: boolean; routingError?: Err
     const err = plain.routingError
     const it = err instanceof GuidedLanesError ? items.find((x) => x.label === err.bundle && x.ends.length) : undefined
     if (!plain.failed || !it) {
-      const ms = Math.round(performance.now() - t0)
-      return { solver: plain, fanned: [], info: new Map(items.map((x) => [x.label, { ends: [], tries: [], ms }])) }
+      return { solver: plain, fanned: [], info: new Map(items.map((x) => [x.label, { ends: [], tries: [] }])) }
     }
     it.tries.push(`not fanned: ${(err as GuidedLanesError).code}`)
   }
@@ -129,7 +128,6 @@ export function routeWithFanouts<S extends { failed: boolean; routingError?: Err
     if (!advance(it)) break
     attempt = run()
   }
-  const ms = Math.round(performance.now() - t0)
   const info: FanoutPassResult<S>["info"] = new Map()
   for (const it of items)
     info.set(it.label, {
@@ -138,7 +136,6 @@ export function routeWithFanouts<S extends { failed: boolean; routingError?: Err
         return f ? [{ end: e.end.k, direction: f.choice.direction, margin: f.choice.margin, layer: f.choice.layer, singleLayer: f.choice.singleLayer }] : []
       }),
       tries: it.tries,
-      ms,
     })
   return { solver: attempt.solver, fanned: attempt.fanned, info }
 }
