@@ -102,3 +102,7 @@ The scripts assume this scratch layout:
 - `tree: { runs: "45" }` rerun of the 1,139 failed buses (`runjob.ts <id> ours45`), stopped by Alan at 614: 7 pass, all srj13. Mostly TREE_NO_ROUTE / AMBIGUOUS_PAD_EXIT because the straight auto guide still crosses parts. `results/tree45-partial.jsonl`.
 - 84 failures of the full run were an internal swap-block livelock ("a section's gaps never all held"), fixed on branch `claude/swap-livelock-fix`. Rerun with the fix: 4 pass, the rest fail cleanly (75 BUNDLE_DOES_NOT_FIT). `results/swapfix-rerun.jsonl`.
 - srj13 ex-30 B4 (reversed order) passes with the fix and guide `#R`: swap block on a clear vertical leg, 0.5 mm pitch.
+
+## Representative set (16 Dec)
+
+Alan asked for a small set to develop against before expanding. `guides/representative-set.json` holds 21 of the 1,017 buses that failed BUNDLE_DOES_NOT_FIT with the straight auto guide, picked deterministically (median-distance bus per stratum): srj13 by bus size (2-4, 5-8, 9-16, 17+ lines) and blocker kind (top-only SMD parts on the straight line, or through-hole parts), the 4 srj12 HDMI buses (hand guides pass), 2 srj24 (4 and 8 layers), 2 srj18, 1 srj05. Fields: blockers counted along the straight line (`top`, `th` = through-hole, `bot`), centre distance `d`, and the default router's result (`def_ok`, `def_vias`, `def_len`).
