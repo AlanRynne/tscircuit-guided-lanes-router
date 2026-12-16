@@ -4,7 +4,7 @@ import { autoPathBoard, autoPathBundles, AUTO_N } from "../examples/auto-path"
 import { renderWithLanes } from "./fixtures/harness"
 import { dir, isMultipleOf45, type Pt } from "../src/geometry"
 import { readFileSync } from "fs"
-import { solveGuidedLanes } from "../src"
+import { formatGuides, solveGuidedLanes, suggestGuides } from "../src"
 
 setDefaultTimeout(30_000)
 
@@ -74,4 +74,49 @@ describe('planned guides with layer changes (path: "auto")', () => {
       expect(planned.path.filter((q) => q.layer).map((q) => q.layer)).toEqual(["bottom"])
       expect(traces.reduce((k, t) => k + t.route.filter((p) => p.route_type === "via").length, 0)).toBe(19)
     })
+
+  // Pins on two sides of a QFP corner: the average exit (the diagonal) leaves the right-side pins no stub, so the
+  // first plan is refused; the retry leaves along the top-side pins' exit, and then offset so the right-side
+  // pins' lanes run past them.
+  test("QFP corner pins: retried with another exit, all lines routed", () => {
+    const { traces, report } = solveGuidedLanes(cornerSrj() as any, { bundles: [{ bus: "B0", path: "auto", maxUncoupled: "15mm" }] })
+    expect(traces.length).toBe(5)
+    const planned = report.bundles[0]!.autoPath!
+    // Leaving up along the top-side pins, centred, still leaves the right-side pins' lanes behind them; offset, it routes.
+    expect(planned.tries).toEqual(["exits avg/avg, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT", "exits ↑/↓, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT"])
+    expect(planned.path[1]!.x).toBeCloseTo(planned.path[0]!.x, 6)
+  })
+
+  test("suggestGuides on a direct-entry bus returns the planned guide, layer vertex included", () => {
+    const srj = JSON.parse(readFileSync(new URL("./fixtures/srj12-sample007.json", import.meta.url), "utf8"))
+    const g = suggestGuides(srj, { bus: srj.buses[0].busId, maxUncoupled: "15mm" })
+    expect(g.branches).toEqual([])
+    expect(g.plan).toBeUndefined()
+    expect(g.path.filter((q: any) => q.layer).map((q: any) => q.layer)).toEqual(["bottom"])
+    expect(formatGuides(g)).toContain('layer: "bottom"')
+  })
 })
+
+/** A 5-line bus from a QFP's corner (3 pins on its top side, 2 on its right) to a header above and to the right. */
+function cornerSrj() {
+  const qfp = [
+    { x: 2.5, y: 4, w: 0.3, h: 1.5 },
+    { x: 3.0, y: 4, w: 0.3, h: 1.5 },
+    { x: 3.5, y: 4, w: 0.3, h: 1.5 },
+    { x: 4, y: 3.0, w: 1.5, h: 0.3 },
+    { x: 4, y: 2.5, w: 1.5, h: 0.3 },
+  ]
+  const obstacles: unknown[] = []
+  const connections: unknown[] = []
+  qfp.forEach((q, i) => {
+    const h = { x: 10 + i * 2.54, y: 25, w: 1.0, h: 1.8 }
+    const name = `L${i}`
+    for (const [p, id] of [[q, `U1_${i}`], [h, `J1_${i}`]] as const)
+      obstacles.push({ type: "rect", layers: ["top"], center: { x: p.x, y: p.y }, width: p.w, height: p.h, connectedTo: [name, id] })
+    connections.push({ name, pointsToConnect: [{ x: q.x, y: q.y, layer: "top", pcb_port_id: `U1_${i}` }, { x: h.x, y: h.y, layer: "top", pcb_port_id: `J1_${i}` }] })
+  })
+  // The rest of the QFP's two sides.
+  for (let k = 0; k < 6; k++) obstacles.push({ type: "rect", layers: ["top"], center: { x: -1.5 + k * 0.5, y: 4 }, width: 0.3, height: 1.5, connectedTo: [`nc_t${k}`] })
+  for (let k = 0; k < 6; k++) obstacles.push({ type: "rect", layers: ["top"], center: { x: 4, y: 2.0 - k * 0.5 }, width: 1.5, height: 0.3, connectedTo: [`nc_r${k}`] })
+  return { layerCount: 2, minTraceWidth: 0.15, bounds: { minX: -10, maxX: 30, minY: -10, maxY: 30 }, obstacles, connections, buses: [{ busId: "B0", connectionNames: connections.map((c: any) => c.name) }] }
+}

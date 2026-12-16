@@ -15,7 +15,7 @@ describe("suggestGuides", () => {
 
   test("the guides planner routes the suggestion: on the board wired in its order, a tree that stage 1 routes", () => {
     expect(g.tidy).toBe("snapped")
-    checkPlan(renderBoard({ ...spec, endOrder: { BUS: [...g.plan.order].reverse() } }), guides(g))
+    checkPlan(renderBoard({ ...spec, endOrder: { BUS: [...g.plan!.order].reverse() } }), guides(g))
   }, 30_000)
 
   test("every run at a multiple of 45°, no turn over 90°, points on the 0.5 mm grid", () => {
