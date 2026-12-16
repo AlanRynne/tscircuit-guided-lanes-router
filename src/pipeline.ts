@@ -191,7 +191,8 @@ function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, rela
   relax = { ...relax, geometry }
   const relaxFn = opts.relax ?? relaxTree
   const tuneFn = opts.tune ?? identityTune
-  const before = { length: stage1.report.totalLength, bends: stage1.report.bends }
+  const viasOf = (r: RoutedBundle) => r.traces.reduce((k, t) => k + t.route.filter((q) => q.route_type === "via").length, 0)
+  const before = { length: stage1.report.totalLength, bends: stage1.report.bends, vias: viasOf(stage1) }
   const report: RelaxReport = { lengthBefore: before.length, lengthAfter: before.length, bendsBefore: before.bends, bendsAfter: before.bends, iterations: 0, rechecks: 0, backedOff: false, kept: "stage1" }
   const keep = (r: RoutedBundle, extra: Partial<RelaxReport> = {}): RoutedBundle => {
     const rep = { ...report, ...extra, lengthAfter: r.report.totalLength, bendsAfter: r.report.bends }
@@ -233,6 +234,9 @@ function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, rela
     if (loose) return { fail: loose }
     if (routed.report.totalLength > before.length + 1e-6) return { fail: `the relaxed route is longer (${routed.report.totalLength.toFixed(3)} mm, stage 1 ${before.length.toFixed(3)} mm)` }
     if (routed.report.bends > before.bends) return { fail: `the relaxed route has more bends (${routed.report.bends}, stage 1 ${before.bends})` }
+    // A shorter guide can make lanes cross (a swap block, with its vias): not worth the length it saves.
+    const vias = viasOf(routed)
+    if (vias > before.vias) return { fail: `the relaxed route needs more vias (${vias}, stage 1 ${before.vias})` }
     return { routed }
   }
 

@@ -43,6 +43,12 @@ export interface TaperInput {
   fixed: TaperTap[]
   /** Every lane's core by name, at its final offset; rewritten in place for lanes a jog moves. */
   cores: Map<string, Pt[]>
+  /**
+   * Leave out the first `drop` jogs that would be made (the last groups' first): a retry after the tapered
+   * lanes failed a later check, so the lanes before those groups sit further from the pads. `dropWhy` is reported.
+   */
+  drop?: number
+  dropWhy?: string
 }
 
 export interface TaperResult {
@@ -63,6 +69,7 @@ export function taperCores(o: TaperInput): TaperResult {
   const out: TaperResult = { jogs: [], skipped: [], nodes: new Set() }
   if (o.group < 1) return out
   const nodes = [...new Set(o.taps.map((t) => t.node))]
+  let dropped = 0
   for (const node of nodes) {
     const line = o.nodeLines[node]!
     const here = o.taps.filter((t) => t.node === node).sort((a, b) => a.s - b.s)
@@ -120,6 +127,11 @@ export function taperCores(o: TaperInput): TaperResult {
         }
         if (why) {
           skip(why)
+          continue
+        }
+        if (dropped < (o.drop ?? 0)) {
+          dropped++
+          skip(`left out after the tapered lanes failed a check${o.dropWhy ? `: ${o.dropWhy}` : ""}`)
           continue
         }
         for (const p of plans) o.cores.set(p.name, p.core)
