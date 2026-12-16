@@ -1443,14 +1443,48 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
     const viaD = rb.viaDiameter
     const viaHole = rb.viaHoleDiameter
     const viaLayer = cfg.viaLayer ?? (rb.layer === "top" ? "bottom" : "top")
+    /** The far-side via for a start pad at q: on the line square from q to the nearest straight of the path, past the bundle's far edge. */
+    const farViaOf = (pad: Pad, name: string): Pt => {
+      const q = pad.pos
+      // An elongated pad is left along its long axis: only a straight square to that axis will do.
+      const sh = pad.shape
+      const axis =
+        sh && !sh.circle && Math.max(sh.width, sh.height) / Math.max(Math.min(sh.width, sh.height), EPS) >= 1.25
+          ? rotate(sh.width >= sh.height ? { x: 1, y: 0 } : { x: 0, y: 1 }, sh.rotation ?? 0)
+          : undefined
+      let best: { d: number; f: Pt } | undefined
+      for (const line of nodeLines)
+        for (let i = 0; i + 1 < line.length; i++) {
+          const a = line[i]!, b = line[i + 1]!
+          const ab = sub(b, a)
+          const L2 = dot(ab, ab)
+          if (L2 < 1e-12) continue
+          const t = dot(sub(q, a), ab) / L2
+          if (t <= 0 || t >= 1) continue
+          const f = add(a, mul(ab, t))
+          const d = dist(q, f)
+          if (axis && d > 1e-9 && Math.abs(dot(norm(sub(f, q)), axis)) < 0.99) continue
+          if (!best || d < best.d) best = { d, f }
+        }
+      if (!best || best.d < 1e-9) fail("TAP_OFF_PATH", rb, `pad ${pad.label} isn't beside any straight of the path, so vias: "far" has no side to cross to`, `lane ${name}`)
+      // Past the outermost lane by room for the run back (a square exit and a 45° jog, as Step 7 lays a tap
+      // out), and never closer than the via's clearance to that lane.
+      const back = Math.max(lmin + Math.max(lmin, rb.pitch), w / 2 + Math.max(rb.clearance, rb.rules.viaToTrace))
+      const reach = ((lanes.length - 1) / 2) * rb.pitch + viaD / 2 + back + 0.01
+      return add(best!.f, mul(norm(sub(best!.f, q)), reach))
+    }
     // Each via (or chain of vias) belongs to the start pad nearest its first via. Runs alternate layers,
     // ending on viaLayer into the last via, which changes onto the bundle layer.
     const viaFor = new Map<string, { vias: Pt[]; runLayers: string[] }>()
     const autoVias = cfg.vias === "auto"
-    ;(autoVias ? [] : (cfg.vias as (Pt | Pt[])[] | undefined) ?? []).forEach((entry, vi) => {
+    // vias: "far": each start pad runs square across the bundle, over its lanes on viaLayer, to a via just past
+    // its far edge, and joins from that side. Joining from the far side mirrors the order the taps join in, so a
+    // tap row that would reach the far end reversed (a QFP corner into a connector) needs no lane swaps.
+    const farVias = cfg.vias === "far" ? lanes.map((l) => farViaOf(l.start, l.conn.name)) : undefined
+    ;(autoVias ? [] : farVias ?? (cfg.vias as (Pt | Pt[])[] | undefined) ?? []).forEach((entry, vi) => {
       const chain = Array.isArray(entry) ? entry : [entry]
       if (!chain.length) return
-      const lane = lanes.reduce((m, l) => (dist(l.start.pos, chain[0]!) < dist(m.start.pos, chain[0]!) ? l : m))
+      const lane = farVias ? lanes[vi]! : lanes.reduce((m, l) => (dist(l.start.pos, chain[0]!) < dist(m.start.pos, chain[0]!) ? l : m))
       const at = `via ${vi} ${fmt(chain[0]!)}`
       if (viaFor.has(lane.conn.name)) fail("MULTI_DROP_NET", rb, `two vias are nearest to ${lane.start.label}`, at)
       const runLayers = chain.map((_, i) => ((chain.length - 1 - i) % 2 === 0 ? viaLayer : rb.layer))

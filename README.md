@@ -601,6 +601,8 @@ With `entry: "taps"` the start pads don't have to sit together at the path's sta
 
 With the MCU level with the gap between the first and second rows (`MATRIX-GAP`), everything is collected in that gap: the columns rise through a via the router places on their column line (`vias: "auto"`), row 1 drops in from above, and rows 2–4 stay on top and come up just right of the keyboard, following `approach` waypoints. A `vias` entry may also be a chain of vias whose runs alternate layers, for a line that has to cross to the other layer and back.
 
+`vias: "far"` crosses the bundle instead. Each start pad runs square across the bundle on `viaLayer`, over its lanes, to a via just past the bundle's far edge, and joins from that side. Joining from the far side mirrors the order the taps join in. So a tap row that would reach the far end reversed, such as a QFP corner wired into a connector, needs no swap block. On [FAR-VIAS-OFF](examples/FAR-VIAS-OFF.circuit.tsx) (`vias: "auto"`), a 10-pin corner reaches J1 reversed and swaps in a 4-section block: 40 vias. On [FAR-VIAS](examples/FAR-VIAS.circuit.tsx) the same bus takes 20 vias, one per line at its tap and one in the via row at J1. A pad needs a straight of the path square to its long axis, and the pads need room on `viaLayer` to cross the bundle.
+
 `examples/direct.tsx` (`DIRECT-GAP`) wires the same 16 keys directly, one line per switch with no diodes, rows or columns, and collects all 16 in that gap. Row 1 drops in from above, row 2 rises in from below, and rows 3 and 4 run up the free channels between the switch columns (`approach` waypoints). All on the top layer; ground is chained on the bottom.
 
 ### Branches: a tree of paths
