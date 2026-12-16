@@ -340,6 +340,20 @@ guidedLanes({ bundles: [{ bus: "DATA", path: [{ x: -26, y: 0 }, { x: 26, y: 0 }]
 
 [SPLIT1](examples/SPLIT1.circuit.tsx) is a 16-line bus through a gap between two mounting holes that 9 lanes fit at its pitch: on one layer it fails the fit check ([SPLIT2](examples/SPLIT2.circuit.tsx), whose message suggests the split), split it routes with DRC 0. [SPLIT3](examples/SPLIT3.circuit.tsx) is the same bus on a loosely drawn guide that relaxing pulls taut. The via-row placer can be swapped for experiments with `pipeline: { viaRow }`. When the far connector is wired in another order, the halves aren't the first and last lanes any more: see [Lane swaps](#lane-swaps) (SWAP-SPLIT, SWAP-SPLIT-RIFFLE).
 
+## T ends: leaving a long pin row from its middle (`tee`)
+
+When a bus leaves a header column (or any row of pads wider than the bundle) square from its middle, the usual stubs fan the lines in as a V: each lane leaves its pin and jogs straight into its slot, and the triangle between the fan and the header is board nothing else can use. `tee` joins such an end like a T instead:
+
+```ts
+{ bus: "DATA", path: [{ x: -27, y: 0 }, { x: 27, y: 0 }], tee: "start" } // or "end", or true for both ends
+```
+
+- **The shape.** The pin on each side of the guide nearest it runs straight in as one of the bundle's middle lanes. The others leave their pins with a short square exit, run along the row close to it (the T's arms) and turn into the bundle beside the middle, nested, each at its own level. Along an arm the lanes taper: the lanes already running step out one pitch, with one 45° jog, just before each new pin joins, so an arm is only as wide as the lanes it carries there. Last, every lane closes onto its lane offset with one 45° jog, and the lane carries on.
+- **What it needs.** The pads at that end in one row square to the path, all facing along it, wired in the same order across the row as the lanes; the path's end point at least 0.6 mm (two corner cuts) past the pads' copper; and the arms' corners room to turn between the pins (one pitch plus two minimum segments per pin gap: 0.6 mm lanes fit 2.54 mm pins).
+- **When it can't.** An end that can't take a T keeps its usual stubs, and `report.bundles[i].tee.start` (or `.end`) says why; an end that got one lists the lines that run `straight` in. If a T fails a later check, the bundle is routed again without it and `tee.fallback` gives the refusal. Not at a taps start (tapered taps cover that), nor with pairs, lane swaps, guard lanes, split buses, layer changes or fanout exits.
+
+On [TEE-OFF](examples/TEE-OFF.circuit.tsx), a 16-pin 2.54 mm header whose bus leaves from its middle, the V fan blocks 338 mm² beside the header, and beside each pin its copper reaches 7.8 mm out on average. As a T ([TEE](examples/TEE.circuit.tsx)) that is 195 mm² and 4.6 mm, for 3.9% more copper (1051 mm against 1011 mm). [TEE-BOTH](examples/TEE-BOTH.circuit.tsx) makes both ends of a header-to-header bus T's.
+
 ## Two-row connectors: reaching the far row (`farRow`)
 
 A dual-row connector whose pads sit too close to pass a trace between them can't be reached past its near row on one layer. `farRow` routes it as one bus:
@@ -529,6 +543,8 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `entry` | `"direct"` | `"fanout"` ignores pad shape and starts from the points as given: the exits of a tscircuit `<fanout>` region, on either layer (see [Starting from a fanout](#starting-from-a-fanout)). `"taps"`: see below |
 | `branches` | none | Taps only: extra paths, each ending on the main path or another branch, that collect lines and merge into their parent as one block (below) |
 | `tree` | none | Taps only: `"auto"` (or options) lets the router find the tree; `path` and `branches` become guides (below) |
+| `tee` | `false` | A row of pads wider than the bundle at an end joins like a T instead of a V fan: `"start"`, `"end"` or `true` ([T ends](#t-ends-leaving-a-long-pin-row-from-its-middle-tee)) |
+| `taper` | 3 | Taps only: lanes run next to a row of taps and step out before each group of this many taps joins; `false` keeps every lane in its final slot (below) |
 | `approach` | none | Taps only: waypoints a start pad's lane follows on the bundle layer before it joins; 90° corners are cut to 45° |
 | `vias`, `viaLayer`, `viaDiameter`, `viaHoleDiameter` | none, the other layer, the board's `minViaPadDiameter` and `minViaHoleDiameter` | Taps only: a start pad runs to its via on `viaLayer`, then joins on the bundle layer. `"auto"` lets the router place them (below). Vias smaller than the board's minimums are refused |
 | `pcbTraceSpacing` | `"3w"` | Bus pitch. Prefer `<GuidedBus pcbTraceSpacing>` (below); a different value here is refused |
@@ -567,6 +583,15 @@ Fixtures: G11 (30° bend), G12 (60° turn, cut into two 30° turns), G13 (90° b
 ### Taps: collecting lines along the way
 
 With `entry: "taps"` the start pads don't have to sit together at the path's start. Each one joins the bundle beside where it is: its lane leaves the pad square to the path and makes one 45° jog of about a pitch onto its lane. Lanes are ordered by where they join: on each side of the path, the first to join runs farthest out, so no stub ever crosses a lane that is already running. The far end is an ordinary end (a pad group at the path's end).
+
+**Tapered taps.** Beside a row of taps, the lanes run next to the pads and step out as the row goes on, instead of each lane keeping its final slot from its own tap. Before each group of new taps joins on one side, the lanes already running on that side shift out by the group's width in one 45° jog, so the bundle widens as lines join and the stubs stay short. `taper` sets the group: 3 taps per jog by default, `1` jogs before every tap, `false` (or `0`) keeps every lane in its final slot, as before. On [TAPER-OFF](examples/TAPER-OFF.circuit.tsx) (a 16-pin 2.54 mm header column), pin 1's lane runs 9.6 mm out from the pins the whole way up. On [TAPER-3](examples/TAPER-3.circuit.tsx) it runs 1.9 mm out, two lanes in from the pins, and the copper is 2.5% shorter (1342 mm against 1375 mm); the strip the bus blocks beside the header shrinks from 515 to 359 mm². [TAPER-1](examples/TAPER-1.circuit.tsx) is the same header with a jog before every pin.
+
+- **Where a jog goes.** Each jog ends just before the group's first tap, on the straight the moving lanes tapped. It needs the group's width plus a minimum segment and a short stub jog after the previous tap: 3 lanes at 0.6 mm fit between pins 2.54 mm apart, but not 1.27 mm apart. A tapered tap steps onto its lane at the minimum segment rather than a pitch, to leave that room.
+- **What it leaves out.** A jog that doesn't fit (a tap, a bend or a merging branch too near), or that would move a line coming in through a via or approach waypoints, is left out: those lanes keep the group's slots free from their taps on. Each side of a guide tapers on its own. Lanes from a branch don't move once they merge, so a parent's jogs stop at its first merge.
+- **Where it's off.** Pairs, split buses, guard lanes, lane swaps, and trees that change layer or take vias are routed untapered (`report.bundles[i].taper.off` says why). If tapered lanes fail any of stage 1's checks, the bundle is routed again untapered and `taper.untapered` gives the refusal.
+- **Pitch on a jog.** All lanes jog together, so on the 45° step neighbours sit pitch/√2 apart (0.42 mm at a 0.6 mm pitch), still clear of each other. Straights keep the exact pitch.
+
+`report.bundles[i].taper` lists each jog (`before`: the group's first line; `width`: lines in the group; `moved`: lanes that stepped out) and the jogs it `skipped`, with the reason.
 
 `vias` lets a start pad come from the other layer. Each via belongs to the nearest start pad; the lane runs pad → via on `viaLayer`, changes layer there and joins from the via. Clearance is checked per layer, and copper on a lane's own net (for example the link the next key's column hangs off) is allowed to touch it.
 

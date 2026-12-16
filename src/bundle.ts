@@ -205,6 +205,9 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
     }
     if (!Number.isFinite(n!) || n! <= 0) bad(`pcbTraceSpacing must be greater than 0, got ${String(sp)}`)
   }
+  if (cfg.taper !== undefined && cfg.taper !== false && !(Number.isInteger(cfg.taper) && cfg.taper >= 0))
+    bad("taper must be false or a whole number of taps per jog (0 or more)")
+  if (cfg.tee !== undefined && typeof cfg.tee !== "boolean" && cfg.tee !== "start" && cfg.tee !== "end") bad('tee must be true, false, "start" or "end"')
   if (cfg.tapPoints !== undefined) {
     if (typeof cfg.tapPoints !== "object" || cfg.tapPoints === null || Array.isArray(cfg.tapPoints)) bad("tapPoints must map connection names to {x, y} points")
     for (const [name, q] of Object.entries(cfg.tapPoints)) if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) bad(`tapPoints.${name} isn't a finite {x, y}`)
