@@ -601,5 +601,42 @@
    "vias": "auto"
   },
   "note": "FAILS SWAP_NO_ROOM: QFP corner group into a connector needs a full 17-lane reversal whichever way round the corner the tap row runs (both directions tried, #p5 and #cw); no 20.5 mm straight clear on both layers found. Default: 58 vias, 824 mm."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#Lx50.0": {
+  "path": [
+   {
+    "x": 50.0,
+    "y": -21.5
+   },
+   {
+    "x": 50.0,
+    "y": -5.45
+   },
+   {
+    "x": 47.0,
+    "y": -2.45
+   },
+   {
+    "x": 30.45,
+    "y": -2.45
+   },
+   {
+    "x": 22,
+    "y": 6
+   },
+   {
+    "x": 14.35,
+    "y": 6
+   },
+   {
+    "x": 14.35,
+    "y": 7.6
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps"
+  },
+  "note": "BEST: 0 vias, 320.5 mm, DRC 0, 0.53 s (default 1 via, 291 mm). Leave the pins downward (between the two pad rows), which keeps lane order, then tap the header from its left side. Supersedes #e14.35 (far side, 372 mm)."
  }
 }
