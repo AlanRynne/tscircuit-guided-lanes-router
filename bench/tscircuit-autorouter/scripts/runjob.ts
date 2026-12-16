@@ -32,17 +32,17 @@ const score = (traces: any[]) => {
 }
 const r: any = { id, lines: cs.length, which }
 const t0 = performance.now()
-if (which === "ours") {
+if (which === "ours" || which === "ours45") {
   const path = guide()
   // Two tries with features we ship: the guide as a direct bundle, then the tree planner finding its own way from that guide.
-  const tries: [string, any][] = [["direct", { bus: bus.busId, path, maxUncoupled: "15mm" }], ["tree", { bus: bus.busId, path, entry: "taps", tree: "auto", maxUncoupled: "15mm" }]]
+  const tries: [string, any][] = which === "ours45" ? [["tree", { bus: bus.busId, path, entry: "taps", tree: { runs: "45" }, maxUncoupled: "15mm" }]] : [["direct", { bus: bus.busId, path, maxUncoupled: "15mm" }], ["tree", { bus: bus.busId, path, entry: "taps", tree: "auto", maxUncoupled: "15mm" }]]
   r.tries = []
   for (const [name, cfg] of tries) {
     try {
       const { traces } = solveGuidedLanes(srj, { bundles: [cfg] } as any)
       const sc = score(traces); const ok = sc.routed === cs.length && sc.drc === 0
       r.tries.push({ name, ok, drc: sc.drc })
-      if (ok || name === "tree") { Object.assign(r, sc); r.ok = ok; r.mode = name; if (!ok) r.code = "DRC"; writeFileSync(`/tmp/routes/${id}.ours.json`, JSON.stringify({ traces, guide: path })) }
+      if (ok || name === "tree") { Object.assign(r, sc); r.ok = ok; r.mode = name; if (!ok) r.code = "DRC"; writeFileSync(`/tmp/routes/${id}.${which}.json`, JSON.stringify({ traces, guide: path })) }
       if (ok) break
     } catch (e: any) { r.tries.push({ name, code: e.code ?? "ERROR", err: String(e.message).slice(0, 160) }); if (name === "tree") { r.ok = false; r.code = r.tries[0].code ?? "DRC"; r.err = r.tries[0].err; r.code2 = e.code } }
   }
