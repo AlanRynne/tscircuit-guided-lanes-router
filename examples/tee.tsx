@@ -27,8 +27,17 @@ export const teeBundles = (far: "fine" | "header", extra: Partial<BundleConfig> 
   { bus: "BUS", path: [{ x: J1X + 3, y: 0 }, { x: far === "fine" ? 27 : 27, y: 0 }], maxUncoupled: "30mm", ...extra },
 ]
 
+/** The TEE-BOTH guide through bottom in the middle: the lanes drop in a via row at x = -10 and rise at x = 10. */
+export const TEE_VIA_PATH = [{ x: J1X + 3, y: 0 }, { x: -10, y: 0, layer: "bottom" }, { x: 10, y: 0, layer: "top" }, { x: 27, y: 0 }]
+
 export const teeFixtures: Fixture[] = [
   { id: "TEE-OFF", title: "A header column's middle, usual stubs: the lines fan in as a V", bundles: teeBundles("fine"), board: teeBoard("fine") },
   { id: "TEE", title: 'T end (tee: "start"): middle pins straight in, the rest on tapered arms along the header', bundles: teeBundles("fine", { tee: "start" }), board: teeBoard("fine") },
   { id: "TEE-BOTH", title: "T at both ends (tee: true): header column to header column", bundles: teeBundles("header", { tee: true }), board: teeBoard("header") },
+  {
+    id: "TEE-VIAS",
+    title: "T at both ends of a bus that runs on bottom in the middle (two via rows)",
+    bundles: teeBundles("header", { tee: true, path: TEE_VIA_PATH }),
+    board: teeBoard("header"),
+  },
 ]
