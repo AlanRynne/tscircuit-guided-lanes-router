@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { teeBoard, teeBundles, TEE_N } from "../examples/tee"
+import { teeBoard, teeBundles, TEE_N, TEE_VIA_PATH } from "../examples/tee"
 import { allFixtures } from "../examples/fixtures"
 import { planTee } from "../src/tee"
 import { renderWithLanes, type RenderResult } from "./fixtures/harness"
@@ -57,6 +57,19 @@ describe("T ends on a 16-pin header column (examples/tee.tsx)", () => {
     const tee = r.report!.bundles[0]!.tee!
     expect(typeof tee.start).toBe("object")
     expect(typeof tee.end).toBe("object")
+  })
+
+  test("a bus with a via row away from its ends still gets T's at both ends", async () => {
+    const r = await render("TEE-VIAS")
+    expect(r.errors).toEqual([])
+    expect(r.drc).toEqual([])
+    expect(r.traces.length).toBe(TEE_N)
+    const tee = r.report!.bundles[0]!.tee!
+    expect(typeof tee.start).toBe("object")
+    expect(typeof tee.end).toBe("object")
+    expect(tee.fallback).toBeUndefined()
+    const vias = r.traces.reduce((k, t: any) => k + t.route.filter((p: any) => p.route_type === "via").length, 0)
+    expect(vias).toBe(2 * TEE_N)
   })
 
   test("a guide that starts too close to the pads keeps the usual stubs and says why", async () => {

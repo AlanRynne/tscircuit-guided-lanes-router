@@ -1196,8 +1196,9 @@ function routeBundleOnce(ctx: RouteContext, cfg: BundleConfig, index: number): R
     try {
       return routeStage1(ctx, cfg, index, { taperGroup: group, tees }, state)
     } catch (e) {
-      if (!(e instanceof GuidedLanesError) || !state.tees) throw e
-      teeFailed = `${e.code}: ${e.message}`
+      if (!(e instanceof GuidedLanesError)) throw e
+      // No T was planned (each end refused one): route as if tee were off, tapered-taps fallback included.
+      if (state.tees) teeFailed = `${e.code}: ${e.message}`
     }
   }
   const withTee = (r: RoutedBundle) => {
@@ -1875,7 +1876,7 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
             ? "guard lanes"
             : swapEnds
               ? "lane swaps"
-              : changes.length || layeredTree || deferLayers
+              : layeredTree || deferLayers
                 ? "layer changes or vias"
                 : entry === "fanout"
                   ? "fanout exits"
