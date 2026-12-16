@@ -1,12 +1,12 @@
 {
- "measuredAt": "2026-12-07T17:38:49.940Z",
- "commit": "510ff9f",
+ "measuredAt": "2026-12-16T02:27:32.863Z",
+ "commit": "198fe8d",
  "versions": {
-  "@tscircuit/core": "0.0.2506",
-  "@tscircuit/props": "0.0.748",
-  "@tscircuit/capacity-autorouter": "0.0.1165",
+  "@tscircuit/core": "0.0.2536",
+  "@tscircuit/props": "0.0.754",
+  "@tscircuit/capacity-autorouter": "0.0.1182",
   "@tscircuit/checks": "0.0.286",
-  "circuit-json": "0.0.566"
+  "circuit-json": "0.0.572"
  },
  "boards": [
   {
@@ -20,7 +20,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1719,
+   "ms": 1423,
+   "routerMs": 143,
    "detourMax": 1.33,
    "detourMean": 1.2,
    "default": {
@@ -30,7 +31,7 @@
     "bends": 25,
     "vias": 6,
     "drc": 1,
-    "ms": 10961
+    "ms": 8864
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -53,7 +54,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3013,
+   "ms": 1945,
+   "routerMs": 220,
    "detourMax": 1.38,
    "detourMean": 1.17,
    "default": {
@@ -63,7 +65,7 @@
     "bends": 54,
     "vias": 8,
     "drc": 3,
-    "ms": 21071
+    "ms": 19479
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -86,7 +88,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4670,
+   "ms": 3570,
+   "routerMs": 615,
    "detourMax": 2.07,
    "detourMean": 1.42,
    "default": {
@@ -96,7 +99,7 @@
     "bends": 161,
     "vias": 22,
     "drc": 6,
-    "ms": 60174
+    "ms": 52807
    },
    "lengthRatio": 1.37,
    "checks": {
@@ -119,12 +122,13 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 7111,
+   "ms": 3887,
+   "routerMs": 746,
    "detourMax": 1.82,
    "detourMean": 1.28,
    "default": {
     "finished": false,
-    "outcome": "timed out after 200 s"
+    "outcome": "timed out after 90 s"
    },
    "checks": {
     "completion": true,
@@ -144,7 +148,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 7168,
+   "ms": 3493,
+   "routerMs": 636,
    "detourMax": 2.14,
    "detourMean": 1.35,
    "default": {
@@ -154,7 +159,7 @@
     "bends": 216,
     "vias": 34,
     "drc": 14,
-    "ms": 52237
+    "ms": 45504
    },
    "lengthRatio": 1.18,
    "checks": {
@@ -172,14 +177,15 @@
    "routed": 16,
    "drc": 0,
    "errors": 0,
-   "length": 1681.43,
-   "bends": 80,
+   "length": 1683.19,
+   "bends": 86,
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 2733,
+   "ms": 2008,
+   "routerMs": 229,
    "detourMax": 1.68,
-   "detourMean": 1.27,
+   "detourMean": 1.28,
    "default": {
     "finished": true,
     "routed": 16,
@@ -187,7 +193,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 7551
+    "ms": 6151
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -210,7 +216,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3381,
+   "ms": 2195,
+   "routerMs": 340,
    "detourMax": 1.67,
    "detourMean": 1.31,
    "default": {
@@ -220,7 +227,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 7952
+    "ms": 5817
    },
    "lengthRatio": 1.23,
    "checks": {
@@ -243,7 +250,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 9690,
+   "ms": 3660,
+   "routerMs": 1981,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -253,7 +261,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 8141
+    "ms": 6367
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -276,7 +284,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 10165,
+   "ms": 3504,
+   "routerMs": 1968,
    "detourMax": 1.58,
    "detourMean": 1.26,
    "default": {
@@ -286,7 +295,7 @@
     "bends": 112,
     "vias": 19,
     "drc": 0,
-    "ms": 7806
+    "ms": 5918
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -295,7 +304,7 @@
     "lengthRatio": false,
     "detour": false,
     "bends": true,
-    "runtime": false
+    "runtime": true
    }
   },
   {
@@ -309,7 +318,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 3535,
+   "ms": 1938,
+   "routerMs": 425,
    "detourMax": 1.71,
    "detourMean": 1.28,
    "default": {
@@ -319,7 +329,7 @@
     "bends": 107,
     "vias": 13,
     "drc": 0,
-    "ms": 7961
+    "ms": 5746
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -342,7 +352,8 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 5010,
+   "ms": 2837,
+   "routerMs": 306,
    "detourMax": 1.62,
    "detourMean": 1.45,
    "default": {
@@ -352,7 +363,7 @@
     "bends": 82,
     "vias": 16,
     "drc": 0,
-    "ms": 9922
+    "ms": 7238
    },
    "lengthRatio": 1.41,
    "checks": {
@@ -370,12 +381,13 @@
    "routed": 8,
    "drc": 0,
    "errors": 0,
-   "length": 688.1,
-   "bends": 40,
+   "length": 687.74,
+   "bends": 46,
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4217,
+   "ms": 2815,
+   "routerMs": 310,
    "detourMax": 1.39,
    "detourMean": 1.28,
    "default": {
@@ -385,7 +397,7 @@
     "bends": 28,
     "vias": 2,
     "drc": 0,
-    "ms": 8159
+    "ms": 4996
    },
    "lengthRatio": 1.19,
    "checks": {
@@ -408,7 +420,8 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4575,
+   "ms": 2272,
+   "routerMs": 221,
    "detourMax": 1.45,
    "detourMean": 1.21,
    "default": {
@@ -418,7 +431,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 7933
+    "ms": 5570
    },
    "lengthRatio": 1.15,
    "checks": {
@@ -441,7 +454,8 @@
    "vias": 8,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 4750,
+   "ms": 2843,
+   "routerMs": 274,
    "detourMax": 1.47,
    "detourMean": 1.26,
    "default": {
@@ -451,7 +465,7 @@
     "bends": 35,
     "vias": 8,
     "drc": 0,
-    "ms": 8432
+    "ms": 5671
    },
    "lengthRatio": 1.2,
    "checks": {
@@ -474,7 +488,8 @@
    "vias": 4,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 11742,
+   "ms": 5732,
+   "routerMs": 3885,
    "detourMax": 1.51,
    "detourMean": 1.23,
    "default": {
@@ -484,7 +499,7 @@
     "bends": 26,
     "vias": 5,
     "drc": 0,
-    "ms": 5967
+    "ms": 4668
    },
    "lengthRatio": 1.16,
    "checks": {
@@ -493,7 +508,7 @@
     "lengthRatio": false,
     "detour": false,
     "bends": false,
-    "runtime": false
+    "runtime": true
    }
   },
   {
@@ -507,7 +522,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1312,
+   "ms": 641,
+   "routerMs": 124,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -517,7 +533,7 @@
     "bends": 54,
     "vias": 0,
     "drc": 0,
-    "ms": 12728
+    "ms": 11330
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -540,7 +556,8 @@
    "vias": 8,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1318,
+   "ms": 616,
+   "routerMs": 91,
    "detourMax": 1.03,
    "detourMean": 1.02,
    "default": {
@@ -550,7 +567,7 @@
     "bends": 37,
     "vias": 8,
     "drc": 0,
-    "ms": 3540
+    "ms": 3093
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -573,7 +590,8 @@
    "vias": 16,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1757,
+   "ms": 1137,
+   "routerMs": 197,
    "detourMax": 1.01,
    "detourMean": 1,
    "default": {
@@ -583,7 +601,7 @@
     "bends": 154,
     "vias": 16,
     "drc": 0,
-    "ms": 24628
+    "ms": 22142
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -606,7 +624,8 @@
    "vias": 2,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 1364,
+   "ms": 1114,
+   "routerMs": 741,
    "detourMax": 1.06,
    "detourMean": 1.05,
    "default": {
@@ -616,7 +635,7 @@
     "bends": 19,
     "vias": 2,
     "drc": 0,
-    "ms": 1617
+    "ms": 1209
    },
    "lengthRatio": 0.99,
    "checks": {
@@ -639,7 +658,8 @@
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 82149,
+   "ms": 14921,
+   "routerMs": 13422,
    "detourMax": 1.41,
    "detourMean": 1.19,
    "default": {
@@ -649,7 +669,7 @@
     "bends": 77,
     "vias": 8,
     "drc": 0,
-    "ms": 4948
+    "ms": 4592
    },
    "lengthRatio": 1.14,
    "checks": {
@@ -684,7 +704,8 @@
      "viaRows": 2
     }
    ],
-   "ms": 27958,
+   "ms": 1382,
+   "routerMs": 498,
    "detourMax": 1.04,
    "detourMean": 1.02,
    "default": {
@@ -694,7 +715,7 @@
     "bends": 216,
     "vias": 56,
     "drc": 0,
-    "ms": 35217
+    "ms": 8520
    },
    "lengthRatio": 0.98,
    "checks": {
@@ -703,7 +724,7 @@
     "lengthRatio": true,
     "detour": true,
     "bends": true,
-    "runtime": false
+    "runtime": true
    }
   },
   {
@@ -729,7 +750,8 @@
      "viaRows": 2
     }
    ],
-   "ms": 2835,
+   "ms": 2097,
+   "routerMs": 1133,
    "matchGroups": [
     {
      "name": "pair DQS",
@@ -788,7 +810,7 @@
    "detourMean": 1.05,
    "default": {
     "finished": false,
-    "outcome": "timed out after 150 s"
+    "outcome": "timed out after 90 s"
    },
    "checks": {
     "completion": true,
@@ -803,12 +825,13 @@
    "routed": 6,
    "drc": 0,
    "errors": 0,
-   "length": 226.85,
+   "length": 226.72,
    "bends": 36,
    "vias": 0,
    "layerChanges": 0,
    "viaRows": 0,
-   "ms": 663,
+   "ms": 643,
+   "routerMs": 171,
    "matchGroups": [
     {
      "name": "pair USB",
@@ -826,7 +849,7 @@
       "source_trace_3",
       "source_trace_2"
      ],
-     "spread": 7.105427357601002e-15,
+     "spread": 0,
      "tolerance": 0.1,
      "pass": true
     },
@@ -836,7 +859,7 @@
       "source_trace_5",
       "source_trace_4"
      ],
-     "spread": 7.105427357601002e-15,
+     "spread": 0,
      "tolerance": 0.1,
      "pass": true
     }
@@ -856,15 +879,15 @@
      "layers": [
       {
        "layer": "top",
-       "width": 0.1877,
-       "gap": 0.1877,
+       "width": 0.1712,
+       "gap": 0.1712,
        "solved": {
-        "width": 0.1877,
-        "gap": 0.1877,
-        "z0": 48.11334576911019,
-        "zdiff": 90.0013468467475,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "width": 0.1712,
+        "gap": 0.1712,
+        "z0": 48.67167753630356,
+        "zdiff": 89.99084883156506,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -883,15 +906,15 @@
      "layers": [
       {
        "layer": "top",
-       "width": 0.1877,
-       "gap": 0.1877,
+       "width": 0.1712,
+       "gap": 0.1712,
        "solved": {
-        "width": 0.1877,
-        "gap": 0.1877,
-        "z0": 48.11334576911019,
-        "zdiff": 90.0013468467475,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "width": 0.1712,
+        "gap": 0.1712,
+        "z0": 48.67167753630356,
+        "zdiff": 89.99084883156506,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -911,14 +934,14 @@
       {
        "layer": "top",
        "width": 0.15,
-       "gap": 0.17079999999999998,
+       "gap": 0.2663,
        "solved": {
         "width": 0.15,
-        "gap": 0.1708,
-        "z0": 54.09870862873199,
-        "zdiff": 99.99913509450583,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "gap": 0.2663,
+        "z0": 51.98976488696412,
+        "zdiff": 99.99931407296715,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -938,14 +961,14 @@
       {
        "layer": "top",
        "width": 0.15,
-       "gap": 0.17079999999999998,
+       "gap": 0.2663,
        "solved": {
         "width": 0.15,
-        "gap": 0.1708,
-        "z0": 54.09870862873199,
-        "zdiff": 99.99913509450583,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "gap": 0.2663,
+        "z0": 51.98976488696412,
+        "zdiff": 99.99931407296715,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -965,14 +988,14 @@
       {
        "layer": "top",
        "width": 0.15,
-       "gap": 0.17079999999999998,
+       "gap": 0.2663,
        "solved": {
         "width": 0.15,
-        "gap": 0.1708,
-        "z0": 54.09870862873199,
-        "zdiff": 99.99913509450583,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "gap": 0.2663,
+        "z0": 51.98976488696412,
+        "zdiff": 99.99931407296715,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -992,14 +1015,14 @@
       {
        "layer": "top",
        "width": 0.15,
-       "gap": 0.17079999999999998,
+       "gap": 0.2663,
        "solved": {
         "width": 0.15,
-        "gap": 0.1708,
-        "z0": 54.09870862873199,
-        "zdiff": 99.99913509450583,
-        "model": "microstrip",
-        "accuracy": 0.02
+        "gap": 0.2663,
+        "z0": 51.98976488696412,
+        "zdiff": 99.99931407296715,
+        "model": "embedded-microstrip",
+        "accuracy": 0.05
        }
       }
      ]
@@ -1014,7 +1037,7 @@
     "bends": 15,
     "vias": 0,
     "drc": 2,
-    "ms": 5714
+    "ms": 4233
    },
    "lengthRatio": 1.01,
    "checks": {

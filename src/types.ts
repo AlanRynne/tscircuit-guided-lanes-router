@@ -84,6 +84,8 @@ export interface SrjTrace {
   type: "pcb_trace"
   pcb_trace_id: string
   connection_name?: string
+  /** The connection's source trace; core then credits the copper to it rather than to the pads it touches. */
+  source_trace_id?: string
   /** Point ids the trace ends on; a fanout trace names its exit (`pcb_breakout_point_*`). */
   connectsTo?: string[]
   route: Array<SrjWire | { route_type: string; [k: string]: unknown }>
