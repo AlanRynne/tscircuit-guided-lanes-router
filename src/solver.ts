@@ -404,6 +404,9 @@ export class GuidedLanesSolver extends BaseSolver {
       this.routed = res.routed
       this.negotiation = res.stats
     } catch (negErr) {
+      // A lone bundle has no one to negotiate with: routing it again in config order repeats the same route
+      // (and, for path: "auto", its whole retry ladder) to the same refusal.
+      if (this.active.length === 1) return negErr instanceof Error ? negErr : new Error(String(negErr))
       const routed: RoutedBundle[] = []
       try {
         for (const [i, cfg] of this.active.entries()) routed.push(this.routeOne(cfg, indexOf(i), routed.flatMap((r) => r.copper)))

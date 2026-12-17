@@ -186,7 +186,6 @@ export function placeSwaps<S, L extends SwapLane<S>>(input: SwapPassInput<S, L>)
     }
     if (!found) return "no-room"
     const { P, cuts, blk, order, target } = found
-    if (process.env.DBG) console.error("DBGFOUND", JSON.stringify({ P, len: blk.length, cuts, lanes: blk.lanes.map((l) => l.pts.map((q) => add(P, q))) }))
     // Splice: heads up to the cut, the block, then the tails of the slots the lanes move to.
     const heads = cuts.map((c, i) => [...cur.get(occupants[i]!)!.slice(0, c.j + 1), c.A])
     const tails = cuts.map((c, i) => [c.B, ...cur.get(occupants[i]!)!.slice(c.j + 1)])
