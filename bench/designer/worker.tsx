@@ -67,7 +67,8 @@ c.schematicDisabled = true
 if (bc.source.kind !== "fixture") (c as any).setPlatform?.({ placementDrcChecksDisabled: true })
 const ours = variant === "guided" || variant === "whole-guided"
 let guided: GuidedLanesAlgorithm | undefined
-if (ours) guided = guidedLanes({ ...(fixture?.options ?? {}), bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
+if (ours) // GL_OPTIONS: extra guidedLanes options as JSON, e.g. {"unguided":"pass"} to time one bus alone on a board.
+  guided = guidedLanes({ ...(fixture?.options ?? {}), ...JSON.parse(process.env.GL_OPTIONS ?? "{}"), bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
 const phase: ReactElement | undefined =
   variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} /> : <autoroutingphase name="lanes" phaseIndex={1} />
 const routeRest = variant.startsWith("whole")
