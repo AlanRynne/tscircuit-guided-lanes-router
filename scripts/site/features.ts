@@ -331,15 +331,15 @@ guidedLanes({ bundles: [{ bus: "BUS", entry: "fanout", layer: "bottom", path }] 
     docs: [["design-rules", "Design rules"]],
   },
   {
-    id: "locks",
-    title: "Locked routes and stable output",
-    text: `The same board and config give byte-identical traces and reports, render after render. Every bundle's report carries <code>locked</code>; pass it back as the bundle's <code>lock</code> and the route is replayed unchanged, so edits elsewhere on the board don't move it. A pad it ends on that has moved is <code>LOCK_PAD_MOVED</code>; a part placed on the route since is <code>OBSTACLE_COLLISION</code>.`,
+    id: "saved",
+    title: "Saved routes and stable output",
+    text: `The same board and config give byte-identical traces and reports, render after render. Every routed bus comes back with its routes, in tscircuit's saved-path shape, and a key (its guide, its pads and its rules). Pass them back in <code>saved</code> and a bus whose key still matches is replayed unchanged, so edits elsewhere on the board don't move it. A bus whose guide, pads or rules changed is routed again from its guide (<code>SAVED_STALE</code>, a note); one that no longer fits the board too (<code>SAVED_CLASH</code>).`,
     snippet: `guidedLanes({
-  bundles: [{ bus: "DATA", path, lock: readFileSync("data.lock.json", "utf8") }],
-  onReport: (r) => writeFileSync("data.lock.json", JSON.stringify(r.bundles[0].locked)),
+  bundles: guides,
+  saved: JSON.parse(readFileSync("board.lanes.json", "utf8")).buses,
 })`,
     shots: [],
-    docs: [["locked-routes-and-stable-output", "Locked routes and stable output"]],
+    docs: [["saved-routes-and-stable-output", "Saved routes and stable output"]],
   },
   {
     id: "tree-layers",

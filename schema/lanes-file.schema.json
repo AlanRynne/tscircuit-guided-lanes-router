@@ -2,50 +2,6 @@
   "$ref": "#/definitions/LanesFile",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
-    "BundleImpedanceReport": {
-      "additionalProperties": false,
-      "description": "A bundle's impedance target and the geometry the stackup gave for it.",
-      "properties": {
-        "kind": {
-          "enum": [
-            "single",
-            "differential"
-          ],
-          "type": "string"
-        },
-        "layers": {
-          "description": "Per planned layer: width, gap, z0/zdiff, εeff, model and the formula's stated accuracy.",
-          "items": {
-            "$ref": "#/definitions/ImpedanceResult"
-          },
-          "type": "array"
-        },
-        "source": {
-          "description": "\"solved\": from the stackup; \"tscircuit\": the width tscircuit sets met the target, so it was kept.",
-          "enum": [
-            "solved",
-            "tscircuit"
-          ],
-          "type": "string"
-        },
-        "target": {
-          "description": "Ω: single-ended for a bus, differential for a pair.",
-          "type": "number"
-        },
-        "tolerance": {
-          "description": "Ω either side.",
-          "type": "number"
-        }
-      },
-      "required": [
-        "target",
-        "tolerance",
-        "kind",
-        "source",
-        "layers"
-      ],
-      "type": "object"
-    },
     "BundleInput": {
       "additionalProperties": false,
       "description": "A bundle as a config gives it: `path` may be `\"auto\"` (plan the guide, src/autopath.ts).",
@@ -170,17 +126,6 @@
           },
           "type": "array"
         },
-        "lock": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/LockedBundle"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Replay a stored route unchanged (Phase 4 S): the `locked` object a report gave for this bundle (`report.bundles[i].locked`), or its JSON text. The bundle skips planning, relaxing and tuning and keeps those traces byte for byte, as long as the pads it was routed between haven't moved (else LOCK_PAD_MOVED, naming the pad); its copper is rechecked against the board, as stage 1's is."
-        },
         "match": {
           "description": "What the bundle's lanes are matched by (Phase 4 R). `\"length\"` (default): planar length, as tscircuit's DRC measures it. `\"delay\"`: propagation delay, each segment's length times its layer's delay per mm (from the stackup's Dk) plus via barrels, so a lane that runs further on a slow inner layer counts as longer. Needs a stackup with Dk. Tuning then aims at `maxDelaySkew`; tscircuit's planar checks (maxLengthSkew, min/max length) still run.",
           "enum": [
@@ -281,9 +226,17 @@
           "$ref": "#/definitions/RelaxConfig",
           "description": "After stage 1 routes the bundle, pull its guide taut and smooth (same side of every obstacle), route again on the relaxed guide, and keep that only if it routes cleanly and its total length and bends don't rise; otherwise back off towards stage 1's route, and in the end keep stage 1's. Overrides the phase's `relax`. Default on (see GuidedLanesConfig.relax); `false` keeps the drawn guide's shape."
         },
+        "replay": {
+          "$ref": "#/definitions/SavedBus",
+          "description": "Internal: the bus's saved routes, replayed because its key matched (see src/saved.ts and `saved` in the config)."
+        },
         "resolvedStackup": {
           "$ref": "#/definitions/Stackup",
           "description": "The phase's stackup (tscircuit's, else the config's), set by the router for impedance targets. Not for direct use."
+        },
+        "savedMiss": {
+          "$ref": "#/definitions/SavedMiss",
+          "description": "Internal: why the bus's saved routes weren't replayed."
         },
         "snap": {
           "description": "Direct entry on a drawn guide: when the only refusal is a jog under the minimum segment (the guide's end a hair off its pads, or a lane pitch a little off the pad pitch), shift that end's last straight sideways by the jog and route again (a few tries at most). The report's `snapped` says how far each end moved. Default on; `false` refuses instead.",
@@ -457,93 +410,6 @@
       "required": [
         "lines",
         "path"
-      ],
-      "type": "object"
-    },
-    "BundleRules": {
-      "additionalProperties": false,
-      "properties": {
-        "boardEdge": {
-          "description": "Clearance from copper to the board edge.",
-          "type": "number"
-        },
-        "clearance": {
-          "description": "Edge-to-edge clearance to other nets' traces and pads.",
-          "type": "number"
-        },
-        "spacingToOtherSignals": {
-          "description": "Least centre-to-centre spacing to traces outside the bundle, from `pcbSpacingToOtherSignals`, for a trace of the bundle's width.",
-          "type": "number"
-        },
-        "targetImpedance": {
-          "description": "Impedance target as declared (bus single-ended, pair differential).",
-          "type": [
-            "number",
-            "string"
-          ]
-        },
-        "viaDiameter": {
-          "type": "number"
-        },
-        "viaHoleDiameter": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "clearance",
-        "boardEdge",
-        "viaDiameter",
-        "viaHoleDiameter"
-      ],
-      "type": "object"
-    },
-    "CopperSeg": {
-      "additionalProperties": false,
-      "properties": {
-        "a": {
-          "$ref": "#/definitions/Pt"
-        },
-        "b": {
-          "$ref": "#/definitions/Pt"
-        },
-        "bundle": {
-          "type": "string"
-        },
-        "connection": {
-          "type": "string"
-        },
-        "layer": {
-          "type": "string"
-        },
-        "role": {
-          "enum": [
-            "stub",
-            "lane",
-            "extra",
-            "via"
-          ],
-          "type": "string"
-        },
-        "s0": {
-          "description": "Distance along the lane where this segment starts.",
-          "type": "number"
-        },
-        "viaRow": {
-          "description": "A via of a via row (src/viarow.ts): kept viaToVia from the row's other vias, viaToTrace from its other lanes.",
-          "type": "boolean"
-        },
-        "width": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "a",
-        "b",
-        "width",
-        "layer",
-        "connection",
-        "bundle",
-        "role"
       ],
       "type": "object"
     },
@@ -724,47 +590,6 @@
       ],
       "type": "object"
     },
-    "GuardReport": {
-      "additionalProperties": false,
-      "properties": {
-        "from": {
-          "type": "string"
-        },
-        "length": {
-          "type": "number"
-        },
-        "longestGap": {
-          "type": "number"
-        },
-        "net": {
-          "description": "The guard's net (as the routing data names it) and its pads.",
-          "type": "string"
-        },
-        "slot": {
-          "description": "Where it sits in the lane order (index 0 rightmost, as `order`).",
-          "type": "number"
-        },
-        "to": {
-          "type": "string"
-        },
-        "vias": {
-          "description": "Stitching vias placed, and the longest stretch of the guard left without one (mm).",
-          "items": {
-            "$ref": "#/definitions/Pt"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "net",
-        "from",
-        "to",
-        "slot",
-        "length",
-        "vias"
-      ],
-      "type": "object"
-    },
     "GuidedPt": {
       "additionalProperties": false,
       "description": "A guide vertex. `layer` (Phase 3) changes the bundle's copper layer at this vertex: the layer holds from here until the next vertex that names another, and the bundle's `layer` is its first segment's. Where the layer changes, every lane drops through a via, in a via row centred on the vertex (src/viarow.ts); the vertex must sit on a straight of the path.",
@@ -782,55 +607,6 @@
       "required": [
         "x",
         "y"
-      ],
-      "type": "object"
-    },
-    "ImpedanceResult": {
-      "additionalProperties": false,
-      "properties": {
-        "accuracy": {
-          "description": "The formula's stated relative accuracy (0.01 = 1 %).",
-          "type": "number"
-        },
-        "epsEff": {
-          "description": "Effective Dk of the mode that carries the signal (odd mode for a pair), for delay.",
-          "type": "number"
-        },
-        "gap": {
-          "description": "Edge-to-edge gap to the pair's other line, mm (pairs).",
-          "type": "number"
-        },
-        "layer": {
-          "type": "string"
-        },
-        "model": {
-          "enum": [
-            "microstrip",
-            "stripline",
-            "embedded-microstrip"
-          ],
-          "type": "string"
-        },
-        "width": {
-          "description": "Trace width, mm.",
-          "type": "number"
-        },
-        "z0": {
-          "description": "Single-ended Z0 at this geometry (a pair: each line's own, uncoupled).",
-          "type": "number"
-        },
-        "zdiff": {
-          "description": "Differential impedance, 2·Z0,odd (pairs).",
-          "type": "number"
-        }
-      },
-      "required": [
-        "accuracy",
-        "epsEff",
-        "layer",
-        "model",
-        "width",
-        "z0"
       ],
       "type": "object"
     },
@@ -852,45 +628,6 @@
         "info"
       ],
       "type": "string"
-    },
-    "LaneImpedance": {
-      "additionalProperties": false,
-      "description": "A lane's geometry on one layer and its impedance there (src/impedance.ts).",
-      "properties": {
-        "gap": {
-          "description": "Pairs: edge-to-edge gap.",
-          "type": "number"
-        },
-        "layer": {
-          "type": "string"
-        },
-        "model": {
-          "enum": [
-            "microstrip",
-            "stripline",
-            "embedded-microstrip"
-          ],
-          "type": "string"
-        },
-        "width": {
-          "type": "number"
-        },
-        "z0": {
-          "description": "Single-ended Z0 (Ω).",
-          "type": "number"
-        },
-        "zdiff": {
-          "description": "Pairs: differential impedance (Ω).",
-          "type": "number"
-        }
-      },
-      "required": [
-        "layer",
-        "width",
-        "z0",
-        "model"
-      ],
-      "type": "object"
     },
     "LaneIssue": {
       "additionalProperties": false,
@@ -935,88 +672,6 @@
       ],
       "type": "object"
     },
-    "LaneReport": {
-      "additionalProperties": false,
-      "properties": {
-        "connection": {
-          "type": "string"
-        },
-        "delay": {
-          "description": "With a stackup that gives Dk: the lane's propagation delay pad to pad (ps), segments by layer plus via barrels (src/delay.ts).",
-          "type": "number"
-        },
-        "detour": {
-          "description": "Routed length / shortest obstacle-free path length, first point to last (see src/metrics.ts). 1 is a straight run.",
-          "type": "number"
-        },
-        "fanoutLength": {
-          "description": "The fanout trace from the pin to the exit this lane starts (or ends) at, mm; included in `length`.",
-          "type": "number"
-        },
-        "grouped": {
-          "description": "Share (0..1) of this line's length run within 1.5 pitch of another line of the bundle.",
-          "type": "number"
-        },
-        "impedance": {
-          "description": "With an impedance target: the lane's geometry on each layer it runs on, in order of first use, and what the formula gives there.",
-          "items": {
-            "$ref": "#/definitions/LaneImpedance"
-          },
-          "type": "array"
-        },
-        "layer": {
-          "description": "Split bundles (`layers`): the layer the lane runs on along the guide.",
-          "type": "string"
-        },
-        "length": {
-          "description": "Pin to pin, planar: a fanout's trace before the lane is in it (`fanoutLength`). tscircuit's DRC adds 1.6 mm (DRC_VIA_LENGTH) per via in `vias` on top; length rules count that too.",
-          "type": "number"
-        },
-        "uncoupledEnd": {
-          "type": "number"
-        },
-        "uncoupledStart": {
-          "type": "number"
-        },
-        "viaLength": {
-          "description": "With a stackup: the vias' barrel length summed (mm), from the stackup (src/stackup.ts). Not in `length`, which is planar as tscircuit's DRC measures it.",
-          "type": "number"
-        },
-        "vias": {
-          "description": "The vias on this line, in order from its start pad (tap vias and via rows), with the layers each joins.",
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "at": {
-                "$ref": "#/definitions/Pt"
-              },
-              "from": {
-                "type": "string"
-              },
-              "to": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "at",
-              "from",
-              "to"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "connection",
-        "length",
-        "uncoupledStart",
-        "uncoupledEnd",
-        "detour",
-        "grouped"
-      ],
-      "type": "object"
-    },
     "LanesEntry": {
       "additionalProperties": false,
       "properties": {
@@ -1029,9 +684,19 @@
           },
           "type": "array"
         },
+        "key": {
+          "description": "Routed buses: the key the routes replay under (`guide.pads.rules` hashes).",
+          "type": "string"
+        },
         "phase": {
           "description": "The routing phase the bus is in, as the board names it (`<autoroutingphase name>`), when known.",
           "type": "string"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/definitions/SavedRoute"
+          },
+          "type": "array"
         },
         "status": {
           "enum": [
@@ -1039,6 +704,10 @@
             "failed",
             "skipped"
           ],
+          "type": "string"
+        },
+        "written": {
+          "description": "The guide hash of the bus's entry as written, when it isn't `guide`: that entry replays too.",
           "type": "string"
         }
       },
@@ -1083,824 +752,6 @@
         "string"
       ]
     },
-    "LockedBundle": {
-      "additionalProperties": false,
-      "description": "A routed bundle, stored to replay unchanged (`BundleConfig.lock`). Plain JSON; treat it as opaque.",
-      "properties": {
-        "bundle": {
-          "type": "string"
-        },
-        "centerline": {
-          "items": {
-            "$ref": "#/definitions/Pt"
-          },
-          "type": "array"
-        },
-        "connections": {
-          "description": "The points each connection joins, as routed.",
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "points": {
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "layer": {
-                      "type": "string"
-                    },
-                    "x": {
-                      "type": "number"
-                    },
-                    "y": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "x",
-                    "y",
-                    "layer"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "name",
-              "points"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "copper": {
-          "items": {
-            "$ref": "#/definitions/CopperSeg"
-          },
-          "type": "array"
-        },
-        "pads": {
-          "description": "Every pad the route touches on its own nets.",
-          "items": {
-            "$ref": "#/definitions/LockedPad"
-          },
-          "type": "array"
-        },
-        "report": {
-          "additionalProperties": false,
-          "properties": {
-            "around": {
-              "additionalProperties": false,
-              "description": "Set when the bus was routed differently from its guide because it didn't fit or route as drawn (`around`): \"detour\" (the whole bus jogs round), \"fork\" (part of the lanes each side, joining again), \"split\" (sub-buses). `part` is this bundle's number of `parts`, `of` the bus, `lines` the connections it carries, `path` the guide it was routed on (absent for a part planned with `path: \"auto\"`, whose guide is in `autoPath`).",
-              "properties": {
-                "kind": {
-                  "enum": [
-                    "detour",
-                    "fork",
-                    "split"
-                  ],
-                  "type": "string"
-                },
-                "lines": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "of": {
-                  "type": "string"
-                },
-                "part": {
-                  "type": "number"
-                },
-                "parts": {
-                  "type": "number"
-                },
-                "path": {
-                  "items": {
-                    "$ref": "#/definitions/GuidedPt"
-                  },
-                  "type": "array"
-                },
-                "why": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "kind",
-                "of",
-                "part",
-                "parts",
-                "lines",
-                "why"
-              ],
-              "type": "object"
-            },
-            "autoPath": {
-              "additionalProperties": false,
-              "description": "`path: \"auto\"`: the guide the planner drew and the layer it starts on (pass both back as `path` and `layer` to edit it), the lattice step (mm), how far each end starts in front of its pads (mm), and the search states expanded. `tries`: plans that were refused before this one (other exits, larger stand-offs), each with its refusal's code.",
-              "properties": {
-                "expanded": {
-                  "type": "number"
-                },
-                "layer": {
-                  "type": "string"
-                },
-                "path": {
-                  "items": {
-                    "$ref": "#/definitions/GuidedPt"
-                  },
-                  "type": "array"
-                },
-                "standoff": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "step": {
-                  "type": "number"
-                },
-                "tries": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "path",
-                "layer",
-                "step",
-                "standoff",
-                "expanded"
-              ],
-              "type": "object"
-            },
-            "bendSkew": {
-              "description": "The skew each vertex of the guide path adds (mm), measured on the lanes, and the running total from the path start: a left turn makes the left lanes shorter, a right turn the right ones, so opposite bends cancel. Absent for trees and straight paths.",
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "at": {
-                    "$ref": "#/definitions/Pt"
-                  },
-                  "cumulative": {
-                    "type": "number"
-                  },
-                  "skew": {
-                    "type": "number"
-                  },
-                  "turn": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "at",
-                  "turn",
-                  "skew",
-                  "cumulative"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "bends": {
-              "description": "Corners (turns over 1°) summed over all lines; an arc corner counts once.",
-              "type": "number"
-            },
-            "bumps": {
-              "type": "number"
-            },
-            "bundle": {
-              "type": "string"
-            },
-            "cornerLength": {
-              "type": "number"
-            },
-            "cornerRadius": {
-              "description": "With `corners: \"arc\"`: the centerline radius used at every corner (mm).",
-              "type": "number"
-            },
-            "delaySkew": {
-              "description": "With lane delays: longest minus shortest (ps).",
-              "type": "number"
-            },
-            "fromLock": {
-              "description": "True when this route is a replayed `lock` (no planning, relaxing or tuning ran).",
-              "type": "boolean"
-            },
-            "guards": {
-              "description": "Guard lanes (`guardLanes`), in lane order. They aren't in `lanes`, `skew` or the length totals.",
-              "items": {
-                "$ref": "#/definitions/GuardReport"
-              },
-              "type": "array"
-            },
-            "guide": {
-              "$ref": "#/definitions/BundleInput",
-              "description": "The guide this bundle was actually routed on, as a config entry: pass it back in `bundles` (with `relax: false`) and the same copper comes out. It is the entry as written, with everything the router decided about the geometry put in: the relaxed, snapped or shoved path, the planned tree (`path`, `branches`, `tapPoints`, `approach`, `vias` by connection, no `tree`), a planned `path: \"auto\"`, and a bus routed in parts (`parts`). It never holds rules read from the board (widths, pitch, clearances). A bus routed in parts gives the whole bus's guide on each of its parts. See src/guide.ts."
-            },
-            "impedance": {
-              "$ref": "#/definitions/BundleImpedanceReport",
-              "description": "With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest."
-            },
-            "kind": {
-              "description": "\"trace\": a single guided net (`trace`).",
-              "enum": [
-                "bus",
-                "pair",
-                "trace"
-              ],
-              "type": "string"
-            },
-            "lanes": {
-              "items": {
-                "$ref": "#/definitions/LaneReport"
-              },
-              "type": "array"
-            },
-            "layer": {
-              "type": "string"
-            },
-            "lengthRules": {
-              "additionalProperties": false,
-              "description": "The length rules the bundle was routed to (mm), as tscircuit's DRC checks them. Absent when it has none.",
-              "properties": {
-                "lengthMatchTo": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "maxLength": {
-                  "type": "number"
-                },
-                "maxLengthSkew": {
-                  "type": "number"
-                },
-                "minLength": {
-                  "type": "number"
-                }
-              },
-              "type": "object"
-            },
-            "localSkew": {
-              "description": "Worst length difference between lanes at any vertex of the guide path (stubs excluded).",
-              "type": "number"
-            },
-            "longestLine": {
-              "description": "Length of the longest single line.",
-              "type": "number"
-            },
-            "match": {
-              "const": "delay",
-              "description": "`\"delay\"` when the bundle matches by delay (`match: \"delay\"`); absent for length.",
-              "type": "string"
-            },
-            "maxDelaySkew": {
-              "description": "With `match: \"delay\"`: the delay skew limit the bundle was tuned to (ps).",
-              "type": "number"
-            },
-            "negotiation": {
-              "$ref": "#/definitions/NegotiationReport",
-              "description": "Bundle-to-bundle negotiation (src/negotiate.ts): how often this bundle's guide was shoved sideways off another bundle, ripped up and rerouted around one, or had a tap line moved to another straight."
-            },
-            "pathSkew": {
-              "description": "Longest minus shortest lane along the guide path alone, from bends; stubs excluded.",
-              "type": "number"
-            },
-            "pitch": {
-              "type": "number"
-            },
-            "referencePlane": {
-              "additionalProperties": false,
-              "description": "Reference planes: where a lane runs over no pour on the copper layers next to its own. Only `<copperpour unbroken>` pours reach a routing phase; with none on a neighbouring layer, `checked` is false.",
-              "properties": {
-                "checked": {
-                  "type": "boolean"
-                },
-                "gaps": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "connection": {
-                        "type": "string"
-                      },
-                      "from": {
-                        "$ref": "#/definitions/Pt"
-                      },
-                      "length": {
-                        "type": "number"
-                      },
-                      "plane": {
-                        "type": "string"
-                      },
-                      "to": {
-                        "$ref": "#/definitions/Pt"
-                      }
-                    },
-                    "required": [
-                      "connection",
-                      "from",
-                      "to",
-                      "length",
-                      "plane"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "planes": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "reason": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "checked",
-                "gaps"
-              ],
-              "type": "object"
-            },
-            "rules": {
-              "$ref": "#/definitions/BundleRules",
-              "description": "The rules the bundle was routed by, after reading tscircuit (mm)."
-            },
-            "skew": {
-              "description": "Longest minus shortest lane, pad to pad (stubs included), as tscircuit's DRC measures it: planar length plus 1.6 mm (DRC_VIA_LENGTH) per via.",
-              "type": "number"
-            },
-            "skewWithVias": {
-              "description": "With a stackup and vias: longest minus shortest lane with each lane's via barrels added (`length + viaLength`). `skew` counts each via as the DRC does (a fixed 1.6 mm).",
-              "type": "number"
-            },
-            "snapped": {
-              "additionalProperties": false,
-              "description": "Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left.",
-              "properties": {
-                "end": {
-                  "type": "number"
-                },
-                "start": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "start",
-                "end"
-              ],
-              "type": "object"
-            },
-            "split": {
-              "additionalProperties": false,
-              "description": "Split bundles (`layers`): the two layers and the lanes on each (the via rows are in `viaRows`).",
-              "properties": {
-                "lanes": {
-                  "additionalProperties": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "type": "object"
-                },
-                "layers": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                }
-              },
-              "required": [
-                "layers",
-                "lanes"
-              ],
-              "type": "object"
-            },
-            "swaps": {
-              "description": "Lane swaps (custom pin mappings): one entry per swap block, in the order they were placed (leaves first).",
-              "items": {
-                "$ref": "#/definitions/SwapReport"
-              },
-              "type": "array"
-            },
-            "taper": {
-              "additionalProperties": false,
-              "description": "Taps with `taper`: the group size, each jog made (the line of the group it made room for, how many lines that group brought and how many lanes moved out), the jogs left out and why, and `untapered` when the tapered lanes failed a check and the bundle was routed with every lane in its final slot instead. `off` says why a bundle wasn't tapered at all (a pair, swaps, vias, ...).",
-              "properties": {
-                "group": {
-                  "type": "number"
-                },
-                "jogs": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "before": {
-                        "type": "string"
-                      },
-                      "moved": {
-                        "type": "number"
-                      },
-                      "width": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "before",
-                      "width",
-                      "moved"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "off": {
-                  "type": "string"
-                },
-                "skipped": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "before": {
-                        "type": "string"
-                      },
-                      "reason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "before",
-                      "reason"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "untapered": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "group",
-                "jogs"
-              ],
-              "type": "object"
-            },
-            "tee": {
-              "additionalProperties": false,
-              "description": "With `tee`: for each end asked for, the lines that run straight in (the T's middle) when it got a T, or why it didn't. `fallback` is the check a T failed, when the bundle was then routed without one.",
-              "properties": {
-                "end": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "straight": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "straight"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
-                },
-                "fallback": {
-                  "type": "string"
-                },
-                "start": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "straight": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "straight"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
-                }
-              },
-              "type": "object"
-            },
-            "totalLength": {
-              "description": "Total copper of all lines (pad to pad, extra-pad links excluded).",
-              "type": "number"
-            },
-            "tree": {
-              "additionalProperties": false,
-              "description": "With `tree: \"auto\"`: the trunk and branches found, where each line taps them (by connection), the tree's cost and the rip-up rounds run. `maxUncoupledUsed` (guides planner only) is the `maxUncoupled` in mm the plan was made with: wider than the default 5 mm when a bus that left `maxUncoupled` unset needed the planner's retry ladder (14, 20, 30 mm). Absent for the search planner.",
-              "properties": {
-                "attempts": {
-                  "items": {
-                    "$ref": "#/definitions/PlanAttempt"
-                  },
-                  "type": "array"
-                },
-                "branches": {
-                  "items": {
-                    "items": {
-                      "$ref": "#/definitions/Pt"
-                    },
-                    "type": "array"
-                  },
-                  "type": "array"
-                },
-                "cost": {
-                  "type": "number"
-                },
-                "maxUncoupledUsed": {
-                  "type": "number"
-                },
-                "path": {
-                  "items": {
-                    "$ref": "#/definitions/Pt"
-                  },
-                  "type": "array"
-                },
-                "rounds": {
-                  "type": "number"
-                },
-                "tapPoints": {
-                  "additionalProperties": {
-                    "$ref": "#/definitions/Pt"
-                  },
-                  "type": "object"
-                }
-              },
-              "required": [
-                "path",
-                "branches",
-                "tapPoints",
-                "cost",
-                "rounds"
-              ],
-              "type": "object"
-            },
-            "tuning": {
-              "additionalProperties": false,
-              "properties": {
-                "lanes": {
-                  "description": "`added` is planar length (mm) in either unit; `delayAdded` the delay it adds (ps), when matching by delay.",
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "added": {
-                        "type": "number"
-                      },
-                      "connection": {
-                        "type": "string"
-                      },
-                      "delayAdded": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "connection",
-                      "added"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "shortfall": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "connection": {
-                        "type": "string"
-                      },
-                      "need": {
-                        "type": "number"
-                      },
-                      "reason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "connection",
-                      "need",
-                      "reason"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "unit": {
-                  "description": "\"ps\" when the bundle matches by delay (`window` and `need` are then times); else \"mm\".",
-                  "enum": [
-                    "mm",
-                    "ps"
-                  ],
-                  "type": "string"
-                },
-                "window": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "zone": {
-                  "additionalProperties": false,
-                  "description": "The tuning zone, when one went in: where it runs along the guide, how wide its lanes spread (centre to centre, crests included), and what each lane gained there.",
-                  "properties": {
-                    "from": {
-                      "$ref": "#/definitions/Pt"
-                    },
-                    "lanes": {
-                      "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "added": {
-                            "type": "number"
-                          },
-                          "amplitude": {
-                            "type": "number"
-                          },
-                          "connection": {
-                            "type": "string"
-                          },
-                          "meanders": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "connection",
-                          "added",
-                          "meanders",
-                          "amplitude"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "length": {
-                      "type": "number"
-                    },
-                    "to": {
-                      "$ref": "#/definitions/Pt"
-                    },
-                    "width": {
-                      "type": "number"
-                    },
-                    "window": {
-                      "description": "The planar length window (mm) the zone tuned into: always mm, whatever `unit` says of `window` above.",
-                      "items": {
-                        "type": "number"
-                      },
-                      "maxItems": 2,
-                      "minItems": 2,
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "from",
-                    "to",
-                    "length",
-                    "width",
-                    "lanes"
-                  ],
-                  "type": "object"
-                }
-              },
-              "required": [
-                "lanes"
-              ],
-              "type": "object"
-            },
-            "viaRows": {
-              "description": "Where the bundle changes layer: one via row per change, in order along the path.",
-              "items": {
-                "$ref": "#/definitions/ViaRowReport"
-              },
-              "type": "array"
-            },
-            "warnings": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "width": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "bundle",
-            "kind",
-            "layer",
-            "width",
-            "pitch",
-            "cornerLength",
-            "lanes",
-            "skew",
-            "pathSkew",
-            "localSkew",
-            "bumps",
-            "totalLength",
-            "bends",
-            "longestLine",
-            "rules",
-            "warnings"
-          ],
-          "type": "object"
-        },
-        "traces": {
-          "items": {
-            "$ref": "#/definitions/SrjTrace"
-          },
-          "type": "array"
-        },
-        "version": {
-          "const": 1,
-          "type": "number"
-        }
-      },
-      "required": [
-        "version",
-        "bundle",
-        "connections",
-        "pads",
-        "traces",
-        "copper",
-        "centerline",
-        "report"
-      ],
-      "type": "object"
-    },
-    "LockedPad": {
-      "additionalProperties": false,
-      "description": "A pad a locked route ends on or touches, as it was when the route was stored.",
-      "properties": {
-        "center": {
-          "$ref": "#/definitions/Pt"
-        },
-        "height": {
-          "type": "number"
-        },
-        "id": {
-          "description": "pcb_port_id (else the pad's own id).",
-          "type": "string"
-        },
-        "layers": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "part": {
-          "type": "string"
-        },
-        "port": {
-          "type": "string"
-        },
-        "rotation": {
-          "type": "number"
-        },
-        "width": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "center",
-        "width",
-        "height",
-        "layers"
-      ],
-      "type": "object"
-    },
     "MechanicalFix": {
       "additionalProperties": false,
       "properties": {
@@ -1921,78 +772,6 @@
         "kind",
         "why",
         "guide"
-      ],
-      "type": "object"
-    },
-    "NegotiationReport": {
-      "additionalProperties": false,
-      "properties": {
-        "fallback": {
-          "description": "Set when negotiation couldn't route every bundle and the phase was routed in config order instead.",
-          "type": "string"
-        },
-        "notes": {
-          "description": "What each shove or rip-up did, in order.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "ripUps": {
-          "type": "number"
-        },
-        "shoves": {
-          "type": "number"
-        },
-        "tapShoves": {
-          "description": "Local shoves: a tap line that ran into a pad moved to another straight of the guide.",
-          "type": "number"
-        }
-      },
-      "required": [
-        "shoves",
-        "ripUps",
-        "tapShoves",
-        "notes"
-      ],
-      "type": "object"
-    },
-    "PlanAttempt": {
-      "additionalProperties": false,
-      "description": "One planner run behind a `tree: \"auto\"` plan (`report.tree.attempts`, in the order they ran). The guides planner goes first; a miss retries it with wider `maxUncoupled` (a bus that left it unset), then falls back to the search planner. With lane swaps, pins no tree delivers in order are planned again as free pins (`swaps`).",
-      "properties": {
-        "maxUncoupled": {
-          "description": "Guides planner: the `maxUncoupled` (mm) tried.",
-          "type": "number"
-        },
-        "pins": {
-          "const": "free",
-          "description": "\"free\": planned without holding the lines to the end pads' order.",
-          "type": "string"
-        },
-        "planner": {
-          "enum": [
-            "search",
-            "guides"
-          ],
-          "type": "string"
-        },
-        "result": {
-          "description": "\"ok\", or the error code the run ended with.",
-          "type": "string"
-        },
-        "swaps": {
-          "description": "A free-pins plan made for lane swaps: \"checked\" through stage 1, or \"unchecked\" (the last resort).",
-          "enum": [
-            "checked",
-            "unchecked"
-          ],
-          "type": "string"
-        }
-      },
-      "required": [
-        "planner",
-        "result"
       ],
       "type": "object"
     },
@@ -2045,20 +824,58 @@
       },
       "type": "object"
     },
-    "SrjTrace": {
+    "SavedBus": {
       "additionalProperties": false,
+      "description": "A bus's saved routes and the key they replay under.",
       "properties": {
-        "connection_name": {
+        "key": {
+          "description": "`guide.pads.rules` hashes (see above).",
           "type": "string"
         },
-        "connectsTo": {
-          "description": "Point ids the trace ends on; a fanout trace names its exit (`pcb_breakout_point_*`).",
+        "routes": {
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/SavedRoute"
           },
           "type": "array"
         },
-        "pcb_trace_id": {
+        "written": {
+          "description": "The guide hash of the bus's entry as written, when it isn't the guide it was routed on: it replays too.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "routes"
+      ],
+      "type": "object"
+    },
+    "SavedMiss": {
+      "additionalProperties": false,
+      "description": "Why a saved bus wasn't replayed: SAVED_STALE (its key changed) or SAVED_CLASH (it no longer fits the board).",
+      "properties": {
+        "code": {
+          "enum": [
+            "SAVED_STALE",
+            "SAVED_CLASH"
+          ],
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "why"
+      ],
+      "type": "object"
+    },
+    "SavedRoute": {
+      "additionalProperties": false,
+      "description": "One saved route: tscircuit's saved-path shape (`<autoroutingphase pcbTracePaths>`), in board coordinates.",
+      "properties": {
+        "connection": {
+          "description": "The port the route starts at, as a tscircuit selector (`.U1 > .pin3`); else the connection's name.",
           "type": "string"
         },
         "route": {
@@ -2082,19 +899,10 @@
             ]
           },
           "type": "array"
-        },
-        "source_trace_id": {
-          "description": "The connection's source trace; core then credits the copper to it rather than to the pads it touches.",
-          "type": "string"
-        },
-        "type": {
-          "const": "pcb_trace",
-          "type": "string"
         }
       },
       "required": [
-        "type",
-        "pcb_trace_id",
+        "connection",
         "route"
       ],
       "type": "object"
@@ -2317,50 +1125,6 @@
       },
       "type": "object"
     },
-    "SwapReport": {
-      "additionalProperties": false,
-      "properties": {
-        "at": {
-          "$ref": "#/definitions/Pt",
-          "description": "Where the block starts on its line's guide, and its length along it."
-        },
-        "lanes": {
-          "description": "The lanes that change place, by connection name.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "length": {
-          "type": "number"
-        },
-        "line": {
-          "description": "0 = the trunk, i + 1 = branch i.",
-          "type": "number"
-        },
-        "sections": {
-          "description": "Sections (each lets one set of lanes cross under another) and vias.",
-          "type": "number"
-        },
-        "under": {
-          "description": "The layer the lanes cross under on.",
-          "type": "string"
-        },
-        "vias": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "at",
-        "length",
-        "line",
-        "sections",
-        "vias",
-        "under",
-        "lanes"
-      ],
-      "type": "object"
-    },
     "TreeOptions": {
       "additionalProperties": false,
       "properties": {
@@ -2473,53 +1237,6 @@
       },
       "required": [
         "at"
-      ],
-      "type": "object"
-    },
-    "ViaRowReport": {
-      "additionalProperties": false,
-      "description": "One via row (src/viarow.ts): where the bundle changed layer, and what the row took.",
-      "properties": {
-        "at": {
-          "$ref": "#/definitions/Pt",
-          "description": "The layer-change vertex the row is centred on."
-        },
-        "from": {
-          "type": "string"
-        },
-        "halfWidth": {
-          "description": "The bundle's half width across the row (copper edge from the centreline), mm.",
-          "type": "number"
-        },
-        "length": {
-          "description": "Path length the row takes (fan-out, rows, fan-in), mm.",
-          "type": "number"
-        },
-        "rowPitch": {
-          "description": "Lane pitch inside the row: wider than the bundle's when the row fans out.",
-          "type": "number"
-        },
-        "rows": {
-          "description": "1, or 2–3 staggered rows.",
-          "enum": [
-            1,
-            2,
-            3
-          ],
-          "type": "number"
-        },
-        "to": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "at",
-        "from",
-        "to",
-        "rows",
-        "length",
-        "halfWidth",
-        "rowPitch"
       ],
       "type": "object"
     }

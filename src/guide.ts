@@ -16,7 +16,7 @@ import type { BundleConfig, BundleInput, BundlePart, GuidedPt } from "./types"
  */
 
 /** Fields the router sets on a bundle for itself; never part of a guide. */
-const INTERNAL = ["autoPath", "lines", "part", "guardNetId", "declared", "traceConnection", "pairIndex", "resolvedStackup", "plannedVias"] as const
+const INTERNAL = ["autoPath", "lines", "part", "guardNetId", "declared", "traceConnection", "pairIndex", "resolvedStackup", "plannedVias", "replay", "savedMiss"] as const
 
 /** Geometry stage 1 routed on, copied from the config it routed from. */
 const GEOMETRY = ["path", "layer", "branches", "tapPoints", "approach", "entry", "geometry", "maxUncoupled"] as const
@@ -50,7 +50,7 @@ function geometryOf(used: BundleConfig): Partial<BundleInput> {
 
 /**
  * The guide of a bundle routed as one: the entry as written, with the geometry stage 1 routed on. Without a
- * route config (a replayed `lock`), the entry as written.
+ * route config (replayed saved routes), the entry as written.
  */
 export function guideOf(cfg: BundleConfig, used?: BundleConfig): BundleInput {
   const base = userEntry(cfg)

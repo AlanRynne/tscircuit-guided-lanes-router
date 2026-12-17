@@ -68,6 +68,8 @@ export const WARNING_CODES = {
   PLANE_GAP: "A lane crosses a gap in its reference plane",
   CROSSTALK: "Lanes of two bundles run side by side over the crosstalk budget",
   NOTE: "The router noted something about this route",
+  SAVED_STALE: "The bus's saved routes no longer match it (its guide, pads or rules changed); it was routed again from its guide",
+  SAVED_CLASH: "The bus's saved routes no longer fit the board; it was routed again from its guide",
 } as const
 
 /** The short tag every error message ends with: the issue's id and code, for code that reads circuit JSON. */
@@ -206,6 +208,8 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)
     out.push({ severity: "info", code: "RELAX_KEPT_STAGE1", bus, what: `relaxing didn't give a better route (${r.relax.reason ?? "no reason given"}); the guide was kept as routed`, fixes: [] })
+  if (r.savedMiss)
+    out.push({ severity: "info", code: r.savedMiss.code, bus, what: `${WARNING_CODES[r.savedMiss.code]}: ${r.savedMiss.why}`, fixes: [] })
   for (const w of r.warnings) {
     const code = /reference plane/.test(w) ? "PLANE_GAP" : /^crosstalk:/.test(w) ? "CROSSTALK" : "NOTE"
     out.push({ severity: "warning", code, bus, what: w, fixes: [] })

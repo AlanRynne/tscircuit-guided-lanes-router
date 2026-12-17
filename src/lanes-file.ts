@@ -1,5 +1,6 @@
 import { bundleFromInput, bundleLabel } from "./bundle"
 import type { LaneIssue } from "./issues"
+import type { SavedRoute } from "./saved"
 import type { BundleInput, GuidedLanesReport } from "./types"
 
 /**
@@ -10,6 +11,9 @@ import type { BundleInput, GuidedLanesReport } from "./types"
  *   in the phase's `bundles`, or apply a mechanical fix by replacing it.
  * - `issues`: the bus's errors, warnings and notes, each with its fixes (src/issues.ts).
  * - `status`: "routed", "failed", or "skipped" when the phase failed as a whole before reaching it.
+ * - `key`, `routes` (routed buses): its routes in tscircuit's saved-path shape and the key they replay under. Pass
+ *   the file's `buses` back as the phase's `saved` and a bus whose guide, pads and rules haven't changed is
+ *   replayed unchanged (src/saved.ts).
  *
  * Issues about the phase as a whole (connections that belong to no bundle) are under `phase`.
  * The JSON Schema is schema/lanes-file.schema.json, generated from these types (`bun run schema`).
@@ -23,6 +27,11 @@ export interface LanesEntry {
   phase?: string
   guide: BundleInput
   issues: LaneIssue[]
+  /** Routed buses: the key the routes replay under (`guide.pads.rules` hashes). */
+  key?: string
+  /** The guide hash of the bus's entry as written, when it isn't `guide`: that entry replays too. */
+  written?: string
+  routes?: SavedRoute[]
 }
 
 export interface LanesFile {
@@ -52,7 +61,8 @@ export function lanesFileOf(reports: PhaseReport[]): LanesFile {
       const name = busName(guide, i)
       const issues = (report.issues ?? []).filter((x) => x.bus === name)
       const status = failed.has(name) ? "failed" : routed.has(name) || report.bundles.some((b) => b.bundle.split("/")[0] === name || b.bundle.startsWith(`${name}~`)) ? "routed" : "skipped"
-      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, issues }
+      const saved = status === "routed" ? report.saved?.[name] : undefined
+      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
     }
     const phaseIssues = (report.issues ?? []).filter((x) => x.bus === "(phase)")
     if (phaseIssues.length) file.phase = [...(file.phase ?? []), ...phaseIssues]

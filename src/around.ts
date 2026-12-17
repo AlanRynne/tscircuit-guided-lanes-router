@@ -43,7 +43,7 @@ const MAX_GROUP_PARTS = 8
 
 /** Whether `around` applies to the bundle: a bus on a drawn (or planned) direct guide, nothing that pins its lanes. */
 export function aroundApplies(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): boolean {
-  if (cfg.around === false || cfg.lines || cfg.lock !== undefined || cfg.tree || cfg.branches || cfg.layers) return false
+  if (cfg.around === false || cfg.lines || cfg.replay !== undefined || cfg.tree || cfg.branches || cfg.layers) return false
   if ((cfg.entry ?? "direct") !== "direct" || cfg.trace !== undefined || cfg.pair !== undefined) return false
   if (cfg.guardLanes || cfg.farRow || (cfg.swaps !== undefined && cfg.swaps !== "off") || Array.isArray(cfg.order)) return false
   if (!cfg.path && !cfg.autoPath) return false

@@ -8,7 +8,7 @@ import { cleanPath } from "./path"
 import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
-import { lockOf, replayLock } from "./lock"
+import { replaySaved } from "./saved"
 import { type AutoPathResult, exitCandidates, planDirectPath } from "./autopath"
 
 /**
@@ -61,6 +61,8 @@ export interface PipelineOptions {
   viaRow?: import("./split").ViaRowFn
   /** Delay per mm of trace on a layer (ps/mm), for delay matching and lane delays. Default: the impedance solver's (src/impedance.ts), at the lane's width on each layer. */
   delayPerMm?: import("./delay").DelayPerMmFn
+  /** tscircuit port selectors by pcb_port_id (`.U1 > port.pin3`), for saved routes (src/saved.ts); read from `circuit`. */
+  selectors?: Map<string, string>
 }
 
 export interface ResolvedRelaxOptions {
@@ -96,19 +98,29 @@ const PIN_REACH = 1.5
  * passes. Stage 1's own failures throw as before; nothing after stage 1 can make the bundle fail.
  */
 export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions = {}): RoutedBundle {
-  // A locked bundle (Phase 4 S) replays its stored route: no stage 1, relax or tune, only the recheck.
-  if (cfg.lock !== undefined) return stage("stage1", () => replayLock(ctx, cfg, index))
+  // A bus whose saved routes still match (src/saved.ts) replays them: no stage 1, relax or tune, only the recheck.
+  // When they no longer fit the board, the bus is routed again from its guide, with a note (SAVED_CLASH).
+  if (cfg.replay !== undefined) {
+    const { replay, ...rest } = cfg
+    try {
+      return stage("stage1", () => replaySaved(ctx, rest, index, replay, opts.selectors))
+    } catch (err) {
+      if (!(err instanceof GuidedLanesError)) throw err
+      const savedMiss = { code: "SAVED_CLASH" as const, why: err.message.replace(/ \[guided-lanes:[^\]]*\]$/, "") }
+      const routed = routeBundleRelaxed(ctx, { ...rest, savedMiss }, index, relax, opts)
+      return routed
+    }
+  }
   // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one; if that route fails in a
   // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
     const { routed, planned, cfg: used, tries } = planAndRoute(ctx, cfg, index, relax, opts)
     const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}) } }
-    return { ...routed, report: { ...report, locked: lockOf(ctx.srj, used, index, routed) } }
+    return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
   }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
   const report = routed.report
-  // Every route is stored in its report, ready to pass back as `lock`.
-  return { ...routed, report: { ...report, locked: lockOf(ctx.srj, cfg, index, routed) } }
+  return cfg.savedMiss ? { ...routed, report: { ...report, savedMiss: cfg.savedMiss } } : routed
 }
 
 /** Route failures a different plan may avoid: stubs that can't take the exit, or too little room near an end. */

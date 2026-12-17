@@ -5,6 +5,7 @@ import { bundleFromInput, bundleLabel } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, REPORT, type CaptureHook, type ReportHook } from "./capture"
 import { guideOf } from "./guide"
+import { portSelectors } from "./saved"
 import { errorIssue, issueTag, type LaneIssue } from "./issues"
 import { GuidedLanesError } from "./errors"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
@@ -118,7 +119,9 @@ export function solveGuidedLanes(
   const routedSrj = farRows.srj
   const bundles = farRows.bundles
   const { result: solver, timing } = withTiming(config.timing, () => {
-    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
+    // Saved routes name their ports as tscircuit does when the circuit is at hand (src/saved.ts).
+    const selectors = config.circuit ? portSelectors(circuitJsonOf(config.circuit)) : undefined
+    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup, selectors) })
     s.solve()
     return s
   })
@@ -322,3 +325,6 @@ function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): Guide
 }
 
 export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"
+export { fixesFor, issueTag, WARNING_CODES, type LaneIssue, type IssueFix, type MechanicalFix, type DesignFix } from "./issues"
+export { lanesFileOf, guidesOf, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
+export { savedKey, savedMatch, routesOf, guideHash, type SavedBus, type SavedRoute, type SavedMiss } from "./saved"
