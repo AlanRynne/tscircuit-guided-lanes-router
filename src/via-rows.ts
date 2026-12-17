@@ -90,7 +90,7 @@ export function placeViaRows(input: ViaRowsInput): ViaRowsResult {
       return Math.abs(dot(sub(x.core[0]!, ch.at), n)) < (block.length * p) / 2 + p ? [{ name, t: dot(sub(x.core[0]!, ch.at), u) }] : []
     })
     const clash = (c: number, t: number) => t > c - row.length / 2 - lmin && t < c + row.length / 2 + lmin
-    // Where along this straight the row would fit (brief D-018): every lane running here straight for the row's
+    // Where along this straight the row would fit (brief D-019): every lane running here straight for the row's
     // length plus the minimum either side, and no lane joining beside it. The nearest such spot becomes a
     // mechanical fix (the layer change moves there); with none, the refusal says the row fits nowhere here.
     const refuse = (detail: string): never => {

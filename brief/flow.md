@@ -25,15 +25,15 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
 4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
 
-### The ladder (D-017)
+### The ladder (D-018)
 
 The fixes on a refusal climb from the cheapest approach to the most involved, so an agent that takes the first mechanical fix climbs too:
 
 1. The planner's guide as written (`path: "auto"`). A failed bus's guide in the lanes file keeps `path: "auto"`.
 2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix.
 3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
-   A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-018), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
-4. A `<breakout>` or a pin change: design questions (D-009, D-010). At a BGA ball (a round pad with no stated exit) the breakout is the first option and nothing is mechanical: the loop stops at once (D-019).
+   A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
+4. A `<breakout>` or a pin change: design questions (D-009, D-010). At a BGA ball (a round pad with no stated exit) the breakout is the first option and nothing is mechanical: the loop stops at once (D-020).
 
 ## The contract
 
@@ -66,7 +66,7 @@ Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v
 
 Error codes: `UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `ROWS_TOO_CLOSE`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `UNKNOWN_LAYER`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TREE_NO_ROUTE`, `TAP_OFF_PATH`, `LENGTH_OUT_OF_BOUNDS`, `BUNDLE_DOES_NOT_FIT`, `INVALID_STACKUP`, `FANOUT_EXITS_CROSS`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`, `TUNE_ZONE_UNSUPPORTED`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `CONFIG_CONFLICT`.
 
-Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED`, `RELAX_KEPT_STAGE1`, `PLANE_GAP`, `CROSSTALK`, `NOTE`, `SAVED_STALE`, `SAVED_CLASH`.
+Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED`, `SLID`, `RELAX_KEPT_STAGE1`, `PLANE_GAP`, `CROSSTALK`, `NOTE`, `SAVED_STALE`, `SAVED_CLASH`.
 
 ### In the config and the report
 

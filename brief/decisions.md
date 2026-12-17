@@ -35,7 +35,7 @@ Zero drift between the tscircuit board and our values: widths, clearances, via s
 Code: src/rules.ts.
 
 ### D-009 · 2026-12-17 · Pin assignment is the first fix offered · in force
-Where a bus can't leave its pads cleanly (`AMBIGUOUS_PAD_EXIT`), the first option is to put its pins on one side in lane order; then a `<breakout>`; then `entry: "fanout"`. For BGA balls see D-019.
+Where a bus can't leave its pads cleanly (`AMBIGUOUS_PAD_EXIT`), the first option is to put its pins on one side in lane order; then a `<breakout>`; then `entry: "fanout"`. For BGA balls see D-020.
 Why: PCB-designer scope review. Code: src/issues.ts.
 
 ### D-010 · 2026-12-17 · Fanout belongs in the `<breakout>` seam · agreed
@@ -63,17 +63,22 @@ Code: src/pipeline.ts.
 A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a nightly regression, not the goal. To add: a designer-shaped staged set, a fix-loop count, a hand-off test.
 Code: scripts/bench.ts.
 
-### D-017 · 2026-12-17 · The fix loop climbs a ladder · in force
-A refusal's fixes go from the planner's guide, to the planner with sub-buses, to a drawn guide, to a breakout or a pin change ([flow.md](flow.md#the-ladder-d-017)). A planned bus that fails returns its entry as written (`path: "auto"`), so it loops back to the same plan and its refusal offers `around: "split"`. A drawn guide that fails offers the planner's guide as a design option, decided by Alan. Split is not offered for a drawn guide's `SEGMENT_TOO_SHORT`.
+### D-017 · 2026-12-17 · A tap tree's trunk band may slide off its drawn line · in force
+Lanes centred on the trunk guide are refused where keys a millimetre or so beside the trunk sit inside the band. Instead the router slides the trunk sideways, as little as clears those pads (or as lines up a key's own lane with its pad, which then joins end-on, straight out of the pad), and brings it back onto the drawn line by one 45° jog before its end. It only acts on such refusals, so a bus that routes on its drawn trunk never moves. It is reported (`slid`, info issue `SLID`) and the returned guide is the slid one (D-003). `slide: false` refuses instead.
+Why: Alan's dragged keyboard board (17 Dec): a straight trunk through the columns, one tap per key, is what a person draws; centred lanes refused it and the search went round (317 mm against 303 mm slid). Alan approved the plan 17 Dec 15:44.
+Code: src/slide.ts, src/router.ts (slideAndRetry, end-on join in stage 1's taps, `endOnTrunk` in the guides planner).
+
+### D-018 · 2026-12-17 · The fix loop climbs a ladder · in force
+A refusal's fixes go from the planner's guide, to the planner with sub-buses, to a drawn guide, to a breakout or a pin change ([flow.md](flow.md#the-ladder-d-018)). A planned bus that fails returns its entry as written (`path: "auto"`), so it loops back to the same plan and its refusal offers `around: "split"`. A drawn guide that fails offers the planner's guide as a design option, decided by Alan. Split is not offered for a drawn guide's `SEGMENT_TOO_SHORT`.
 Why: run as-is on srj12-007, the fix loop never routed the bus: the planner's switch was dropped from the failed bus's guide, so split was never offered and the guide looped back as a straight line. With it, srj12 007-010 route in two runs each. Split on a drawn guide's short segment failed on every try (designer benchmark, srj12-007). Plan: [errors that steer the fix loop](https://claude.ai/artifact/E9WXnCWKzi9SvNrNxzgNAd).
 Code: src/guide.ts, src/issues.ts.
 
-### D-018 · 2026-12-17 · The router builds local fixes for a drawn guide · in force
+### D-019 · 2026-12-17 · The router builds local fixes for a drawn guide · in force
 Where a drawn guide fails on a small piece of its own geometry, the router works out the edit of the guide's points that clears that refusal and offers it as the first mechanical fix (src/local-fix.ts): move a via row's layer change along its straight to where every lane runs straight (else say it fits nowhere there, and how much room there is), lengthen an end straight the stubs join past, move a straight away from a pad by the shortfall, keep a snap shift that clears a short jog even when the guide then fails on something else. The edit is checked only for the refusal it was made for (D-004): the next run shows what comes after it. Errors name the part of a bus in parts and the end of a lane.
 Why: on srj12-007 a hand-drawn guide took 10 runs with an agent reading each error and editing the guide by hand. From run 4 of that loop, the agent loop alone (first mechanical fix each run) routes the bus in 6 runs with no hand edits (19/19, 0 vias, 480 mm). Approved with the plan [errors that steer the fix loop](https://claude.ai/artifact/E9WXnCWKzi9SvNrNxzgNAd).
 Code: src/local-fix.ts, src/via-rows.ts, src/router.ts, src/issues.ts.
 
-### D-019 · 2026-12-17 · A BGA ball asks for a breakout first · in force
+### D-020 · 2026-12-17 · A BGA ball asks for a breakout first · in force
 Where the pad a bus can't leave is a round pad that states no exit (a BGA ball), `AMBIGUOUS_PAD_EXIT` offers a `<breakout>` first, then pins on the outer rows, and no mechanical fix: sub-buses can't leave a ball either. This narrows D-009 for balls; D-009 stands for other pads. On a planned guide (`path: "auto"`) the "Start from given points" option carries no guide, since the planner plans direct entries only (it was refused as `CONFIG_INVALID`).
 Why: the fix loop on tscircuit's bus-lanes-solver benchmark (11 AM3352 + DDR3 cases) spent its runs on `around: "split"` and a self-contradictory option before reaching the breakout question. Code: src/router.ts, src/issues.ts.
 
