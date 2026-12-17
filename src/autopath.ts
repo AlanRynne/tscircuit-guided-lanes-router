@@ -49,6 +49,8 @@ export interface AutoPathOptions {
   exits?: [Pt | undefined, Pt | undefined]
   /** Start each end offset so pads facing sideways or diagonally can reach their lanes (EndGroup.offsets). */
   fitStubs?: boolean
+  /** Let pads leave into their own chip (no outward flip): the planner's other choice when the far end lies across the chip. */
+  inward?: boolean
   /** Lattice step (mm). Default a third of the corner length, within 0.2–0.5 mm, then half that if nothing fits. */
   step?: number
   /** Extra stand-off (mm) at both ends. */
@@ -127,7 +129,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const halfBundle = dMax + w / 2
   const c0 = defaultCornerLength(dMax, w)
 
-  const [A, B] = endGroups(srj, rb, opts.exits, opts.fitStubs)
+  const [A, B] = endGroups(srj, rb, opts.exits, opts.fitStubs, opts.inward)
   // Lattice: fine enough to thread gaps, coarse enough that a corner length is a few steps.
   const h = opts.step ?? defaultStep(c0)
   const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
@@ -475,15 +477,42 @@ function meansSplit(pads: Pad[][]): boolean[] {
 }
 
 /** Split the bundle's pads into its two ends and find how each is left. */
-function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | undefined, Pt | undefined], fitStubs = false): [EndGroup, EndGroup] {
+function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | undefined, Pt | undefined], fitStubs = false, inward = false): [EndGroup, EndGroup] {
   const pads = rb.connections.map((conn) => padsOf(srj, conn, rb, "direct", false))
   for (const [k, ps] of pads.entries())
     if (ps.length !== 2) fail("MULTI_DROP_NET", rb, `connection ${rb.connections[k]!.name} has ${ps.length} pad(s); path: "auto" needs one at each end`, rb.connections[k]!.name)
   const [A, B] = splitEnds(pads)
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
-  const crowd = padCrowd(srj)
+  const crowd: Crowd | undefined = inward ? undefined : padCrowd(srj)
   return [group(A, cA, cB, rb, crowd, exits?.[0], fitStubs), group(B, cB, cA, rb, crowd, exits?.[1], fitStubs)]
+}
+
+/**
+ * Whether some pad of the bundle would leave into its own chip but is turned outward (padCrowd): a pin on the
+ * side of a QFP that faces away from the far end. Then leaving inward, under the chip, is the other plan.
+ */
+export function hasInwardChoice(srj: SimpleRouteJsonInput, rb: ResolvedBundle): boolean {
+  let groups: [EndGroup, EndGroup]
+  try {
+    groups = endGroups(srj, rb)
+  } catch {
+    return false
+  }
+  const crowd = padCrowd(srj)
+  for (const [g, o] of [[groups[0], groups[1]], [groups[1], groups[0]]] as const) {
+    const towards = norm(sub(o.c, g.c))
+    for (const pad of g.pads) {
+      try {
+        const a = padExitDirection(pad, g.pads, towards, o.c, rb, false, crowd)
+        const b = padExitDirection(pad, g.pads, towards, o.c, rb, false)
+        if (dot(a, b) < 0) return true
+      } catch {
+        // an ambiguous pad decides nothing here
+      }
+    }
+  }
+  return false
 }
 
 /**
@@ -507,7 +536,7 @@ export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [
   return [list(A, B), list(B, A)]
 }
 
-function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd, exit?: Pt, fitStubs = false): EndGroup {
+function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd | undefined, exit?: Pt, fitStubs = false): EndGroup {
   const towards = norm(sub(other, c))
   const exitsOf = pads.map((pad) => padExitDirection(pad, pads, towards, other, rb, false, crowd))
   // Pads facing other ways than n (a corner) take their own leads first (src/corner.ts): the end is where those end.
@@ -549,7 +578,7 @@ function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd, 
  * the guide (as they do unless the far end swaps them). Unbounded when no pad faces off the guide, or when the
  * constraints conflict (the router then says which stub can't be built).
  */
-function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd): [number, number] {
+function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd | undefined): [number, number] {
   const lat = perpLeft(n)
   const N = pads.length
   const dMax = ((N - 1) * rb.pitch) / 2

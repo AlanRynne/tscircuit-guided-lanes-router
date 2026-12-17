@@ -9,7 +9,7 @@ import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
-import { type AutoPathResult, exitCandidates, planDirectPath } from "./autopath"
+import { type AutoPathResult, exitCandidates, hasInwardChoice, planDirectPath } from "./autopath"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -115,7 +115,7 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
     const { routed, planned, cfg: used, tries } = planAndRoute(ctx, cfg, index, relax, opts)
-    const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}) } }
+    const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}), ...(used.inwardExits ? { inward: true } : {}) } }
     return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
   }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
@@ -129,6 +129,8 @@ const STANDOFF_CODES = new Set(["SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION", "UNCO
 /** At most this many plans per bundle, and no new one after this long (ms). */
 const MAX_TRIES = 6
 const TRY_BUDGET_MS = 15_000
+/** At most this many plans leaving inward (hasInwardChoice). */
+const INWARD_TRIES = 4
 /** Extra stand-offs (mm, start then end) to try after a failure near the ends. */
 const STANDOFFS: [number, number][] = [
   [1, 0],
@@ -141,10 +143,11 @@ interface PlanVariant {
   exits?: [Pt | undefined, Pt | undefined]
   fitStubs?: boolean
   extraStandoff?: [number, number]
+  inward?: boolean
 }
 
 const dirName = (d: Pt | undefined) => (d ? ["→", "↗", "↑", "↖", "←", "↙", "↓", "↘"][((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 8) + 8) % 8] : "avg")
-const variantName = (v: PlanVariant) => `exits ${dirName(v.exits?.[0])}/${dirName(v.exits?.[1])}${v.fitStubs ? " (offset for stubs)" : ""}, stand-off +${(v.extraStandoff ?? [0, 0]).join("/")} mm`
+const variantName = (v: PlanVariant) => `exits ${dirName(v.exits?.[0])}/${dirName(v.exits?.[1])}${v.fitStubs ? " (offset for stubs)" : ""}${v.inward ? " (inward)" : ""}, stand-off +${(v.extraStandoff ?? [0, 0]).join("/")} mm`
 
 /**
  * path: "auto": plan, route, and on a failure another plan may avoid, plan again. A stub that can't take the
@@ -170,8 +173,14 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
     let planned: AutoPathResult | undefined
     try {
       planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, ...v }))
-      const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
+      const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}), ...(v.inward ? { inwardExits: true } : {}) }
       const routed = routeAndRelax(ctx, used, index, relax, opts)
+      // Pins on a chip's side facing away from the far end leave outward and go round the chip; leaving inward
+      // (under the chip) is often far shorter. Try that plan too and keep the shorter route.
+      if (!v.inward && hasInwardChoice(ctx.srj, rb)) {
+        const alt = tryInward(ctx, cfg, rb, index, relax, opts, v)
+        if (alt && copperLength(alt.routed) < copperLength(routed) - 1e-6) return { ...alt, tries }
+      }
       return { routed, planned, cfg: used, tries }
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
@@ -191,7 +200,70 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
         for (const st of STANDOFFS) queue.push({ exits, extraStandoff: st })
     }
   }
+  // Nothing routed: leaving inward is one more plan when some pins were turned outward.
+  if (!seen.has(variantName({ inward: true })) && hasInwardChoice(ctx.srj, rb)) {
+    const alt = tryInward(ctx, cfg, rb, index, relax, opts, {})
+    if (alt) return { ...alt, tries: [...tries] }
+    tries.push(`${variantName({ inward: true })}: refused`)
+  }
   throw first
+}
+
+/**
+ * Leaving inward (no outward flip of a chip's pins): the plain plan first, then `v`'s exits, then larger
+ * stand-offs after a refusal near the ends; at most INWARD_TRIES plans. Undefined when all are refused.
+ */
+function tryInward(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions, v: PlanVariant) {
+  const queue: PlanVariant[] = [{}, ...(v.exits ? [{ exits: v.exits }] : [])]
+  const seen = new Set<string>()
+  let n = 0
+  while (queue.length && n < INWARD_TRIES) {
+    const w = queue.shift()!
+    const key = variantName(w)
+    if (seen.has(key)) continue
+    seen.add(key)
+    n++
+    let planned: AutoPathResult | undefined
+    try {
+      planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, ...w, inward: true }))
+      const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, inwardExits: true, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
+      const routed = routeAndRelax(ctx, used, index, relax, opts)
+      if (!endsOnPadLayers(ctx, routed)) continue
+      return { routed, planned, cfg: used }
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      if (STANDOFF_CODES.has(e.code) && planned) for (const st of STANDOFFS.slice(0, 2)) queue.push({ exits: [planned.exits[0], planned.exits[1]], extraStandoff: st })
+    }
+  }
+  return undefined
+}
+
+/** Every trace starts and ends on its pads' layers (a via row too near a pad can leave a lane on the other layer). */
+function endsOnPadLayers(ctx: RouteContext, r: RoutedBundle): boolean {
+  type P = { x: number; y: number; layer?: string }
+  for (const t of r.traces as { connection_name?: string; route: P[] }[]) {
+    const conn = ctx.srj.connections.find((c) => c.name === t.connection_name || (t.connection_name ?? "").startsWith(`${c.name}_`))
+    if (!conn || t.route.length < 2) continue
+    for (const q of [t.route[0]!, t.route[t.route.length - 1]!]) {
+      let best: P | undefined
+      let d = Infinity
+      for (const p of conn.pointsToConnect as P[]) {
+        const dd = Math.hypot(p.x - q.x, p.y - q.y)
+        if (dd < d) [d, best] = [dd, p]
+      }
+      if (!best || d > 1e-3 || !best.layer || !q.layer || best.layer === q.layer) continue
+      // A through-hole pad is on every layer it lists.
+      const onPad = ctx.srj.obstacles.some((o) => o.layers?.includes(q.layer!) && Math.abs(o.center.x - q.x) <= o.width / 2 + 1e-6 && Math.abs(o.center.y - q.y) <= o.height / 2 + 1e-6)
+      if (!onPad) return false
+    }
+  }
+  return true
+}
+
+function copperLength(r: RoutedBundle): number {
+  let L = 0
+  for (const t of r.traces as { route: { x: number; y: number }[] }[]) for (let i = 1; i < t.route.length; i++) L += Math.hypot(t.route[i]!.x - t.route[i - 1]!.x, t.route[i]!.y - t.route[i - 1]!.y)
+  return L
 }
 
 function routeAndRelax(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions): RoutedBundle {

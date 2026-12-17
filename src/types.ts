@@ -191,6 +191,11 @@ export interface BundleConfig {
   /** @internal Set for `path: "auto"`: the guide is planned when the bundle is routed. */
   autoPath?: boolean
   /**
+   * @internal Set by `path: "auto"` when it also tries leaving a chip's pads inward: pads leave along their long
+   * axis towards the path even when that points into their own chip (no outward flip, src/router.ts padCrowd).
+   */
+  inwardExits?: boolean
+  /**
    * Buses with a direct guide: what to do when the bus doesn't fit its guide, or can't be routed. `true`
    * (default): the router tries, cheapest first by planned copper, taking the whole bus round what is in the way
    * (a jog in the guide where the fit check finds room) and forking it round it (the lanes split in order, part
@@ -781,7 +786,7 @@ export interface BundleReport {
    * how far each end starts in front of its pads (mm), and the search states expanded. `tries`: plans that were
    * refused before this one (other exits, larger stand-offs), each with its refusal's code.
    */
-  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
+  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[]; inward?: boolean }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /**
