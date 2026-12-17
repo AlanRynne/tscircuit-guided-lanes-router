@@ -35,6 +35,7 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { SNAP_TRIES, shiftEnd, shortJogs, snapCandidates } from "./snap"
+import { movesOf } from "./local-fix"
 import { parseLength } from "./units"
 import { LayerIndex, obstacleIndex, segBox, traceIndex, type Box, type TraceSeg } from "./spatial"
 import { edgeClearance, outlineBox } from "./rules"
@@ -1390,6 +1391,13 @@ function snapAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first
           return r
         } catch (e) {
           if (e instanceof GuidedLanesError && e.code === "SEGMENT_TOO_SHORT" && e.segment) next.push({ path: moved, err: e, shifts: s })
+          // The jog is gone but the guide fails on something else: keep the first such shift as a local fix
+          // (src/local-fix.ts). It moves the loop on to the next refusal instead of the same short jog again.
+          else if (e instanceof GuidedLanesError && !first.snapTried)
+            first.snapTried = {
+              why: `shift the guide's ${s[0] && s[1] ? "ends" : s[0] ? "start" : "end"} sideways (${[s[0] && `start ${+s[0].toFixed(4)} mm`, s[1] && `end ${+s[1].toFixed(4)} mm`].filter(Boolean).join(", ")}, + is left looking along the guide) onto the pads, which clears the short jog; routed that way it then fails ${e.code}${e.at ? ` at ${e.at}` : ""}`,
+              moves: movesOf(path0, moved),
+            }
         }
       }
     }
@@ -2132,8 +2140,18 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
     const lastLen = dist(core[core.length - 2]!, core[core.length - 1]!)
     const single = core.length === 2
     const room = single ? firstLen - sStub.j - eStub.j : Math.min(firstLen - sStub.j, lastLen - eStub.j)
-    if (room < lmin - 1e-9)
-      fail("SEGMENT_TOO_SHORT", rb, `the stubs join the lane ${single ? "with" : "past its first bend, leaving"} ${room.toFixed(3)} mm of straight; move the path ends towards the pads`, `lane ${name}`)
+    if (room < lmin - 1e-9) {
+      if (single) fail("SEGMENT_TOO_SHORT", rb, `the stubs join the lane with ${room.toFixed(3)} mm of straight; move the path ends towards the pads`, `lane ${name}`)
+      // Name the end whose straight is short, and how much longer it must be (src/local-fix.ts lengthens it).
+      const end: 0 | 1 = firstLen - sStub.j <= lastLen - eStub.j ? 0 : 1
+      fail(
+        "SEGMENT_TOO_SHORT",
+        rb,
+        `the stubs join the lane past the path's ${end === 0 ? "first" : "last"} bend, leaving ${room.toFixed(3)} mm of straight (needs ${lmin.toFixed(3)} mm); lengthen the path's ${end === 0 ? "first" : "last"} straight, or move that end towards the pads`,
+        `lane ${name}, ${end === 0 ? "start" : "far"} end`,
+        { lengthen: { end, by: Math.ceil((lmin - room) * 100 - 1e-6) / 100 + 0.01 } },
+      )
+    }
     core[0] = sStub.pts[sStub.pts.length - 1]!
     core[core.length - 1] = eStub.pts[eStub.pts.length - 1]!
     return { lane, name, core, sStub, eStub, tap: undefined as Tap | undefined }
@@ -3528,7 +3546,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
               bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
               `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
               where(c),
-              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
+              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b], padAt: o.center, short: need - d } } : undefined,
             ),
         })
       }

@@ -7,7 +7,7 @@ Guided lanes is one stage of a tscircuit board. The flow, in order:
 1. **Mark the buses** a designer would bundle: `<bus>` / `<GuidedBus>`, `<differentialpair>` / `<GuidedPair>`, a single `trace`.
 2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009).
 3. **No room to connect directly:** a `<breakout>` stage before our phase (dogbone for BGAs, tscircuit's fanout, or our own algorithm through `autorouter={{ algorithmFn }}`). Also a deliberate choice, not only a fallback.
-4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back.
+4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back. Start with the planner where the bus connects directly; draw by hand where the planner can't, or where you want the bus somewhere else (the ladder below).
 5. **The guided-lanes phase** routes each bus along its guide, or refuses it with a structured fix. One bus that can't be routed doesn't blank the phase (D-005).
 6. **Fix loop:** the agent applies mechanical fixes and asks the user about design fixes. When clean, the routes are saved.
 7. **The default autorouter** routes the rest.
@@ -22,8 +22,18 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 
 1. Run `guided-lanes check board.tsx` (src/cli.ts). It renders the board and writes `board.lanes.json`.
 2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user.
-3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop).
+3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
 4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
+
+### The ladder (D-018)
+
+The fixes on a refusal climb from the cheapest approach to the most involved, so an agent that takes the first mechanical fix climbs too:
+
+1. The planner's guide as written (`path: "auto"`). A failed bus's guide in the lanes file keeps `path: "auto"`.
+2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix.
+3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
+   A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
+4. A `<breakout>` or a pin change: design questions (D-009, D-010).
 
 ## The contract
 

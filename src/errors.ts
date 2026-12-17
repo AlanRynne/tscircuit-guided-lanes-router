@@ -40,7 +40,7 @@ export type GuidedLanesErrorCode = keyof typeof ERROR_CODES
 
 /** A stage-1 refusal that names a pad (`pad` is its pcb_port_id). */
 export type Refusal =
-  | { kind: "near-pad"; pad: string; lane: [{ x: number; y: number }, { x: number; y: number }] }
+  | { kind: "near-pad"; pad: string; lane: [{ x: number; y: number }, { x: number; y: number }]; padAt?: { x: number; y: number }; short?: number }
   | {
       kind: "short-tap"
       pad: string
@@ -72,6 +72,12 @@ export class GuidedLanesError extends Error {
   stage1?: GuidedLanesError
   /** BUNDLE_DOES_NOT_FIT: the stretch of guide, the room the lanes need and have, and what would fit (see `checkFit`). */
   fit?: import("./fit").FitSpot
+  /** A local fix the router worked out: moves of the drawn guide's points (src/local-fix.ts, brief D-019). */
+  guideEdit?: import("./local-fix").GuideEdit
+  /** SEGMENT_TOO_SHORT where the stubs join past the path's first bend: which end, and how much longer its straight must be. */
+  lengthen?: { end: 0 | 1; by: number }
+  /** SEGMENT_TOO_SHORT that snap couldn't route: the shift that cleared the short jog, though the guide then failed on something else. */
+  snapTried?: import("./local-fix").GuideEdit
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
