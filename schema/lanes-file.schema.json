@@ -1150,6 +1150,10 @@
           "description": "Search planner: branch rip-up rounds. Each takes out every line of one branch (with the branches on it) and reroutes them together, farthest first, and keeps the result only if the tree is cheaper: that moves a shared climb as a whole, which rerouting one line at a time can't. Default 0: it costs about three times the planning time and, on the boards measured so far, the extra starting orders (`thorough`) found trees as cheap.",
           "type": "number"
         },
+        "comb": {
+          "description": "Before searching a grid, try the comb: the drawn path as the trunk and one straight branch per group of pads it can't reach, square to the trunk and beside the group, the way a tree is drawn by hand. The first comb stage 1 accepts is the tree; otherwise the search runs as before. Not with `vias: \"auto\"`, `layers` or `mergeNets`. Default true; false for the grid search alone.",
+          "type": "boolean"
+        },
         "gridStep": {
           "$ref": "#/definitions/Length",
           "description": "Planning grid spacing. Pads, guide vertices and the end always sit on grid lines. Default 0.5 mm."
