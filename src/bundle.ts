@@ -72,6 +72,8 @@ export interface RoutedBundle {
   report: BundleReport
   /** Centerline after cleanup and corner cuts, for debug drawing. */
   centerline: Pt[]
+  /** The config stage 1 routed this from (after planning, relaxing, snapping, shoving): what `report.guide` is read from. */
+  used?: BundleConfig
 }
 
 export interface ResolvedBundle {
@@ -209,6 +211,7 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   }
   if (cfg.taper !== undefined && cfg.taper !== false && !(Number.isInteger(cfg.taper) && cfg.taper >= 0))
     bad("taper must be false or a whole number of taps per jog (0 or more)")
+  if (cfg.around !== undefined && typeof cfg.around !== "boolean" && cfg.around !== "split") bad(`around must be true, false or "split", got ${JSON.stringify(cfg.around)}`)
   if (cfg.tee !== undefined && typeof cfg.tee !== "boolean" && cfg.tee !== "start" && cfg.tee !== "end") bad('tee must be true, false, "start" or "end"')
   if (cfg.tapPoints !== undefined) {
     if (typeof cfg.tapPoints !== "object" || cfg.tapPoints === null || Array.isArray(cfg.tapPoints)) bad("tapPoints must map connection names to {x, y} points")
@@ -744,7 +747,13 @@ export function netMatcher(srj: SimpleRouteJsonInput) {
 
 /** A config's bundle as the router takes it: `path: "auto"` becomes `autoPath`. */
 export function bundleFromInput(b: BundleInput | BundleConfig): BundleConfig {
-  if (b.path !== "auto") return b as BundleConfig
-  const { path: _auto, ...rest } = b
-  return { ...rest, autoPath: true }
+  let out = b as BundleInput
+  // Vias by connection name (as report.guides gives a planned tree's back): each line's planned via.
+  if (out.vias && typeof out.vias === "object" && !Array.isArray(out.vias)) {
+    const { vias, ...rest } = out
+    out = { ...rest, vias: [], plannedVias: { ...(vias as Record<string, Pt>), ...(rest.plannedVias ?? {}) } }
+  }
+  if (out.path !== "auto") return out as BundleConfig
+  const { path: _auto, ...rest } = out
+  return { ...(rest as BundleConfig), autoPath: true }
 }

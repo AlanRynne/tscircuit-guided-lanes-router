@@ -1,9 +1,13 @@
 import { GuidedLanesSolver, phaseOptions } from "./solver"
 import { withTiming } from "./perf"
-import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
-import { bundleFromInput } from "./bundle"
+import type { BundleConfig, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
+import { bundleFromInput, bundleLabel } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
-import { CAPTURE, type CaptureHook } from "./capture"
+import { CAPTURE, REPORT, type CaptureHook, type ReportHook } from "./capture"
+import { guideOf } from "./guide"
+import { portSelectors } from "./saved"
+import { errorIssue, issueTag, type LaneIssue } from "./issues"
+import { GuidedLanesError } from "./errors"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
@@ -115,16 +119,28 @@ export function solveGuidedLanes(
   const routedSrj = farRows.srj
   const bundles = farRows.bundles
   const { result: solver, timing } = withTiming(config.timing, () => {
-    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup) })
+    // Saved routes name their ports as tscircuit does when the circuit is at hand (src/saved.ts).
+    const selectors = config.circuit ? portSelectors(circuitJsonOf(config.circuit)) : undefined
+    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup, selectors) })
     s.solve()
     return s
   })
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
+    tagError(err, solver)
+    reportHook(failureReport(solver, declared, err), config)
     if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
     throw err
   }
   const report = solver.getReport()
+  // A farRow bus routes as a near and a far bus: its guide is the bus as configured (src/dualrow.ts).
+  if (farRows.expanded.length && report.guides) {
+    const per = report.guides
+    const guides = declared.map((b, i) => (b.farRow ? guideOf(b) : per[farRows.origin.indexOf(i)]!))
+    report.guides = guides
+    const origin = solver.activeOrigin().map((k) => farRows.origin[k]!)
+    report.bundles.forEach((b, i) => (b.guide = guides[origin[i]!]))
+  }
   let traces = ownTraces(finishFarRows(solver.getOutput(), farRows, report), srj)
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
@@ -148,8 +164,72 @@ export function solveGuidedLanes(
     }
   }
   if (timing) report.timing = timing
+  reportFailures(report, config)
+  reportHook(report, config)
   config.onReport?.(report)
   return { traces, report, solver }
+}
+
+/** Hand the report to `guided-lanes check`, when it is rendering this board (src/capture.ts). */
+function reportHook(report: GuidedLanesReport, config: GuidedLanesConfig) {
+  const hook = (globalThis as { [REPORT]?: ReportHook })[REPORT]
+  hook?.(report, config)
+}
+
+/**
+ * A failed phase's report, for `guided-lanes check`: nothing routed, every bundle's guide as written, and the
+ * phase's issues, the error it failed with among them.
+ */
+function failureReport(solver: GuidedLanesSolver, declared: BundleConfig[], err: Error): GuidedLanesReport {
+  let issues: LaneIssue[] = []
+  try {
+    issues = solver.issues(declared.map((b) => guideOf(b)))
+  } catch {
+    // An error before any bundle was set up: only the error itself.
+  }
+  const tag = err.message.match(/\[guided-lanes:v1 (\S+) ([A-Z_]+)\]$/)
+  if (tag && !issues.some((i) => i.id === tag[1])) {
+    const bus = err instanceof GuidedLanesError ? err.bundle : "(phase)"
+    issues.push({ ...errorIssue(err, bus, declared.map((b) => guideOf(b))[declared.findIndex((b, i) => bundleLabel(b, i) === bus)]), id: tag[1]! })
+  }
+  return { bundles: [], guides: declared.map((b) => guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))] }
+}
+
+/**
+ * A phase that routed with some bundles left out completes with the rest, so tscircuit only marks the missing
+ * traces. With `circuit` in the config, each left-out bundle's error also goes into circuit JSON as a
+ * `pcb_autorouting_error`, its message ending in the issue's tag, as a failed phase's would.
+ */
+function reportFailures(report: GuidedLanesReport, config: GuidedLanesConfig) {
+  const db = (config.circuit as { db?: { pcb_autorouting_error?: { insert(e: object): unknown } } } | undefined)?.db
+  if (!report.failed?.length || !db?.pcb_autorouting_error) return
+  const json = circuitJsonOf(config.circuit!)
+  for (const i of report.issues ?? []) {
+    if (i.severity !== "error") continue
+    const message = nameTraces(`${i.code} in bundle "${i.bus}"${i.at ? ` at ${i.at}` : ""}: ${i.what} ${issueTag(i)}`, json)
+    db.pcb_autorouting_error.insert({ pcb_error_id: `pcb_autorouting_error_guided_lanes_${i.id}`, error_type: "pcb_autorouting_error", message })
+  }
+}
+
+/**
+ * End a failed phase's message with its issue's short tag (`[guided-lanes:v1 DATA-1 BUNDLE_DOES_NOT_FIT]`), and
+ * name the other bundles that failed: only the message reaches circuit JSON.
+ */
+function tagError(err: Error, solver: GuidedLanesSolver) {
+  let issues: LaneIssue[]
+  try {
+    issues = solver.issues()
+  } catch {
+    return
+  }
+  const errors = issues.filter((i) => i.severity === "error")
+  const found = (err instanceof GuidedLanesError && errors.find((i) => i.code === err.code && i.bus === err.bundle)) || errors.find((i) => err instanceof GuidedLanesError && i.code === err.code)
+  // With `strict` the phase stops at its first failure, before it is listed: number it after the bus's other issues.
+  const mine =
+    found || (err instanceof GuidedLanesError ? { id: `${err.bundle}-${issues.filter((i) => i.bus === err.bundle).length + 1}`, code: err.code } : errors[0])
+  if (!mine) return
+  const more = errors.filter((i) => i !== mine)
+  err.message = `${err.message}${more.length ? ` (${more.length} more: ${more.map((i) => `${i.id} ${i.code}`).join(", ")})` : ""} ${issueTag(mine)}`
 }
 
 /**
@@ -245,3 +325,6 @@ function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): Guide
 }
 
 export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"
+export { fixesFor, issueTag, WARNING_CODES, type LaneIssue, type IssueFix, type MechanicalFix, type DesignFix } from "./issues"
+export { lanesFileOf, guidesOf, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
+export { savedKey, savedMatch, routesOf, guideHash, type SavedBus, type SavedRoute, type SavedMiss } from "./saved"

@@ -45,7 +45,7 @@ export const crossBundles: BundleConfig[] = [
 ]
 
 const crossBoard =
-  (o: { h?: boolean; v?: boolean; holes?: [number, number, number?][] } = {}) =>
+  (o: { h?: boolean; v?: boolean; holes?: [number, number, number?][]; hSkew?: string } = {}) =>
   (phase: ReactElement) => (
     <board width="120mm" height="120mm" layers={2}>
       {phase}
@@ -56,7 +56,7 @@ const crossBoard =
         <PadRow key="j1" name="J1" n={CROSS_LINES} x={-HEADER_AT} y={0} />,
         <PadRow key="j2" name="J2" n={CROSS_LINES} x={HEADER_AT} y={0} />,
         ...laneTraces("H", CROSS_LINES, "J1", "J2"),
-        <bus key="h" name="H" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("H", CROSS_LINES)} />,
+        <bus key="h" name="H" routingPhaseIndex={1} pcbTraceWidth="0.2mm" connections={laneNames("H", CROSS_LINES)} {...(o.hSkew ? { maxLengthSkew: o.hSkew } : {})} />,
       ]}
       {o.v !== false && [
         <PadRow key="j3" name="J3" n={CROSS_LINES} x={0} y={-HEADER_AT} rotation={90} />,
@@ -126,4 +126,15 @@ export const crossHolePairFixture: Fixture = {
   title: "CROSS-2L with two holes across bus H: a three-way fork",
   bundles: crossBundles,
   board: crossBoard({ holes: [[-15, 3], [-15, -3]] }),
+}
+
+/**
+ * CROSS-HOLE-MATCH: bus H alone, length-matched (maxLengthSkew on the <bus>), with a hole near its edge: H forks
+ * round it, and its parts are tuned as one match group (brief D-011), not each on its own.
+ */
+export const crossHoleMatchFixture: Fixture = {
+  id: "CROSS-HOLE-MATCH",
+  title: "A length-matched bus forks round a hole near its edge; its parts stay matched as one group",
+  bundles: [{ ...crossBundles[0]!, tune: { at: "auto" } }],
+  board: crossBoard({ v: false, holes: [[-22, -5]], hSkew: "5mm" }),
 }

@@ -1,0 +1,16 @@
+# Roadmap
+
+The way forward Alan accepted on 2026-12-17 ([plan doc](https://claude.ai/artifact/ELvF3AzJ41GNoJaerKg3Ki)), in order.
+
+| # | Step | Status |
+| --- | --- | --- |
+| 1 | **Agent contract**: returned guides, issues with fixes, the lanes file and `check`, saved routes (D-002 to D-007) | Built as stacked PRs 75-78, merging together into `dev` |
+| 2 | **Partial results** (D-005) | Built with step 1 (PR 76) |
+| 3 | **`around`**: sub-buses opt-in, forked matched buses stay matched (D-011) | Built, stacked on step 1 |
+| 4 | **Fanout in the `<breakout>` seam**: probe dogbone plus lanes on the BGA bench; PR 69 parked (D-010) | Not urgent |
+| 5 | **Swaps**: on matched buses and pairs, `LANE_ORDER_MISMATCH` with the suggested wiring before vias; return vias owed | Later |
+| 6 | **Planners at design time** (D-012) | Later |
+
+Open: the two-ended tree's scope (D-013 recommends row-shaped ends only).
+
+Testing for this flow (D-015): a designer-shaped staged set (20-40 buses, guide plus breakout where needed), the fix-loop count (started in tests/lanes-file.test.tsx), a hand-off test (does the autorouter finish the board more easily after our phase). The 1,168-bus run stays a nightly regression.
