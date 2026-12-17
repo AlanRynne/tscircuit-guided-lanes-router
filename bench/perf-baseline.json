@@ -1,21 +1,21 @@
 {
- "measuredAt": "2026-12-16T02:34:13.178Z",
+ "measuredAt": "2026-12-17T13:46:49.920Z",
  "runs": 3,
  "bun": "1.4.4",
  "boards": [
   {
    "id": "STAGGER-AUTO",
-   "routerMs": 10093,
-   "renderMs": 10932.9,
+   "routerMs": 9073.5,
+   "renderMs": 9858.2,
    "stages": {
-    "fit": 0.4,
-    "plan": 9947.6,
-    "stage1": 24.9,
-    "relax": 53.3,
-    "recheck": 40.7,
-    "negotiation": 10.9,
-    "checks": 0.6,
-    "other": 8
+    "fit": 8.4,
+    "plan": 8935.4,
+    "stage1": 20.6,
+    "relax": 56.5,
+    "recheck": 30.8,
+    "negotiation": 11,
+    "checks": 0.5,
+    "other": 2.5
    },
    "counts": {
     "searches": 275,
@@ -29,36 +29,36 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 9043.5,
+     "ms": 8123.2,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 390.8,
+     "ms": 382.7,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 513.4,
+     "ms": 429.5,
      "ok": false
     }
    ],
-   "fingerprint": "dc04f732b7f7",
+   "fingerprint": "b84cd92c6f19",
    "runs": 3
   },
   {
    "id": "STAGGER-SQUARE",
-   "routerMs": 5214.4,
-   "renderMs": 5977.4,
+   "routerMs": 5133.3,
+   "renderMs": 5893.7,
    "stages": {
-    "fit": 0.5,
-    "plan": 4904.2,
-    "stage1": 26.9,
-    "relax": 248.2,
-    "recheck": 5.8,
-    "negotiation": 11.5,
+    "fit": 9.6,
+    "plan": 4836.3,
+    "stage1": 24.2,
+    "relax": 232,
+    "recheck": 7.4,
+    "negotiation": 12,
     "checks": 0.6,
-    "other": 9.4
+    "other": 2.8
    },
    "counts": {
     "searches": 346,
@@ -72,36 +72,36 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 3130,
+     "ms": 2985.3,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 1170,
+     "ms": 1312.5,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 604.2,
+     "ms": 538.5,
      "ok": false
     }
    ],
-   "fingerprint": "ec4136d8f1a0",
+   "fingerprint": "b6116b4ad0e1",
    "runs": 3
   },
   {
    "id": "LA3",
-   "routerMs": 1170.3,
-   "renderMs": 1367.5,
+   "routerMs": 1152.6,
+   "renderMs": 1353.2,
    "stages": {
-    "fit": 0.6,
-    "plan": 1077.5,
-    "stage1": 10.7,
-    "relax": 61.5,
+    "fit": 0.5,
+    "plan": 1066.6,
+    "stage1": 11.1,
+    "relax": 47.9,
     "recheck": 2.3,
-    "negotiation": 5.2,
-    "checks": 0.5,
-    "other": 2.2
+    "negotiation": 5.8,
+    "checks": 0.4,
+    "other": 9.5
    },
    "counts": {
     "searches": 93,
@@ -115,36 +115,36 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 465.8,
+     "ms": 444,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 462,
+     "ms": 463.4,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 149.7,
+     "ms": 159.2,
      "ok": true
     }
    ],
-   "fingerprint": "eff6c34d57d0",
+   "fingerprint": "d8c12c5fa53b",
    "runs": 3
   },
   {
    "id": "MATRIX-AUTO",
-   "routerMs": 2544.9,
-   "renderMs": 3656.4,
+   "routerMs": 2279,
+   "renderMs": 3303.2,
    "stages": {
-    "fit": 0.6,
-    "plan": 2481.6,
-    "stage1": 11.3,
-    "relax": 26.5,
-    "recheck": 8.2,
-    "negotiation": 10.2,
-    "checks": 0.5,
-    "other": 2.6
+    "fit": 0.4,
+    "plan": 2221.8,
+    "stage1": 10.4,
+    "relax": 23.1,
+    "recheck": 7.7,
+    "negotiation": 9.4,
+    "checks": 0.4,
+    "other": 2.2
    },
    "counts": {
     "searches": 101,
@@ -157,36 +157,36 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 846.5,
+     "ms": 750.4,
      "ok": false
     },
     {
      "seed": "farthest",
-     "ms": 1393.5,
+     "ms": 1263.8,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 241.7,
+     "ms": 207.6,
      "ok": true
     }
    ],
-   "fingerprint": "856cb99add93",
+   "fingerprint": "61e3856da698",
    "runs": 3
   },
   {
    "id": "DIRECT-AUTO",
-   "routerMs": 1124.6,
-   "renderMs": 1968.6,
+   "routerMs": 1081.7,
+   "renderMs": 1853.1,
    "stages": {
-    "fit": 0.6,
-    "plan": 958.1,
-    "stage1": 28.6,
-    "relax": 52.6,
-    "recheck": 59.4,
-    "negotiation": 9.4,
-    "checks": 0.5,
-    "other": 8.5
+    "fit": 0.5,
+    "plan": 926.2,
+    "stage1": 27.7,
+    "relax": 44.9,
+    "recheck": 53.7,
+    "negotiation": 10.2,
+    "checks": 0.6,
+    "other": 10.6
    },
    "counts": {
     "searches": 161,
@@ -199,36 +199,36 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 447.7,
+     "ms": 439.6,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 407.2,
+     "ms": 375.6,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 103.3,
+     "ms": 111,
      "ok": false
     }
    ],
-   "fingerprint": "2cd4d0a322e2",
+   "fingerprint": "ddcdb3b3bb77",
    "runs": 3
   },
   {
    "id": "DIRECT-AUTO-SUGGESTED",
-   "routerMs": 1077.4,
-   "renderMs": 1870.7,
+   "routerMs": 1049.7,
+   "renderMs": 1845,
    "stages": {
     "fit": 0.6,
-    "plan": 925.5,
-    "stage1": 28.3,
-    "relax": 41.6,
-    "recheck": 56.1,
-    "negotiation": 8.9,
+    "plan": 892.2,
+    "stage1": 28.6,
+    "relax": 42.8,
+    "recheck": 55.8,
+    "negotiation": 9.6,
     "checks": 0.5,
-    "other": 9.6
+    "other": 11.7
    },
    "counts": {
     "searches": 161,
@@ -241,162 +241,162 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 453.5,
+     "ms": 432.4,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 379.4,
+     "ms": 360.6,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 92.6,
+     "ms": 99.2,
      "ok": false
     }
    ],
-   "fingerprint": "2cd4d0a322e2",
+   "fingerprint": "ddcdb3b3bb77",
    "runs": 3
   },
   {
    "id": "MEM32",
-   "routerMs": 574.2,
-   "renderMs": 989.3,
+   "routerMs": 584.3,
+   "renderMs": 1072.2,
    "stages": {
-    "fit": 10,
-    "stage1": 213.1,
-    "relax": 20.6,
-    "tune": 295.6,
-    "negotiation": 18,
-    "checks": 0.7,
-    "other": 2.5
+    "fit": 12.5,
+    "stage1": 208.9,
+    "relax": 22.4,
+    "tune": 298.9,
+    "negotiation": 20.1,
+    "checks": 0.8,
+    "other": 11.5
    },
    "counts": {
     "clearanceChecks": 403,
     "tuneChecks": 400
    },
    "seeds": [],
-   "fingerprint": "f1323fd12830",
+   "fingerprint": "a0917ef7a62f",
    "runs": 3
   },
   {
    "id": "TZ1",
-   "routerMs": 666.8,
-   "renderMs": 995.7,
+   "routerMs": 620.2,
+   "renderMs": 954.8,
    "stages": {
-    "fit": 3.9,
-    "tune": 83.7,
-    "stage1": 342.2,
-    "relax": 7.7,
-    "recheck": 200.8,
-    "negotiation": 18.6,
-    "checks": 0.5,
-    "other": 2
+    "fit": 4.4,
+    "tune": 89.7,
+    "stage1": 312.6,
+    "relax": 6.8,
+    "recheck": 171.6,
+    "negotiation": 17.5,
+    "checks": 0.7,
+    "other": 9.6
    },
    "counts": {
     "clearanceChecks": 176,
     "tuneChecks": 170
    },
    "seeds": [],
-   "fingerprint": "6b1d80551a05",
+   "fingerprint": "8c54effdc8bd",
    "runs": 3
   },
   {
    "id": "MIXED-4L",
-   "routerMs": 1994.7,
-   "renderMs": 3517.5,
+   "routerMs": 1974.7,
+   "renderMs": 3345.2,
    "stages": {
-    "fit": 9.8,
-    "tune": 40.7,
-    "stage1": 135.5,
-    "relax": 11.6,
-    "recheck": 15.1,
-    "negotiation": 19.8,
-    "checks": 2.1,
-    "other": 7,
-    "handoff": 1743.6
+    "fit": 9,
+    "tune": 28,
+    "stage1": 118.9,
+    "relax": 9.5,
+    "recheck": 12.7,
+    "negotiation": 17.6,
+    "checks": 1.8,
+    "other": 6.8,
+    "handoff": 1761.1
    },
    "counts": {
     "clearanceChecks": 50,
     "tuneChecks": 41
    },
    "seeds": [],
-   "fingerprint": "4193e8d77a2f",
+   "fingerprint": "b9012d9e029f",
    "runs": 3
   },
   {
    "id": "CROSS-2L",
-   "routerMs": 288.2,
-   "renderMs": 678.2,
+   "routerMs": 251.1,
+   "renderMs": 621.4,
    "stages": {
-    "fit": 8.8,
-    "stage1": 254.8,
-    "negotiation": 8,
+    "fit": 8.2,
+    "stage1": 223.3,
+    "negotiation": 7.6,
     "checks": 0.6,
-    "other": 8.8
+    "other": 2.5
    },
    "counts": {
     "clearanceChecks": 2
    },
    "seeds": [],
-   "fingerprint": "2e44921756bc",
+   "fingerprint": "2df28ab0cd26",
    "runs": 3
   },
   {
    "id": "USB-ETH-4L",
-   "routerMs": 102.2,
-   "renderMs": 279.4,
+   "routerMs": 85.6,
+   "renderMs": 283.8,
    "stages": {
-    "fit": 6.2,
-    "stage1": 36.2,
-    "relax": 32,
-    "negotiation": 7.9,
-    "checks": 0.5,
-    "other": 5.5
+    "fit": 6.3,
+    "stage1": 32.3,
+    "relax": 22,
+    "negotiation": 9.9,
+    "checks": 0.7,
+    "other": 5.2
    },
    "counts": {
     "clearanceChecks": 3
    },
    "seeds": [],
-   "fingerprint": "b33e97bea582",
+   "fingerprint": "d83ae5d0fd59",
    "runs": 3
   },
   {
    "id": "FANOUT-QFN",
-   "routerMs": 104.7,
-   "renderMs": 588.6,
+   "routerMs": 89.3,
+   "renderMs": 509.9,
    "stages": {
-    "fit": 4.3,
-    "stage1": 90.2,
-    "negotiation": 4.2,
-    "checks": 0.6,
-    "other": 2.1
+    "fit": 3.5,
+    "stage1": 76.4,
+    "negotiation": 3.7,
+    "checks": 0.4,
+    "other": 2
    },
    "counts": {
     "clearanceChecks": 1
    },
    "seeds": [],
-   "fingerprint": "2558989f5855",
+   "fingerprint": "85177ab7e903",
    "runs": 3
   },
   {
    "id": "MATRIX",
-   "routerMs": 113,
-   "renderMs": 1186.1,
+   "routerMs": 105.1,
+   "renderMs": 1126.4,
    "stages": {
-    "fit": 9.6,
-    "stage1": 61,
-    "relax": 19,
-    "recheck": 7.4,
-    "negotiation": 10,
+    "fit": 9,
+    "stage1": 55.5,
+    "relax": 17,
+    "recheck": 7.3,
+    "negotiation": 9.8,
     "checks": 0.5,
-    "other": 2.2
+    "other": 2.3
    },
    "counts": {
     "clearanceChecks": 2
    },
    "seeds": [],
-   "fingerprint": "c6dfadc6337f",
+   "fingerprint": "c6403985f380",
    "runs": 3
   }
  ]
