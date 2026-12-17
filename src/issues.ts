@@ -210,6 +210,8 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
   }
   if (r.snapped && (r.snapped.start || r.snapped.end))
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.slid)
+    out.push({ severity: "info", code: "SLID", bus, what: `pads beside the trunk sat inside the band, so the trunk was routed ${Math.abs(r.slid.by)} mm to the ${r.slid.by > 0 ? "left" : "right"} of the drawn line, back onto it by one 45° jog before its end`, fixes: accept("write the slid guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)
     out.push({ severity: "info", code: "RELAX_KEPT_STAGE1", bus, what: `relaxing didn't give a better route (${r.relax.reason ?? "no reason given"}); the guide was kept as routed`, fixes: [] })
   if (r.savedMiss)

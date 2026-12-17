@@ -63,6 +63,11 @@ Code: src/pipeline.ts.
 A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a nightly regression, not the goal. To add: a designer-shaped staged set, a fix-loop count, a hand-off test.
 Code: scripts/bench.ts.
 
+### D-016 · 2026-12-17 · A tap tree's trunk band may slide off its drawn line · in force
+Lanes centred on the trunk guide are refused where keys a millimetre or so beside the trunk sit inside the band. Instead the router slides the trunk sideways, as little as clears those pads (or as lines up a key's own lane with its pad, which then joins end-on, straight out of the pad), and brings it back onto the drawn line by one 45° jog before its end. It only acts on such refusals, so a bus that routes on its drawn trunk never moves. It is reported (`slid`, info issue `SLID`) and the returned guide is the slid one (D-003). `slide: false` refuses instead.
+Why: Alan's dragged keyboard board (17 Dec): a straight trunk through the columns, one tap per key, is what a person draws; centred lanes refused it and the search went round (317 mm against 303 mm slid). Alan approved the plan 17 Dec 15:44.
+Code: src/slide.ts, src/router.ts (slideAndRetry, end-on join in stage 1's taps, `endOnTrunk` in the guides planner).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
