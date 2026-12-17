@@ -87,6 +87,11 @@ A good guide is one a designer would draw and stage 1 can route as drawn. Every 
 Why: the planner minimised corridor length and the benchmark counted passes and copper, so PR 68 made 52 passing buses over 10% longer without failing any gate. Alan accepted the terms, the under-chip rule and exact guides on 17 Dec 23:02, and counting copper over the chip's own body as a configurable penalty on 17 Dec 23:30, with the plan [Rethinking the guide planner](https://claude.ai/artifact/PCSsuZCmKM9WD2FuiyBkRt).
 Code: src/quality.ts, src/solver.ts (getReport).
 
+### D-022 · 2026-12-17 · `path: "auto"` picks its exits by one search · in force
+The planner no longer fixes each end's exit by rule and retries other rules after a refusal. Every plausible start and goal (each way the pads face, outward or inward under the chip, fitted stubs, extra stand-off) enters one search as a source or goal, and the search cost is the quality terms of D-021 (length, turns, courtesy). A refusal from stage 1 bans the start or goal at the end it names and the same field is searched again. The searched corridor, not a retry order, decides between wrapping round a chip and diving under it.
+Why: step C of the planner rethink (Alan "lets do A to F", 17 Dec). The retry ladder replanned the whole field per try and chose exits by a fixed order, which made QFP buses wrap round the chip (PR 68) and needed the inward-exit stopgap (PR 91).
+Code: src/autopath.ts (endVariants, planOnce), src/pipeline.ts (planAndRoute).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
