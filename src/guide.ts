@@ -16,7 +16,7 @@ import type { BundleConfig, BundleInput, BundlePart, GuidedPt } from "./types"
  */
 
 /** Fields the router sets on a bundle for itself; never part of a guide. */
-const INTERNAL = ["autoPath", "lines", "part", "guardNetId", "declared", "traceConnection", "pairIndex", "resolvedStackup", "plannedVias", "replay", "savedMiss"] as const
+const INTERNAL = ["autoPath", "lines", "part", "guardNetId", "declared", "traceConnection", "pairIndex", "resolvedStackup", "plannedVias", "replay", "savedMiss", "matchWith"] as const
 
 /** Geometry stage 1 routed on, copied from the config it routed from. */
 const GEOMETRY = ["path", "layer", "branches", "tapPoints", "approach", "entry", "geometry", "maxUncoupled"] as const

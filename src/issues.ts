@@ -1,7 +1,8 @@
 import { dir, dist, dot, sub, type Pt } from "./geometry"
 import { ERROR_CODES, GuidedLanesError } from "./errors"
 import { shiftStraights } from "./negotiate"
-import type { BundleInput, BundleReport, GuidedPt } from "./types"
+import { splitMayHelp } from "./around"
+import type { BundleConfig, BundleInput, BundleReport, GuidedPt } from "./types"
 
 /**
  * Issues (step 1 of the way-forward plan): everything the phase has to say about a bus, in one shape for errors,
@@ -175,6 +176,9 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
+  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't.
+  if (splitMayHelp(guide as BundleConfig, err.code))
+    fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
   return fixes

@@ -211,6 +211,7 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   }
   if (cfg.taper !== undefined && cfg.taper !== false && !(Number.isInteger(cfg.taper) && cfg.taper >= 0))
     bad("taper must be false or a whole number of taps per jog (0 or more)")
+  if (cfg.around !== undefined && typeof cfg.around !== "boolean" && cfg.around !== "split") bad(`around must be true, false or "split", got ${JSON.stringify(cfg.around)}`)
   if (cfg.tee !== undefined && typeof cfg.tee !== "boolean" && cfg.tee !== "start" && cfg.tee !== "end") bad('tee must be true, false, "start" or "end"')
   if (cfg.tapPoints !== undefined) {
     if (typeof cfg.tapPoints !== "object" || cfg.tapPoints === null || Array.isArray(cfg.tapPoints)) bad("tapPoints must map connection names to {x, y} points")
