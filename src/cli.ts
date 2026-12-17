@@ -18,9 +18,12 @@ import { lanesFileOf, type LanesFile, type PhaseReport } from "./lanes-file"
 /** The lanes file's path for a board file: `board.tsx` → `board.lanes.json`. */
 export const lanesPathOf = (board: string) => board.replace(/(\.circuit)?\.[jt]sx?$/, "") + ".lanes.json"
 
+// Kept out of the type checker's and bundler's reach, as in src/handoff.ts: @tscircuit/core is a peer dependency.
+const CORE = "@tscircuit/core"
+
 /** Render a board element and collect its guided-lanes phases' reports as a lanes file. */
 export async function checkBoard(element: ReactElement): Promise<LanesFile> {
-  const { RootCircuit } = await import("@tscircuit/core")
+  const { RootCircuit } = (await import(CORE)) as { RootCircuit: new () => { schematicDisabled: boolean; add(e: ReactElement): void; renderUntilSettled(): Promise<void> } }
   const reports: PhaseReport[] = []
   const g = globalThis as { [REPORT]?: ReportHook }
   const before = g[REPORT]
