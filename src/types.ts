@@ -411,6 +411,13 @@ export interface BundleConfig {
    * Default on; `false` refuses instead.
    */
   snap?: boolean
+  /**
+   * Taps only: when lanes on the trunk are refused beside pads that sit inside the band (keys just off a trunk
+   * drawn through their columns), slide the trunk sideways as little as clears them, back onto the drawn line by
+   * one 45° jog past the last of them, and route again. The report's `slid` says by how much; the returned guide
+   * is the moved one. Default on; `false` refuses instead.
+   */
+  slide?: boolean
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
   /** Set from the circuit when `trace` names a `<trace name>`: the connection it is. Not for direct use. */
@@ -777,6 +784,11 @@ export interface BundleReport {
   autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
+  /**
+   * Set when a tap tree's trunk was slid off its drawn line because pads beside it sat inside the band: the
+   * sideways shift (mm, + to the path's left), the refusal that asked for it, and the trunk and branches routed on.
+   */
+  slid?: { by: number; why: string; path: GuidedPt[]; branches?: GuidedPt[][] }
   /** "trace": a single guided net (`trace`). */
   kind: "bus" | "pair" | "trace"
   layer: string

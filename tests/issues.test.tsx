@@ -98,7 +98,7 @@ describe("issues: each with its fixes", () => {
     const split = (g: object, code: string) =>
       fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any).find((f) => f.kind === "mechanical" && f.guide.around === "split")
     expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toMatchObject({ guide: { ...guide, around: "split" } })
-    // A drawn guide's short segment is in the guide itself: every sub-bus would inherit it (brief D-017).
+    // A drawn guide's short segment is in the guide itself: every sub-bus would inherit it (brief D-018).
     expect(split(guide, "SEGMENT_TOO_SHORT")).toBeUndefined()
     expect(split({ ...guide, path: "auto" }, "SEGMENT_TOO_SHORT")).toBeDefined()
     // Only "auto" guides split on a pad exit (one sub-bus per pad group).

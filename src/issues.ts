@@ -120,7 +120,7 @@ function straightOf(path: Pt[], from: Pt, to: Pt): number | undefined {
 export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
-  // A local fix the router worked out (brief D-018), on the drawn path that failed: the bus's, or its part's.
+  // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
   const local = localFix(err, guide)
   if (local) fixes.push(local)
   switch (err.code) {
@@ -182,12 +182,12 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
   }
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
-  // D-017: on the designer benchmark and srj12-007 that fix never routed).
+  // D-018: on the designer benchmark and srj12-007 that fix never routed).
   if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT"))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
-  // The ladder (brief D-017): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
+  // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
   // user's intent (D-001), so this is a design option for the user, never a mechanical fix the loop takes alone.
   if (path && splitMayHelp({ ...(guide as BundleConfig), path: "auto" } as never, err.code))
     fixes.push({
@@ -250,6 +250,8 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
   }
   if (r.snapped && (r.snapped.start || r.snapped.end))
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.slid)
+    out.push({ severity: "info", code: "SLID", bus, what: `pads beside the trunk sat inside the band, so the trunk was routed ${Math.abs(r.slid.by)} mm to the ${r.slid.by > 0 ? "left" : "right"} of the drawn line, back onto it by one 45° jog before its end`, fixes: accept("write the slid guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)
     out.push({ severity: "info", code: "RELAX_KEPT_STAGE1", bus, what: `relaxing didn't give a better route (${r.relax.reason ?? "no reason given"}); the guide was kept as routed`, fixes: [] })
   if (r.savedMiss)
