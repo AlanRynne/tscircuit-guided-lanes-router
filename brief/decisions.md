@@ -42,9 +42,10 @@ Why: PCB-designer scope review. Code: src/issues.ts.
 Escaping dense parts is a breakout stage before our phase (dogbone, tscircuit's fanout, or our own algorithm through `<breakout autorouter={{ algorithmFn }}>`), not a step inside lanes. Our own fanout algorithm is fine where tscircuit's is lacking, as a separate algorithm. PR 69 (fanout inside our phase) is parked.
 Code: src/fanout.ts (reads breakout exits today).
 
-### D-011 · 2026-12-17 · `around`: loud, and sub-buses opt-in · agreed
-Forks and detours stay but are reported loudly with their planned guide (in force: `AROUND_*` warnings). Sub-bus splits become opt-in, and a forked matched bus stays matched as one group (to build).
-Code: src/around.ts.
+### D-011 · 2026-12-17 · `around`: loud, sub-buses opt-in, a forked bus matched as one group · in force
+Forks and detours stay on by default and are reported loudly: an `AROUND_DETOUR` / `AROUND_FORK` warning that says what was in the way and where, whose mechanical fix is the guide the bus was routed on. Sub-bus splits are opt-in (`around: "split"`); a refusal they might fix offers `around: "split"` as a mechanical fix. A bus routed in parts is one match group: its `maxLengthSkew` holds across all its parts (parts are re-tuned against the settled ones), else the bus fails with `SKEW_EXCEEDED`.
+Why: Alan approved the way-forward plan and this step (17 Dec 15:10). On 31 sampled no-room buses all 11 wins came from sub-buses, at ~47 s each with more vias than default: too costly to happen unasked. Per-part matching let a forked bus pass its parts' checks while the bus broke its rule.
+Code: src/around.ts, src/solver.ts (matchParts, checkLengthMatch, matchGroups), src/issues.ts.
 
 ### D-012 · 2026-12-17 · Planners work at design time · agreed
 `path: "auto"`, comb and tree planners, `around` plans and `suggestGuides` produce guide JSON for the source, rather than deciding silently at route time.

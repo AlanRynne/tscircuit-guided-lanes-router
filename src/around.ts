@@ -6,14 +6,15 @@ import type { BundleConfig, BundleReport, GuidedPt, SimpleRouteJsonInput } from 
 
 /**
  * Round what's in a bus's way (`around`, on by default): when a bus doesn't fit its drawn guide, the router
- * plans the ways round it and routes the cheapest that works, so the guide can stay one simple line.
+ * plans the ways round it and routes the cheapest that works, so the guide can stay one simple line. It never
+ * does so silently: each way round is a warning whose fix is the guide it was routed on (src/issues.ts).
  *
  * - detour: the whole bus jogs sideways round the obstacle, where the fit check finds room (its `shift`).
  * - fork: the lanes split in order, the first k on the guide's left and the rest on its right, and join again
  *   past it. Each part is its own bundle (`lines`), on the guide offset to its lanes' slots, jogging out only
  *   where it must; with no jog the two parts run as one bus at its own pitch.
- * - split: 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own
- *   `path: "auto"`). Tried only when the plans above, or the bus as drawn, can't be routed.
+ * - split (opt-in, `around: "split"`): 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of
+ *   the guide (or its own `path: "auto"`). Tried only when the plans above, or the bus as drawn, can't be routed.
  *
  * Plans are ordered by planned copper: each part's lanes times its guide's length.
  */
@@ -40,6 +41,23 @@ const MAX_JOGS = 6
 const MAX_THREE_WAY = 24
 /** Most sub-buses a bus splits into by its ends' pad groups. */
 const MAX_GROUP_PARTS = 8
+
+/** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/solver.ts). */
+export const SPLIT_ON = new Set(["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT"])
+/** With `path: "auto"` also these: a sub-bus per pad group leaves its pads one way, and needs no swap. */
+export const AUTO_SPLIT_ON = new Set([...SPLIT_ON, "AMBIGUOUS_PAD_EXIT", "UNCOUPLED_TOO_LONG", "SWAP_NO_ROOM", "LAYER_MISMATCH", "TAP_OFF_PATH"])
+
+/**
+ * Whether sub-buses (`around: "split"`) are worth offering as a fix for a refusal, from the guide alone: a bus on a
+ * direct guide (drawn or "auto") that around may take, not already allowed to split, refused with a code a
+ * narrower bus might not meet.
+ */
+export function splitMayHelp(guide: Pick<BundleConfig, "around" | "bus" | "tree" | "branches" | "layers" | "entry" | "guardLanes" | "farRow" | "swaps" | "order" | "parts"> & { path?: unknown }, code: string): boolean {
+  if (guide.around === "split" || guide.around === false || !guide.bus || !guide.path || guide.parts) return false
+  if (guide.tree || guide.branches || guide.layers || (guide.entry ?? "direct") !== "direct" || guide.guardLanes || guide.farRow) return false
+  if ((guide.swaps !== undefined && guide.swaps !== "off") || Array.isArray(guide.order)) return false
+  return (guide.path === "auto" ? AUTO_SPLIT_ON : SPLIT_ON).has(code)
+}
 
 /** Whether `around` applies to the bundle: a bus on a drawn (or planned) direct guide, nothing that pins its lanes. */
 export function aroundApplies(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): boolean {
@@ -405,6 +423,7 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
     if (fork) plans.push(fork)
     plans.sort((a, b) => a.cost - b.cost)
   }
+  if (cfg.around !== "split") return plans
   // A planned guide whose ends are several groups of pads (rows on different parts, or on two sides of a chip):
   // one sub-bus per pair of groups, each planning its own guide.
   if (cfg.autoPath) {

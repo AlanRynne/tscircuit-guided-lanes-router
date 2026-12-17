@@ -34,9 +34,9 @@ describe("report.guides: the guide each bundle was routed on, ready to pass back
     expect(diff).toEqual([])
   })
 
-  test("a split into sub-buses (E11 with around) round-trips", async () => {
+  test("a split into sub-buses (E11 with around: \"split\") round-trips", async () => {
     const e11 = fixture("E11")
-    const { first, again, diff } = await roundTrip({ ...e11, bundles: e11.bundles.map((b) => ({ ...b, around: true })) })
+    const { first, again, diff } = await roundTrip({ ...e11, bundles: e11.bundles.map((b) => ({ ...b, around: "split" as const })) })
     expect(first.report!.bundles[0]!.around!.kind).toBe("split")
     expect(first.report!.guides![0]!.parts!.flatMap((p) => p.lines).length).toBe(4)
     expect(again!.errors).toEqual([])

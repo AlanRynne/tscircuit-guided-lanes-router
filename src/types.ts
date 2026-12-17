@@ -194,10 +194,12 @@ export interface BundleConfig {
    * Buses with a direct guide: what to do when the bus doesn't fit its guide, or can't be routed. `true`
    * (default): the router tries, cheapest first by planned copper, taking the whole bus round what is in the way
    * (a jog in the guide where the fit check finds room) and forking it round it (the lanes split in order, part
-   * on each side, and join again past it); then, when the bus still can't be routed, splitting it into 2 and then
-   * 3 sub-buses of neighbouring lanes. What it did is in the report (`around`). `false`: refuse as drawn.
+   * on each side, and join again past it). Either is reported as a warning (`AROUND_DETOUR`, `AROUND_FORK`) whose
+   * fix is the guide it was routed on. `"split"`: also, when the bus still can't be routed, split it into 2 and
+   * then 3 sub-buses of neighbouring lanes (or, with `path: "auto"`, one per group of pads at its ends): opt-in,
+   * since sub-buses are slow and add vias. `false`: refuse as drawn.
    */
-  around?: boolean
+  around?: boolean | "split"
   /**
    * A bus routed as parts (a fork or split round an obstacle, src/around.ts), as `report.guides` gives it back:
    * each part carries its connections (in lane order) and its own guide, and is routed as its own bundle with no
@@ -207,6 +209,11 @@ export interface BundleConfig {
   parts?: BundlePart[]
   /** @internal A part of a bus (src/around.ts): only these of the bus's connections. */
   lines?: string[]
+  /**
+   * @internal A part of a bus (src/solver.ts): its siblings' connections, already routed in this phase, whose
+   * lengths this part's length rules count as fixed, so a forked bus is matched as one group.
+   */
+  matchWith?: string[]
   /** @internal A part's name, after the bus's in its label (`H/1`). */
   part?: string
   layer?: string
@@ -987,9 +994,11 @@ export interface GuidedLanesReport {
 }
 
 export interface MatchGroupReport {
-  /** The bundle the group belongs to. */
+  /** The bundle the group belongs to: for a bus routed in parts, the whole bus. */
   bundle: string
   kind: BundleReport["kind"]
+  /** A bus routed in parts (around's fork or split, or `parts`): its parts' bundles (`H/1`, `H/2`), one group. */
+  parts?: string[]
   /** Every connection in the group, with its length as tscircuit's DRC measures it (mm, each via counting DRC_VIA_LENGTH); lengthMatchTo connections not routed yet are in `unmeasured`. */
   members: { connection: string; length: number }[]
   unmeasured?: string[]

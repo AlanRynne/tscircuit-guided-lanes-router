@@ -4,7 +4,7 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
-import { aroundPlans, aroundReport, type AroundPlan } from "./around"
+import { AUTO_SPLIT_ON, aroundPlans, aroundReport, SPLIT_ON, type AroundPlan } from "./around"
 import { guideOf, partsGuideOf, partsOf } from "./guide"
 import { guideHash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
 import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
@@ -45,11 +45,6 @@ export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup, selec
   strict: config.strict,
   saved: config.saved,
 })
-
-/** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/around.ts). */
-const SPLIT_ON = new Set(["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT"])
-/** With `path: "auto"` also these: a sub-bus per pad group leaves its pads one way, and needs no swap. */
-const AUTO_SPLIT_ON = new Set([...SPLIT_ON, "AMBIGUOUS_PAD_EXIT", "UNCOUPLED_TOO_LONG", "SWAP_NO_ROOM", "LAYER_MISMATCH", "TAP_OFF_PATH"])
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -95,6 +90,8 @@ export class GuidedLanesSolver extends BaseSolver {
   /** How many times a plan's failing part was moved to the front (see nextPlan). */
   private moved = new Map<AroundPlan, number>()
   private aroundOf: (BundleReport["around"] | undefined)[] = []
+  /** Why a bus's part couldn't be tuned to match its siblings (matchParts), by group. */
+  private partsWhy = new Map<number, string>()
   /** All or nothing (`strict`): the first failure fails the phase. */
   readonly strict: boolean
   /**
@@ -329,6 +326,7 @@ export class GuidedLanesSolver extends BaseSolver {
     if (this.negotiate && this.next === 0 && this.active.length) return this.negotiateAll()
     if (this.next >= this.active.length) {
       try {
+        this.matchParts()
         stage("checks", () => {
           this.checkLengthMatch()
           this.checkSignalIntegrity()
@@ -416,31 +414,69 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   /**
-   * A bus's maxLengthSkew also covers the connections its `lengthMatchTo` names, as tscircuit's DRC checks it.
-   * Checked once every bundle is routed, against this phase's lanes and earlier phases' traces; a connection
-   * routed after this phase can't be measured yet, and is noted in the report.
+   * A bus routed in parts (around's fork or split, or `parts` as given) is one match group (brief D-011): each part
+   * was tuned against its own lanes only, so when the whole bus breaks its maxLengthSkew, the parts are routed
+   * again one at a time, longest first, each against the rest of the phase's copper and tuned with the parts
+   * already settled counting as fixed lengths (as lengthMatchTo connections do). checkLengthMatch then checks the
+   * bus as a whole.
+   */
+  private matchParts() {
+    for (const [gi, g] of this.groups.entries()) {
+      const idx = this.routed.flatMap((_, i) => (this.activeGroup[i] === gi ? [i] : []))
+      if (idx.length < 2) continue
+      const skew = this.routed[idx[0]!]!.report.lengthRules?.maxLengthSkew
+      if (skew === undefined || g.cfg.tune === false) continue
+      const lanesOf = (i: number) => this.routed[i]!.report.lanes.map((l) => l.connection)
+      const lengths = routedLengths(this.srj, this.routed.map((r) => r.report), true)
+      const longest = (i: number) => Math.max(...lanesOf(i).map((n) => lengths.get(n) ?? 0))
+      const all = idx.flatMap(lanesOf).map((n) => lengths.get(n) ?? 0)
+      if (Math.max(...all) - Math.min(...all) <= skew + 1e-8) continue
+      const order = [...idx].sort((a, b) => longest(b) - longest(a))
+      const settled = lanesOf(order[0]!)
+      for (const i of order.slice(1)) {
+        const cfg = { ...this.active[i]!, matchWith: [...settled] }
+        const copper = this.routed.flatMap((r, j) => (j === i ? [] : r.copper))
+        try {
+          this.routed[i] = stage("match parts", () => this.routeOne(cfg, g.index, copper))
+        } catch (e) {
+          // Kept as routed: checkLengthMatch reports the bus's skew, and why this part couldn't be tuned.
+          const m = /: (.*)\. Fix:/s.exec((e as Error).message)
+          if (m) this.partsWhy.set(gi, `${bundleLabel(this.active[i]!, g.index)}: ${m[1]}`)
+        }
+        settled.push(...lanesOf(i))
+      }
+    }
+  }
+
+  /**
+   * A bus's maxLengthSkew over the whole bus, as tscircuit's DRC checks it: across its parts when it was routed in
+   * parts, and with the connections its `lengthMatchTo` names. Checked once every bundle is routed, against this
+   * phase's lanes and earlier phases' traces; a connection routed after this phase can't be measured yet, and is
+   * noted in the report.
    */
   private checkLengthMatch() {
     // As tscircuit's DRC measures: each via counts DRC_VIA_LENGTH.
     const lengths = routedLengths(this.srj, this.routed.map((r) => r.report), true)
-    for (const r of this.routed) {
-      if (r.report.kind !== "bus") continue
-      const bus = (this.srj.buses ?? []).find((b) => b.busId === r.report.bundle || b.name === r.report.bundle)
-      if (!bus?.lengthMatchToConnectionNames?.length || bus.maxLengthSkew === undefined) continue
-      const names = [...bus.connectionNames, ...bus.lengthMatchToConnectionNames]
+    for (const [gi, g] of this.groups.entries()) {
+      const mine = this.routed.filter((_, i) => this.activeGroup[i] === gi)
+      if (!mine.length || mine[0]!.report.kind !== "bus") continue
+      const label = bundleLabel(g.cfg, g.index)
+      const bus = (this.srj.buses ?? []).find((b) => b.busId === label || b.name === label)
+      const skew = mine[0]!.report.lengthRules?.maxLengthSkew
+      const to = bus?.lengthMatchToConnectionNames ?? []
+      if (skew === undefined || (mine.length < 2 && !to.length)) continue
+      const own = mine.flatMap((r) => r.report.lanes.map((l) => l.connection))
+      const names = [...own, ...to.filter((n) => !own.includes(n))]
       const missing = names.filter((n) => !lengths.has(n))
       if (missing.length) {
-        r.report.warnings.push(`lengthMatchTo not checked: ${missing.join(", ")} isn't routed yet`)
+        mine[0]!.report.warnings.push(`lengthMatchTo not checked: ${missing.join(", ")} isn't routed yet`)
         continue
       }
       const ls = names.map((n) => lengths.get(n)!)
-      const skew = Math.max(...ls) - Math.min(...ls)
-      if (skew > bus.maxLengthSkew + 1e-8)
-        this.postFail(new GuidedLanesError(
-          "SKEW_EXCEEDED",
-          r.report.bundle,
-          `skew with its lengthMatchTo connections (${bus.lengthMatchToConnectionNames.join(", ")}) is ${skew.toFixed(3)} mm, over its ${bus.maxLengthSkew} mm maxLengthSkew`,
-        ))
+      const spread = Math.max(...ls) - Math.min(...ls)
+      if (spread <= skew + 1e-8) continue
+      const what = [mine.length > 1 ? `across its ${mine.length} parts` : "", to.length ? `with its lengthMatchTo connections (${to.join(", ")})` : ""].filter(Boolean).join(" and ")
+      this.postFail(new GuidedLanesError("SKEW_EXCEEDED", label, `skew ${what} is ${spread.toFixed(3)} mm, over its ${skew} mm maxLengthSkew${this.partsWhy.has(gi) ? ` (${this.partsWhy.get(gi)})` : ""}`))
     }
   }
 
@@ -527,6 +563,12 @@ export class GuidedLanesSolver extends BaseSolver {
     return this.routed.flatMap((r) => r.traces)
   }
 
+  /** The bus (or pair) a routed bundle belongs to: a part's whole bus. */
+  private busOf(i: number): string {
+    const g = this.groups[this.activeGroup[i]!]!
+    return bundleLabel(g.cfg, g.index)
+  }
+
   /** For each routed bundle (report order), the index of the solver bundle it routes. */
   activeOrigin(): number[] {
     return this.activeGroup.map((g) => this.groups[g]!.index)
@@ -588,13 +630,13 @@ export class GuidedLanesSolver extends BaseSolver {
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
     if (this.crosstalk) report.crosstalk = this.crosstalk
-    const groups = matchGroups(this.srj, report.bundles)
+    const groups = matchGroups(this.srj, report.bundles, (_, i) => this.busOf(i))
     if (groups.length) report.matchGroups = groups
     return report
   }
 
   override visualize(): GraphicsObject {
-    const groups = matchGroups(this.srj, this.routed.map((r) => r.report))
+    const groups = matchGroups(this.srj, this.routed.map((r) => r.report), (_, i) => this.busOf(i))
     const lines: NonNullable<GraphicsObject["lines"]> = []
     this.routed.forEach((r, bi) => {
       lines.push({ points: r.centerline, strokeColor: "#999", strokeDash: "2 2", label: `${r.report.bundle} centerline` })
@@ -630,13 +672,21 @@ export class GuidedLanesSolver extends BaseSolver {
  * (pad to pad, as tscircuit's DRC measures: planar, plus DRC_VIA_LENGTH per via), the rule and whether the group
  * meets it.
  */
-export function matchGroups(srj: SimpleRouteJsonInput, bundles: BundleReport[]): MatchGroupReport[] {
+export function matchGroups(srj: SimpleRouteJsonInput, bundles: BundleReport[], busOf?: (b: BundleReport, i: number) => string): MatchGroupReport[] {
   const lengths = routedLengths(srj, bundles, true)
+  // A bus routed in parts is one group (brief D-011): its parts' lanes together, under the bus's name.
+  const byBus = new Map<string, BundleReport[]>()
+  bundles.forEach((b, i) => {
+    if (!b.lengthRules) return
+    const name = busOf?.(b, i) ?? b.around?.of ?? b.bundle
+    byBus.set(name, [...(byBus.get(name) ?? []), b])
+  })
   const out: MatchGroupReport[] = []
-  for (const b of bundles) {
-    const r = b.lengthRules
-    if (!r) continue
-    const names = [...b.lanes.map((l) => l.connection), ...(r.lengthMatchTo ?? [])]
+  for (const [name, bs] of byBus) {
+    const b = bs[0]!
+    const r = b.lengthRules!
+    const own = bs.flatMap((x) => x.lanes.map((l) => l.connection))
+    const names = [...own, ...(r.lengthMatchTo ?? []).filter((n) => !own.includes(n))]
     const members = names.filter((n) => lengths.has(n)).map((n) => ({ connection: n, length: lengths.get(n)! }))
     const unmeasured = names.filter((n) => !lengths.has(n))
     const ls = members.map((m) => m.length)
@@ -645,8 +695,9 @@ export function matchGroups(srj: SimpleRouteJsonInput, bundles: BundleReport[]):
       (r.maxLengthSkew === undefined || spread <= r.maxLengthSkew + 1e-8) &&
       ls.every((l) => (r.minLength === undefined || l >= r.minLength - 1e-8) && (r.maxLength === undefined || l <= r.maxLength + 1e-8))
     out.push({
-      bundle: b.bundle,
+      bundle: name,
       kind: b.kind,
+      ...(bs.length > 1 ? { parts: bs.map((x) => x.bundle) } : {}),
       members,
       ...(unmeasured.length ? { unmeasured } : {}),
       ...(r.minLength !== undefined || r.maxLength !== undefined ? { target: { ...(r.minLength !== undefined ? { min: r.minLength } : {}), ...(r.maxLength !== undefined ? { max: r.maxLength } : {}) } } : {}),
