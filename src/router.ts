@@ -160,10 +160,12 @@ interface Stub {
  * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
  */
 export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false, crowd?: Crowd): Pt {
-  const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
   // A point that states its own exit (a two-row escape via, src/dualrow.ts) leaves that way.
   let e: Pt | undefined = (pad.point as { exitDirection?: Pt }).exitDirection
   const s = pad.shape
+  // A round pad that states no exit (a BGA ball) has no way out that sub-buses could find: the fixes say so.
+  const roundPad = !e && !!s?.circle
+  const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label, roundPad ? { roundPad } : undefined)
   if (!e && s && !s.circle) {
     const long = Math.max(s.width, s.height)
     const short = Math.min(s.width, s.height)

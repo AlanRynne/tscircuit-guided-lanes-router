@@ -135,7 +135,7 @@ export interface BundleImpedance {
 /* ------------------------------------------------------------------ */
 
 export const fmt = (p: Pt) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`
-export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1" | "guideEdit" | "lengthen">): never => {
+export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1" | "guideEdit" | "lengthen" | "roundPad">): never => {
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 

@@ -149,13 +149,29 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       break
     }
     case "AMBIGUOUS_PAD_EXIT":
+      // A round pad in a grid (a BGA ball) has no way out between its neighbours: a breakout is the answer, so
+      // it comes first, and nothing here is mechanical (no sub-bus leaves a ball either).
+      if (err.roundPad) {
+        fixes.push({
+          kind: "design",
+          question: "A round pad in a grid (a BGA ball) has no way out between its neighbours. How should the bus reach its pins?",
+          options: [
+            { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase (a dogbone for a BGA) takes each ball to a via or an exit at the edge, and the bus starts at its exits" },
+            { label: "Reassign pins to the outer rows", consequence: "connect the bus to balls on the outer rows, next to each other, in lane order (where the part lets you choose); then the lanes may connect directly" },
+          ],
+        })
+        break
+      }
       fixes.push({
         kind: "design",
         question: "A pad can't be left in one clear direction (pins on more than one side, or on a corner). How should the bus reach its pins?",
         options: [
           { label: "Reassign pins to one side", consequence: "connect the bus to pins on one side of the part, next to each other, in lane order (where the part lets you choose, as an MCU's pin mux does); then the lanes connect directly" },
           { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase fans the pins out to one edge, and the bus starts at its exits" },
-          { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout)", guide: { ...guide, entry: "fanout" } },
+          // A planned guide plans direct entries only, so the fanout entry needs a drawn path (no guide to offer).
+          guide.path === "auto"
+            ? { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout), on a drawn path: the planner plans direct entries only" }
+            : { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout)", guide: { ...guide, entry: "fanout" } },
         ],
       })
       break
@@ -183,7 +199,8 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-017: on the designer benchmark and srj12-007 that fix never routed).
-  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT"))
+  // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })

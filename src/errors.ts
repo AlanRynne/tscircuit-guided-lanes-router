@@ -70,6 +70,8 @@ export class GuidedLanesError extends Error {
   lengthen?: { end: 0 | 1; by: number }
   /** SEGMENT_TOO_SHORT that snap couldn't route: the shift that cleared the short jog, though the guide then failed on something else. */
   snapTried?: import("./local-fix").GuideEdit
+  /** AMBIGUOUS_PAD_EXIT at a round pad with no stated exit (a BGA ball, say): no grouping of the pads gives it a way out. */
+  roundPad?: boolean
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
