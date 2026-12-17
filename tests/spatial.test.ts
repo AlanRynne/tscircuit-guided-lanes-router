@@ -53,7 +53,7 @@ function allPairsViolations(ctx: RouteContext, rb: ReturnType<typeof resolveBund
           rb,
           `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
           where(c),
-          port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
+          port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b], padAt: o.center, short: need - d } } : undefined,
         )
       }
     }

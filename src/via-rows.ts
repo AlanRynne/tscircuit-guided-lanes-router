@@ -81,14 +81,58 @@ export function placeViaRows(input: ViaRowsInput): ViaRowsResult {
       minSegment: lmin,
     })
     rows.push({ ...row, ...ch, node: ni })
-    // A lane that joins this line after the change must join clear of the row.
-    for (const name of block) {
-      if (here.some((l) => l.name === name)) continue
+    // The lanes' cores before this row is spliced into them (the search below reads them).
+    const cores0 = new Map(here.map((l) => [l.name, [...built[builtIx.get(l.name)!]!.core]]))
+    // Lanes that join this line after the change: where they join (along the line), if beside the row.
+    const joins = block.flatMap((name) => {
+      if (here.some((l) => l.name === name)) return []
       const x = built[builtIx.get(name)!]!
-      const t = dot(sub(x.core[0]!, ch.at), u)
-      if (Math.abs(dot(sub(x.core[0]!, ch.at), n)) < (block.length * p) / 2 + p && t > -row.length / 2 - lmin && t < row.length / 2 + lmin)
-        fail("SEGMENT_TOO_SHORT", rb, `lane ${name} joins within the via row (${row.length.toFixed(3)} mm, plus ${lmin.toFixed(3)} mm either side); move its tap or the layer change`, at)
+      return Math.abs(dot(sub(x.core[0]!, ch.at), n)) < (block.length * p) / 2 + p ? [{ name, t: dot(sub(x.core[0]!, ch.at), u) }] : []
+    })
+    const clash = (c: number, t: number) => t > c - row.length / 2 - lmin && t < c + row.length / 2 + lmin
+    // Where along this straight the row would fit (brief D-018): every lane running here straight for the row's
+    // length plus the minimum either side, and no lane joining beside it. The nearest such spot becomes a
+    // mechanical fix (the layer change moves there); with none, the refusal says the row fits nowhere here.
+    const refuse = (detail: string): never => {
+      const lim = [dot(sub(V[k]!, ch.at), u), dot(sub(V[k + 1]!, ch.at), u)]
+      let lo = Math.min(...lim)
+      let hi = Math.max(...lim)
+      for (const l of here) {
+        const core = cores0.get(l.name)!
+        const P = add(ch.at, mul(n, l.offset))
+        const i = core.findIndex((a, j) => j < core.length - 1 && pointSegDist(P, a, core[j + 1]!) < 1e-6)
+        if (i < 0) {
+          lo = hi
+          break
+        }
+        const ts = [dot(sub(core[i]!, ch.at), u), dot(sub(core[i + 1]!, ch.at), u)]
+        lo = Math.max(lo, Math.min(...ts))
+        hi = Math.min(hi, Math.max(...ts))
+      }
+      const need = row.length + 2 * lmin
+      const half = need / 2 + 0.01
+      let to: number | undefined
+      for (let step = 0; hi > lo && step * 0.05 <= Math.max(Math.abs(lo), Math.abs(hi)); step++)
+        for (const c of step ? [step * 0.05, -step * 0.05] : [0]) {
+          if (to !== undefined || c - half < lo || c + half > hi || joins.some((j) => clash(c, j.t))) continue
+          to = c
+        }
+      const free = Math.max(0, hi - lo)
+      if (to !== undefined && Math.abs(to) < 1e-9) fail("SEGMENT_TOO_SHORT", rb, `${detail}. Move the layer change along the straight, or lengthen it`, at)
+      if (to === undefined) {
+        const why = free < need ? `the lanes run straight together for ${free.toFixed(3)} mm at most here, and the row needs ${need.toFixed(3)} mm` : `lanes join the line all along the ${free.toFixed(3)} mm where the others run straight`
+        fail("SEGMENT_TOO_SHORT", rb, `${detail}. It fits nowhere on this straight: ${why}; put the layer change on a longer straight`, at)
+      }
+      const c = to!
+      const P = add(ch.at, mul(u, c))
+      fail("SEGMENT_TOO_SHORT", rb, `${detail}. It fits ${Math.abs(c).toFixed(2)} mm ${c > 0 ? "further along" : "back along"} the guide, at ${fmt(P)}`, at, {
+        guideEdit: { why: `move the layer change ${Math.abs(c).toFixed(2)} mm ${c > 0 ? "along" : "back along"} the guide to ${fmt(P)}, where every lane runs straight for the via row`, moves: [{ from: ch.at, to: P }] },
+      })
+      throw new Error("unreachable")
     }
+    // A lane that joins this line after the change must join clear of the row.
+    for (const j of joins)
+      if (clash(0, j.t)) refuse(`lane ${j.name} joins within the via row (${row.length.toFixed(3)} mm, plus ${lmin.toFixed(3)} mm either side); move its tap or the layer change`)
     here.forEach((l, ri) => {
       const li = builtIx.get(l.name)!
       const x = built[li]!
@@ -98,12 +142,7 @@ export function placeViaRows(input: ViaRowsInput): ViaRowsResult {
       const j = x.core.findIndex((a, i) => i < x.core.length - 1 && pointSegDist(A, a, x.core[i + 1]!) < 1e-6 && pointSegDist(B, a, x.core[i + 1]!) < 1e-6)
       const room = j < 0 ? -1 : Math.min(dist(x.core[j]!, A), dist(B, x.core[j + 1]!))
       if (room < lmin - 1e-9)
-        fail(
-          "SEGMENT_TOO_SHORT",
-          rb,
-          `the via row needs ${row.length.toFixed(3)} mm of straight on every lane${row.rows > 1 ? ` (${row.rows} staggered rows)` : ""}, plus ${lmin.toFixed(3)} mm either side; lane ${x.name} ${j < 0 ? "bends, joins or ends within it" : `has ${Math.max(0, room).toFixed(3)} mm to spare`}. Move the layer change along the straight, or lengthen it`,
-          at,
-        )
+        refuse(`the via row needs ${row.length.toFixed(3)} mm of straight on every lane${row.rows > 1 ? ` (${row.rows} staggered rows)` : ""}, plus ${lmin.toFixed(3)} mm either side; lane ${x.name} ${j < 0 ? "bends, joins or ends within it" : `has ${Math.max(0, room).toFixed(3)} mm to spare`}`)
       x.core.splice(j + 1, 0, ...rl.pts)
       rowVias.get(x.name)!.push({ ...ch, at: rl.pts[rl.via]! })
       rowExtra[li]! += polylineLength(rl.pts) - row.length

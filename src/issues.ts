@@ -1,6 +1,7 @@
 import { dir, dist, dot, sub, type Pt } from "./geometry"
 import { ERROR_CODES, GuidedLanesError } from "./errors"
 import { shiftStraights } from "./negotiate"
+import { applyEdit, editFor } from "./local-fix"
 import { splitMayHelp } from "./around"
 import type { BundleConfig, BundleInput, BundleReport, GuidedPt } from "./types"
 
@@ -119,6 +120,9 @@ function straightOf(path: Pt[], from: Pt, to: Pt): number | undefined {
 export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  // A local fix the router worked out (brief D-018), on the drawn path that failed: the bus's, or its part's.
+  const local = localFix(err, guide)
+  if (local) fixes.push(local)
   switch (err.code) {
     case "BUNDLE_DOES_NOT_FIT": {
       const spot = err.fit
@@ -197,10 +201,33 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
   return fixes
 }
 
+/** The part a bus-in-parts error is about (its bundle is labelled `BUS/n`), counted from 1. */
+const partOf = (err: GuidedLanesError, guide: BundleInput): number | undefined => {
+  const m = /\/(\d+)$/.exec(err.bundle)
+  const k = m ? Number(m[1]) : undefined
+  return k !== undefined && Array.isArray(guide.parts) && guide.parts[k - 1] ? k : undefined
+}
+
+/** The router's local fix for a drawn guide as a whole replacement guide, if it made one that applies. */
+function localFix(err: GuidedLanesError, guide: BundleInput): IssueFix | undefined {
+  if (guide.branches || guide.tree) return undefined
+  const k = partOf(err, guide)
+  const drawn = k !== undefined ? guide.parts![k - 1]!.path : guide.path
+  if (!Array.isArray(drawn)) return undefined
+  const edit = editFor(err, drawn as GuidedPt[])
+  const moved = edit && applyEdit(drawn as GuidedPt[], edit)
+  if (!edit || !moved) return undefined
+  const next = k !== undefined ? { ...guide, parts: guide.parts!.map((p, i) => (i === k - 1 ? { ...p, path: moved } : p)) } : { ...guide, path: moved }
+  return { kind: "mechanical", why: k !== undefined ? `part ${k}: ${edit.why}` : edit.why, guide: next }
+}
+
 /** An error as an issue (not yet numbered). */
 export function errorIssue(err: Error, bus: string, guide?: BundleInput): Omit<LaneIssue, "id"> {
   if (!(err instanceof GuidedLanesError)) return { severity: "error", code: "INTERNAL", bus, what: err.message, fixes: [] }
-  return { severity: "error", code: err.code, bus, ...(err.at ? { at: err.at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
+  // A part of a bus (a bus in parts, or the router's own sub-buses) is named in `at`, so the fix goes to the right part.
+  const part = err.bundle.startsWith(`${bus}/`) ? err.bundle.slice(bus.length + 1) : undefined
+  const at = [part !== undefined && `part ${part}`, err.at].filter(Boolean).join(", ")
+  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
 }
 
 /** The warnings and notes on a routed bundle (not yet numbered). `guide` is the guide it was routed on. */
