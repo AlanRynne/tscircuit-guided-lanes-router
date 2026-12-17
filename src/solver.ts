@@ -4,6 +4,7 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
+import { aroundPlans, aroundReport, type AroundPlan } from "./around"
 import { routedLengths } from "./measure"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
@@ -35,6 +36,9 @@ export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup): Omit
   negotiate: config.negotiate,
   maxParallel: config.maxParallel,
 })
+
+/** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/around.ts). */
+const SPLIT_ON = new Set(["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT"])
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -70,6 +74,14 @@ export class GuidedLanesSolver extends BaseSolver {
   negotiation: NegotiationReport[] = []
   private next = 0
   private readonly params: GuidedLanesSolverParams
+  /**
+   * Each configured bundle and how it is routed (src/around.ts): as drawn (`at` -1), or by its plans[at].
+   * `plans` is undefined until needed. `active` is what is routed, `activeGroup[i]` the bundle it comes from.
+   */
+  private groups: { cfg: BundleConfig; index: number; plans?: AroundPlan[]; at: number }[] = []
+  active: BundleConfig[] = []
+  private activeGroup: number[] = []
+  private aroundOf: (BundleReport["around"] | undefined)[] = []
 
   constructor(params: GuidedLanesSolverParams) {
     super()
@@ -111,17 +123,64 @@ export class GuidedLanesSolver extends BaseSolver {
       if (this.checkFit)
         this.bundles.forEach((b, i) => {
           const fit = stage("fit", () => checkFit(this.srj, b, i))
+          this.groups[i] = { cfg: b, index: i, at: -1 }
           this.fits[i] = fit
-          if (fit.misfits.length) throw fitError(this.srj, b, i, fit)
+          if (!fit.misfits.length) return
+          const err = fitError(this.srj, b, i, fit)
+          const plans = stage("around", () => aroundPlans(this.srj, b, i, "fit", `didn't fit its guide: ${err.message.replace(/^BUNDLE_DOES_NOT_FIT in bundle "[^"]*" at [^:]*: /, "")}`))
+          if (!plans.length) throw err
+          this.groups[i] = { cfg: b, index: i, plans, at: 0 }
         })
+      this.bundles.forEach((b, i) => (this.groups[i] ??= { cfg: b, index: i, at: -1 }))
+      this.buildActive()
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
     }
   }
 
+  /** The bundles to route, from each group's current plan, with their fit results and report notes. */
+  private buildActive() {
+    const fits: FitResult[] = []
+    this.active = []
+    this.activeGroup = []
+    this.aroundOf = []
+    for (const [gi, g] of this.groups.entries()) {
+      const plan = g.at >= 0 ? g.plans![g.at]! : undefined
+      const parts = plan ? plan.parts : [g.cfg]
+      const notes = plan ? aroundReport(plan, g.cfg, g.index) : []
+      parts.forEach((p, k) => {
+        this.active.push(p)
+        this.activeGroup.push(gi)
+        this.aroundOf.push(notes[k])
+        fits.push(plan ? (this.checkFit ? checkFit(this.srj, p, g.index) : { bundle: bundleLabel(p, g.index), misfits: [] }) : this.fits[g.index]!)
+      })
+    }
+    if (this.checkFit) this.fits = fits
+    this.MAX_ITERATIONS = this.active.length + 2
+  }
+
+  /**
+   * After a failed route: the next plan for the bundle the error names (its splits, when it had none yet).
+   * False when there is none.
+   */
+  private nextPlan(err: unknown): boolean {
+    if (!(err instanceof GuidedLanesError) || !SPLIT_ON.has(err.code)) return false
+    const i = this.active.findIndex((b, k) => bundleLabel(b, this.groups[this.activeGroup[k]!]!.index) === err.bundle)
+    if (i < 0) return false
+    const g = this.groups[this.activeGroup[i]!]!
+    if (!g.plans) {
+      g.plans = stage("around", () => aroundPlans(this.srj, g.cfg, g.index, "route", `couldn't be routed as drawn (${err.code})`))
+      g.at = -1
+    }
+    if (g.at + 1 >= g.plans.length) return false
+    g.at++
+    this.buildActive()
+    return true
+  }
+
   override _step() {
-    if (this.negotiate && this.next === 0 && this.bundles.length) return this.negotiateAll()
-    if (this.next >= this.bundles.length) {
+    if (this.negotiate && this.next === 0 && this.active.length) return this.negotiateAll()
+    if (this.next >= this.active.length) {
       try {
         stage("checks", () => {
           this.checkLengthMatch()
@@ -132,12 +191,12 @@ export class GuidedLanesSolver extends BaseSolver {
       }
       return this.finish()
     }
-    const cfg = this.bundles[this.next]!
+    const cfg = this.active[this.next]!
     try {
       const copper: CopperSeg[] = this.routed.flatMap((r) => r.copper)
-      this.routed.push(this.routeOne(cfg, this.next, copper))
+      this.routed.push(this.routeOne(cfg, this.groups[this.activeGroup[this.next]!]!.index, copper))
       this.next++
-      this.progress = this.next / (this.bundles.length + 1)
+      this.progress = this.next / (this.active.length + 1)
     } catch (err) {
       this.abort(err instanceof Error ? err : new Error(String(err)))
     }
@@ -161,23 +220,38 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   private negotiateAllTimed() {
+    // On failure, the bundle the error names moves to its next plan (src/around.ts), and the phase is routed again;
+    // the first error is the one reported when no plan routes.
+    let first: Error | undefined
+    for (;;) {
+      const err = this.routeActive()
+      if (!err) break
+      first ??= err
+      if (!this.nextPlan(err)) return this.abort(first)
+    }
+    this.next = this.active.length
+    this.progress = this.next / (this.active.length + 1)
+  }
+
+  /** Route the active bundles together; returns the error when they can't be. */
+  private routeActive(): Error | undefined {
+    const indexOf = (i: number) => this.groups[this.activeGroup[i]!]!.index
     try {
-      const res = negotiate({ srj: this.srj, bundles: this.bundles, route: (cfg, i, copper) => this.routeOne(cfg, i, copper) })
+      const res = negotiate({ srj: this.srj, bundles: this.active, route: (cfg, i, copper) => this.routeOne(cfg, indexOf(i), copper) })
       this.routed = res.routed
       this.negotiation = res.stats
     } catch (negErr) {
       const routed: RoutedBundle[] = []
       try {
-        for (const [i, cfg] of this.bundles.entries()) routed.push(this.routeOne(cfg, i, routed.flatMap((r) => r.copper)))
+        for (const [i, cfg] of this.active.entries()) routed.push(this.routeOne(cfg, indexOf(i), routed.flatMap((r) => r.copper)))
       } catch (err) {
-        return this.abort(err instanceof Error ? err : new Error(String(err)))
+        return err instanceof Error ? err : new Error(String(err))
       }
       this.routed = routed
       const why = negErr instanceof Error ? negErr.message : String(negErr)
-      this.negotiation = this.bundles.map(() => ({ shoves: 0, ripUps: 0, tapShoves: 0, notes: [], fallback: `negotiation didn't route every bundle (${why}); routed in config order instead` }))
+      this.negotiation = this.active.map(() => ({ shoves: 0, ripUps: 0, tapShoves: 0, notes: [], fallback: `negotiation didn't route every bundle (${why}); routed in config order instead` }))
     }
-    this.next = this.bundles.length
-    this.progress = this.next / (this.bundles.length + 1)
+    return undefined
   }
 
   /**
@@ -250,7 +324,8 @@ export class GuidedLanesSolver extends BaseSolver {
     const report: GuidedLanesReport = {
       bundles: this.routed.map((r, i) => {
         const neg = this.negotiation[i]
-        const base = neg ? { ...r.report, negotiation: neg } : r.report
+        const around = this.aroundOf[i]
+        const base = { ...r.report, ...(neg ? { negotiation: neg } : {}), ...(around ? { around } : {}) }
         const f = this.fits[i]
         if (!f) return base
         const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }

@@ -155,8 +155,10 @@ export const centroid = (pts: Pt[]): Pt => ({
 /* Step 1: read the problem                                            */
 /* ------------------------------------------------------------------ */
 
-export const bundleLabel = (cfg: BundleConfig, index: number) =>
-  cfg.bus ?? cfg.trace ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
+export const bundleLabel = (cfg: BundleConfig, index: number): string => {
+  const base = cfg.bus ?? cfg.trace ?? (cfg.pair !== undefined ? `pair ${cfg.pair}` : `bundle ${index}`)
+  return cfg.part !== undefined ? `${base}/${cfg.part}` : base
+}
 
 /** Reject config that would otherwise surface as a TypeError, a NaN-driven hang or a bare Error. */
 function validateConfig(cfg: BundleConfig, b: { label: string }) {
@@ -396,8 +398,11 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
         b,
         `bus "${cfg.bus}" isn't in this phase; buses here: ${buses.map((x) => x.busId).join(", ") || "none"}`,
       )
-    const connections = pickConns(bus.connectionNames)
-    checkMembers(bus.connectionNames, 1)
+    const members = cfg.lines ?? bus.connectionNames
+    const stray = members.find((n) => !bus!.connectionNames.includes(n))
+    if (stray !== undefined) fail("UNKNOWN_BUNDLE", b, `connection ${stray} isn't in bus ${bus.busId}`)
+    const connections = pickConns(members)
+    checkMembers(members, 1)
     const allowed = bus.allowedLayers
     if (cfg.layer !== undefined && allowed?.length && !allowed.includes(cfg.layer))
       fail("CONFIG_CONFLICT", b, `layer ${cfg.layer} in the bundle config isn't one of the <bus> pcbAllowedLayers (${allowed.join(", ")})`)

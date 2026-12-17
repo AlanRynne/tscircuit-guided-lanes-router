@@ -45,10 +45,11 @@ export const crossBundles: BundleConfig[] = [
 ]
 
 const crossBoard =
-  (o: { h?: boolean; v?: boolean } = {}) =>
+  (o: { h?: boolean; v?: boolean; hole?: [number, number] } = {}) =>
   (phase: ReactElement) => (
     <board width="120mm" height="120mm" layers={2}>
       {phase}
+      {o.hole && <hole key="m3" diameter="3.2mm" pcbX={o.hole[0]} pcbY={o.hole[1]} />}
       {o.h !== false && [
         <PadRow key="j1" name="J1" n={CROSS_LINES} x={-HEADER_AT} y={0} />,
         <PadRow key="j2" name="J2" n={CROSS_LINES} x={HEADER_AT} y={0} />,
@@ -90,3 +91,21 @@ export const crossHalves: Fixture[] = [
   { id: "CROSS-2L-H", title: "CROSS-2L, bus H alone", bundles: [{ bus: "H", path: hPath, maxUncoupled: MAX_UNCOUPLED }], board: crossBoard({ v: false }) },
   { id: "CROSS-2L-V", title: "CROSS-2L, bus V alone, on top", bundles: [{ bus: "V", path: vPathFlat, maxUncoupled: MAX_UNCOUPLED }], board: crossBoard({ h: false }) },
 ]
+
+/**
+ * CROSS-2L with an M3 mounting hole (3.2 mm) on the guides as drawn. Where the buses meet, neither fits beside it,
+ * and each forks round it, half its lanes either side (`around`, src/around.ts). At the edge of bus H, the whole
+ * bus jogs round it instead, which costs less copper there.
+ */
+export const crossHoleFixture: Fixture = {
+  id: "CROSS-HOLE",
+  title: "CROSS-2L with a mounting hole where the buses meet: each bus forks round it",
+  bundles: crossBundles,
+  board: crossBoard({ hole: [0, 0] }),
+}
+export const crossHoleEdgeFixture: Fixture = {
+  id: "CROSS-HOLE-EDGE",
+  title: "CROSS-2L with a mounting hole at the edge of one bus: that bus jogs round it",
+  bundles: crossBundles,
+  board: crossBoard({ hole: [-22, -5] }),
+}

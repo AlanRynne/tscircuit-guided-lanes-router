@@ -52,6 +52,8 @@ export interface FitSpot {
   maxPitch?: number
   /** What the lanes run into here (pads, holes, traces, the board edge). */
   blockers: string[]
+  /** How far along the stretch (mm from `from`) the lanes first and last run into them. */
+  along?: [number, number]
 }
 
 /** The fit check's result for one bundle. */
@@ -282,6 +284,7 @@ function checkStretch(ctx: Ctx, line: string, A: Pt, B: Pt, D: number[], layers?
       maxLanes: Math.min(maxLanes, n),
       ...(maxPitch !== undefined ? { maxPitch } : {}),
       blockers: hit,
+      along: [Math.min(...hitting.map((b) => b.s0)), Math.max(...hitting.map((b) => b.s1))],
     },
   }
 }

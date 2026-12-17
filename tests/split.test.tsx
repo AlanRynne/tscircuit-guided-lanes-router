@@ -111,7 +111,7 @@ describe("SPLIT1: a 16-line bus on two layers through a gap 8 lanes fit", () => 
   })
 
   test("the same bus on one layer fails the fit check, naming the split as a fix", async () => {
-    const r = await render("one", splitBundles())
+    const r = await render("one", splitBundles({ around: false }))
     const msg = r.errors.map((e) => e.message).find((m) => /^BUNDLE_DOES_NOT_FIT/.test(m))
     expect(msg).toContain("split the bundle across two layers")
     expect(r.traces.length).toBe(0)
