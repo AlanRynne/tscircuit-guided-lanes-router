@@ -1,6 +1,6 @@
-import { add, dir, dist, dot, mul, perpLeft, pointSegDist, polylineLength, sub, TAN_22_5, type Pt } from "./geometry"
-import { bundleLabel, resolveBundle } from "./bundle"
-import { checkFit, type FitSpot } from "./fit"
+import { add, dir, dist, dot, lineIntersection, mul, perpLeft, polylineLength, sub, TAN_22_5, type Pt } from "./geometry"
+import { bundleLabel, defaultCornerLength, resolveBundle } from "./bundle"
+import { checkFit, stretchBlockers, type Blocker } from "./fit"
 import type { BundleConfig, BundleReport, GuidedPt, SimpleRouteJsonInput } from "./types"
 
 /**
@@ -30,7 +30,13 @@ export interface AroundPlan {
  */
 const JOG_CLEAR = 1
 const END_CLEAR = 0.5
+/** Shortest segment a lane may have, mm (stage 1's floor is 0.3 mm at default rules). */
+const MIN_SEGMENT = 0.5
+/** Straight a layer change's via row needs beside a jog, mm, beyond the corner length. */
+const VIA_ROW_ROOM = 2
 const MAX_JOGS = 6
+/** Three-way forks are tried for buses up to this many lanes (every pair of cut points). */
+const MAX_THREE_WAY = 24
 
 /** Whether `around` applies to the bundle: a bus on a drawn (or planned) direct guide, nothing that pins its lanes. */
 export function aroundApplies(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): boolean {
@@ -90,60 +96,197 @@ export function offsetPath(path: GuidedPt[], c: number): GuidedPt[] {
   })
 }
 
-/**
- * Jog the guide stretch that `m` names sideways by `shift` (+ left) beside what it runs into, with 45° jogs in
- * and out. Undefined when the jogs don't fit on that stretch of the guide.
- */
-function jog(path: GuidedPt[], m: FitSpot, shift: number, halfWidth: number): GuidedPt[] | undefined {
-  // The drawn stretch the fit check's (corner-cut) stretch lies on.
-  let k = -1
-  let best = Infinity
-  for (let i = 0; i + 1 < path.length; i++) {
-    const d = pointSegDist(m.near, path[i]!, path[i + 1]!)
-    const along = Math.abs(dot(dir(path[i]!, path[i + 1]!), dir(m.from, m.to)))
-    if (along > 0.999 && d < best - 1e-9) {
-      best = d
-      k = i
-    }
-  }
-  if (k < 0 || best > 1e-3) return undefined
-  const A = path[k]!
-  const B = path[k + 1]!
-  const u = dir(A, B)
-  const n = perpLeft(u)
-  const L = dist(A, B)
-  const [s0, s1] = m.along ?? [dist(m.from, m.near), dist(m.from, m.near)]
-  const at = (s: number) => dot(sub(add(m.from, mul(dir(m.from, m.to), s)), A), u)
-  const a = Math.abs(shift)
-  const clear = JOG_CLEAR + halfWidth * TAN_22_5
-  const start = at(s0) - clear - a
-  const end = at(s1) + clear
-  if (start < END_CLEAR || end + a > L - END_CLEAR) return undefined
-  const P = (s: number, l: number): GuidedPt => {
-    const p = add(add(A, mul(u, s)), mul(n, l))
-    return { x: p.x, y: p.y }
-  }
-  return [...path.slice(0, k + 1), P(start, 0), P(start + a, shift), P(end, shift), P(end + a, 0), ...path.slice(k + 1)]
+/** The layer the guide runs on along stretch k (a vertex's `layer` holds until a later vertex names another). */
+function layerOf(path: GuidedPt[], k: number, base: string): string {
+  let l = base
+  for (let i = 0; i <= k; i++) if (path[i]!.layer !== undefined) l = path[i]!.layer!
+  return l
 }
 
 /**
- * Jog a part's guide until it fits (each misfit's own shift, one jog per misfit), keeping to one side when `side`
- * is given (+1 left, -1 right). Undefined when some stretch has no room, or only on the other side.
+ * How far across the stretch A→B (+ left) a part's lanes reach, between s0 and s1 along it: the part's guide
+ * widened by its half width is not known here, so this is its guide's extent; callers add the half widths.
  */
-function fitByJogs(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, side: 1 | -1 | 0): BundleConfig | undefined {
+function polylineAcross(poly: GuidedPt[], A: Pt, B: Pt, s0: number, s1: number): [number, number] | undefined {
+  const u = dir(A, B)
+  const n = perpLeft(u)
+  let lo = Infinity
+  let hi = -Infinity
+  for (let i = 0; i + 1 < poly.length; i++) {
+    const p = poly[i]!
+    const q = poly[i + 1]!
+    const sp = dot(sub(p, A), u)
+    const sq = dot(sub(q, A), u)
+    const a = Math.max(Math.min(sp, sq), s0)
+    const b = Math.min(Math.max(sp, sq), s1)
+    if (a > b) continue
+    for (const s of [a, b]) {
+      const t = Math.abs(sq - sp) < 1e-12 ? 0 : (s - sp) / (sq - sp)
+      const l = dot(sub(add(p, mul(sub(q, p), t)), A), n)
+      lo = Math.min(lo, l)
+      hi = Math.max(hi, l)
+    }
+  }
+  return lo <= hi ? [lo, hi] : undefined
+}
+
+/** The smallest shift (+ left) that puts lane centres spanning [lo, hi] in one free gap between `blockers`, on `side`. */
+function shiftInto(blockers: Blocker[], lo: number, hi: number, side: 1 | -1 | 0): number | undefined {
+  const iv = blockers.map((b) => [b.lo, b.hi] as [number, number]).sort((a, b) => a[0] - b[0])
+  const gaps: [number, number][] = []
+  let at = -Infinity
+  for (const [a, z] of iv) {
+    if (a > at) gaps.push([at, a])
+    at = Math.max(at, z)
+  }
+  if (at < Infinity) gaps.push([at, Infinity])
+  let best: number | undefined
+  for (const [a, z] of gaps) {
+    if (z - a < hi - lo - 1e-9) continue
+    // The shift nearest 0 that lands the span in [a, z].
+    const sMin = a - lo
+    const sMax = z - hi
+    let sh = Math.min(Math.max(0, sMin), sMax)
+    if (side === 1 && sh < 0) sh = sMax >= 0 ? Math.max(0, sMin) : NaN
+    if (side === -1 && sh > 0) sh = sMin <= 0 ? Math.min(0, sMax) : NaN
+    if (Number.isNaN(sh) || Math.abs(sh) < 1e-9) continue
+    if (best === undefined || Math.abs(sh) < Math.abs(best)) best = sh
+  }
+  return best
+}
+
+/**
+ * Jog the guide sideways by `shift` between s0 and s1 along stretch k, with 45° jogs in and out. The jog may run
+ * on through vertices that don't turn (layer changes): those between the jogs move with it. Undefined when the
+ * jogs don't fit on that straight, or a vertex would sit on one, or a straight would come out under `minStraight`.
+ */
+function jog(path: GuidedPt[], k: number, s0: number, s1: number, shift: number, clear: number, minStraight: number): GuidedPt[] | undefined {
+  // The straight run through stretch k: neighbouring stretches heading the same way.
+  const u = dir(path[k]!, path[k + 1]!)
+  let i0 = k
+  let i1 = k + 1
+  while (i0 > 0 && dot(dir(path[i0 - 1]!, path[i0]!), u) > 1 - 1e-9) i0--
+  while (i1 < path.length - 1 && dot(dir(path[i1]!, path[i1 + 1]!), u) > 1 - 1e-9) i1++
+  const A = path[i0]!
+  const n = perpLeft(u)
+  const L = dist(A, path[i1]!)
+  const base = dot(sub(path[k]!, A), u)
+  const a = Math.abs(shift)
+  let start = base + s0 - clear - a
+  let end = base + s1 + clear
+  // A vertex that doesn't turn (a layer change: its via row needs straight on both sides) moves the jog past it.
+  const keep = minStraight + VIA_ROW_ROOM
+  for (const q of path.slice(i0 + 1, i1)) {
+    const s = dot(sub(q, A), u)
+    if (s > start - keep && s < start + a + keep && s < (start + end) / 2) start = s - keep - a
+    if (s > end - keep && s < end + a + keep && s >= (start + end) / 2) end = s + keep
+  }
+  if (start < minStraight || end + a > L - minStraight || end - start - a < minStraight) return undefined
+  const P = (s: number, l: number): GuidedPt => {
+    const q = add(add(A, mul(u, s)), mul(n, l))
+    return { x: q.x, y: q.y }
+  }
+  const inner = path.slice(i0 + 1, i1).map((q) => ({ q, s: dot(sub(q, A), u) }))
+  const out: GuidedPt[] = [...path.slice(0, i0 + 1)]
+  for (const { q } of inner.filter((v) => v.s < start - 1e-9)) out.push(q)
+  if (inner.some((v) => (v.s >= start - 1e-9 && v.s <= start + a + 1e-9) || (v.s >= end - 1e-9 && v.s <= end + a + 1e-9))) return undefined
+  out.push(P(start, 0), P(start + a, shift))
+  for (const { q } of inner.filter((v) => v.s > start + a && v.s < end)) out.push({ ...q, x: q.x + n.x * shift, y: q.y + n.y * shift })
+  out.push(P(end, shift), P(end + a, 0))
+  for (const { q } of inner.filter((v) => v.s > end + a + 1e-9)) out.push(q)
+  out.push(...path.slice(i1))
+  return out
+}
+
+/**
+ * Slide stretch k of the guide sideways by `shift` (when what's in the way is too near its ends for a jog): its
+ * ends move along the stretches either side, so every angle holds. An end of the guide moves straight across.
+ */
+function slide(path: GuidedPt[], k: number, shift: number, minStraight: number): GuidedPt[] | undefined {
+  const A = path[k]!
+  const B = path[k + 1]!
+  const u = dir(A, B)
+  const off = mul(perpLeft(u), shift)
+  const A2 = add(A, off)
+  const out = path.map((q) => ({ ...q }))
+  const meet = (i: number, j: number) => {
+    // Where the moved stretch's line meets stretch i→j's line.
+    const p = path[i]!
+    const d = dir(p, path[j]!)
+    const q = lineIntersection(A2, u, p, d)
+    return q ?? undefined
+  }
+  // The guide's ends stay where they are: its stubs fan in to them from the pads.
+  if (k === 0 || k + 2 >= path.length) return undefined
+  const a = meet(k - 1, k)
+  const b = meet(k + 2, k + 1)
+  if (!a || !b || dot(sub(b, a), u) < minStraight) return undefined
+  out[k] = { ...out[k]!, x: a.x, y: a.y }
+  out[k + 1] = { ...out[k + 1]!, x: b.x, y: b.y }
+  // A neighbouring stretch that would reverse means the slide eats it.
+  for (let i = 0; i + 1 < out.length; i++) if (dot(sub(out[i + 1]!, out[i]!), sub(path[i + 1]!, path[i]!)) <= 0) return undefined
+  return out
+}
+
+/**
+ * Move a part's guide round what's in its way until it fits: along the guide, the first cluster of blockers its
+ * lanes run into gets a jog (or, too near a vertex, a slide of that stretch) by the smallest shift that clears the
+ * cluster, on `side` when given (+1 left, -1 right). Clusters are handled one at a time, so the part comes back
+ * between them. Undefined when some cluster can't be cleared that way.
+ */
+function fitByJogs(
+  srj: SimpleRouteJsonInput,
+  cfg: BundleConfig,
+  index: number,
+  side: 1 | -1 | 0,
+  ownNets: string[],
+  /** Parts already planned either side (left, right): a shift may not take this part past them. */
+  between?: [{ path: GuidedPt[]; half: number }, { path: GuidedPt[]; half: number }],
+): BundleConfig | undefined {
   let cur = cfg
   const rb = resolveBundle(srj, cfg, index)
-  const halfWidth = ((rb.connections.length - 1) * rb.pitch + rb.width) / 2
+  const n = rb.connections.length
+  const lo = -((n - 1) * rb.pitch) / 2
+  const hi = -lo
+  const clear = JOG_CLEAR + (hi + rb.width / 2) * TAN_22_5
+  // Every straight a jog leaves keeps room to cut its corners (stage 1's default corner length) and a bit.
+  const minStraight = defaultCornerLength(hi, rb.width) + END_CLEAR
   for (let t = 0; t <= MAX_JOGS; t++) {
     const fit = checkFit(srj, cur, index)
     if (fit.skipped !== undefined) return t === 0 ? undefined : cur
-    const m = fit.misfits[0]
-    if (!m) return cur
-    if (t === MAX_JOGS || m.shift === undefined || Math.abs(m.shift) < 1e-9) return undefined
-    if (side !== 0 && Math.sign(m.shift) !== side) return undefined
-    const path = jog(cur.path!, m, m.shift, halfWidth)
-    if (!path) return undefined
-    cur = { ...cur, path }
+    if (!fit.misfits.length) return cur
+    if (t === MAX_JOGS) return undefined
+    const path = cur.path!
+    let next: GuidedPt[] | undefined
+    let found = false
+    for (let k = 0; k + 1 < path.length && !found; k++) {
+      const bl = stretchBlockers(srj, cur, index, path[k]!, path[k + 1]!, [layerOf(path, k, rb.layer)], ownNets)
+      const hits = bl.filter((b) => b.hi > lo + 1e-6 && b.lo < hi - 1e-6 && Number.isFinite(b.lo) && Number.isFinite(b.hi)).sort((a, b) => a.s0 - b.s0)
+      if (!hits.length) continue
+      found = true
+      // The first cluster: blockers whose jogs would overlap.
+      let s0 = hits[0]!.s0
+      let s1 = hits[0]!.s1
+      for (const b of hits.slice(1)) if (b.s0 < s1 + 2 * clear + 2 * minStraight + (hi - lo)) s1 = Math.max(s1, b.s1)
+      const near = bl.filter((b) => b.s1 > s0 - clear && b.s0 < s1 + clear)
+      if (between) {
+        // Keep the bus's pitch to the neighbours' outer lanes.
+        const [l, r] = between.map((q) => polylineAcross(q.path, path[k]!, path[k + 1]!, s0 - clear, s1 + clear))
+        if (l) near.push({ lo: l[0] - between[0].half - rb.pitch, hi: Infinity, s0, s1, label: "the part to the left" })
+        if (r) near.push({ lo: -Infinity, hi: r[1] + between[1].half + rb.pitch, s0, s1, label: "the part to the right" })
+      }
+      let sh = shiftInto(near, lo, hi, side)
+      if (sh === undefined) return undefined
+      // A jog's diagonal must outlast the corner cuts of the outer lanes on both its bends.
+      const minJog = (2 * (hi + rb.width / 2) * TAN_22_5 + MIN_SEGMENT) / Math.SQRT2
+      if (Math.abs(sh) < minJog) {
+        const big = Math.sign(sh) * minJog
+        if (near.every((b) => b.hi <= lo + big + 1e-9 || b.lo >= hi + big - 1e-9)) sh = big
+      }
+      next = jog(path, k, s0, s1, sh, clear, minStraight) ?? slide(path, k, sh, minStraight)
+    }
+    if (!next) return undefined
+    cur = { ...cur, path: next }
   }
   return undefined
 }
@@ -184,23 +327,35 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
   const plans: AroundPlan[] = []
   const all = (parts: (BundleConfig | undefined)[]) => (parts.every((p) => p !== undefined) ? (parts as BundleConfig[]) : undefined)
   if (why === "fit" && cfg.path) {
-    const whole = fitByJogs(srj, { ...cfg, lines: order }, index, 0)
+    const whole = fitByJogs(srj, { ...cfg, lines: order }, index, 0, order)
     if (whole) plans.push({ kind: "detour", parts: [whole], cost: costOf([whole]), why: reason })
+    // Forks: the lanes in 2 runs (left part goes left, right part right), or 3 (the middle one through the gap
+    // between two things in the way). Every split is tried; the cheapest wins.
     let fork: AroundPlan | undefined
-    for (let k = 1; k < N; k++) {
-      const [left, right] = partsOn(cfg, order, [k, N - k], rb.pitch)
-      const parts = all([fitByJogs(srj, left!, index, 1), fitByJogs(srj, right!, index, -1)])
-      if (!parts) continue
-      const cost = costOf(parts)
-      if (!fork || cost < fork.cost - 1e-6) fork = { kind: "fork", parts, cost, why: reason }
+    const tryFork = (sizes: number[]) => {
+      const sides: (1 | -1 | 0)[] = sizes.length === 2 ? [1, -1] : [1, 0, -1]
+      const parts = partsOn(cfg, order, sizes, rb.pitch)
+      // The outer parts first (each only moves outward); a middle part may not move past them.
+      const fitted: BundleConfig[] = []
+      for (const i of sizes.length === 2 ? [0, 1] : [0, 2, 1]) {
+        const half = (s: number) => ((s - 1) * rb.pitch) / 2
+        const between = i === 1 && sizes.length === 3 ? ([{ path: fitted[0]!.path!, half: half(sizes[0]!) }, { path: fitted[2]!.path!, half: half(sizes[2]!) }] as const) : undefined
+        const f = fitByJogs(srj, parts[i]!, index, sides[i]!, order, between as any)
+        if (!f) return
+        fitted[i] = f
+      }
+      const cost = costOf(fitted)
+      if (!fork || cost < fork.cost - 1e-6) fork = { kind: "fork", parts: fitted, cost, why: reason }
     }
+    for (let k = 1; k < N; k++) tryFork([k, N - k])
+    if (N >= 3 && N <= MAX_THREE_WAY) for (let k1 = 1; k1 < N - 1; k1++) for (let k2 = 1; k1 + k2 < N; k2++) tryFork([k1, k2, N - k1 - k2])
     if (fork) plans.push(fork)
     plans.sort((a, b) => a.cost - b.cost)
   }
   for (const k of [2, 3]) {
     if (N < k) continue
     const parts = partsOn(cfg, order, evenGroups(N, k), rb.pitch)
-    const fitted = cfg.autoPath ? parts : all(parts.map((p) => fitByJogs(srj, p, index, 0)))
+    const fitted = cfg.autoPath ? parts : all(parts.map((p) => fitByJogs(srj, p, index, 0, order)))
     if (fitted) plans.push({ kind: "split", parts: fitted, cost: cfg.autoPath ? Infinity : costOf(fitted), why: reason })
   }
   return plans

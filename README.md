@@ -326,12 +326,14 @@ The check is never stricter than routing itself (a fuzz test holds it to that): 
 
 Guides stay one simple line: when a bus doesn't fit its guide (a mounting hole in its path, say), the router plans the ways round and routes the cheapest that works, by planned copper (each part's lanes × its guide's length):
 
-- **detour**: the whole bus jogs sideways round it, with 45° jogs, where the fit check finds room;
-- **fork**: the lanes split in order, the first k on the guide's left and the rest on its right, each part jogging out only where it must, and join again past it. The parts run on the guide's offsets to their lanes' slots, so away from the obstacle they are one bus at its own pitch. Every split k is tried; the cheapest wins.
+- **detour**: the whole bus jogs sideways round it, with 45° jogs, by the smallest shift that clears it;
+- **fork**: the lanes split in order and join again past it: 2 parts (the left one goes left, the right one right), or 3 (the middle one through a gap between two things in the way, kept between its neighbours). The parts run on the guide's offsets to their lanes' slots, so away from the obstacle they are one bus at its own pitch. Every split is tried (3-way up to 24 lanes); the cheapest wins.
+
+Along the guide, each cluster of things in the way gets its own jog, so a part comes back between them when there is room. A jog runs on through a layer change (its via row moves with it, kept 2 mm clear of the jog) but not round a bend: what's in the way too near a bend slides that whole stretch sideways instead, its ends moving along the stretches either side so every angle holds. The guide's first and last stretches never slide (their stubs fan in from the pads). A jog shorter than the outer lanes' corner cuts need is made larger, where the room allows.
 
 When the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. If nothing routes, the bus's first refusal is the error.
 
-Each part is its own bundle in the report, labelled `<bus>/<part>`, with `around`: `kind`, `of`, `part`, `parts`, the `lines` it carries, the `path` it was routed on and `why`. It covers buses on a direct guide (drawn, or `path: "auto"`) without tree, taps, branches, `layers`, guard lanes, `farRow`, lane swaps or a fixed `order`. A part's skew is held to the bus's `maxLengthSkew` within the part only. `around: false` refuses as drawn. CROSS-HOLE (examples/cross.tsx) forks both buses of CROSS-2L round an M3 hole where they meet; CROSS-HOLE-EDGE jogs one bus round a hole at its edge.
+Each part is its own bundle in the report, labelled `<bus>/<part>`, with `around`: `kind`, `of`, `part`, `parts`, the `lines` it carries, the `path` it was routed on and `why`. It covers buses on a direct guide (drawn, or `path: "auto"`) without tree, taps, branches, `layers`, guard lanes, `farRow`, lane swaps or a fixed `order`. A part's skew is held to the bus's `maxLengthSkew` within the part only. `around: false` refuses as drawn. In examples/cross.tsx, CROSS-HOLE forks both buses of CROSS-2L round an M3 hole where they meet, CROSS-HOLE-EDGE takes one bus round a hole at its edge, CROSS-HOLES forks each bus round holes at different points, and CROSS-HOLE-PAIR forks bus H three ways round two holes across it.
 
 ## Splitting a bus across two layers
 

@@ -45,11 +45,13 @@ export const crossBundles: BundleConfig[] = [
 ]
 
 const crossBoard =
-  (o: { h?: boolean; v?: boolean; hole?: [number, number] } = {}) =>
+  (o: { h?: boolean; v?: boolean; holes?: [number, number, number?][] } = {}) =>
   (phase: ReactElement) => (
     <board width="120mm" height="120mm" layers={2}>
       {phase}
-      {o.hole && <hole key="m3" diameter="3.2mm" pcbX={o.hole[0]} pcbY={o.hole[1]} />}
+      {(o.holes ?? []).map(([x, y, d], i) => (
+        <hole key={`hole${i}`} diameter={`${d ?? 3.2}mm`} pcbX={x} pcbY={y} />
+      ))}
       {o.h !== false && [
         <PadRow key="j1" name="J1" n={CROSS_LINES} x={-HEADER_AT} y={0} />,
         <PadRow key="j2" name="J2" n={CROSS_LINES} x={HEADER_AT} y={0} />,
@@ -101,11 +103,27 @@ export const crossHoleFixture: Fixture = {
   id: "CROSS-HOLE",
   title: "CROSS-2L with a mounting hole where the buses meet: each bus forks round it",
   bundles: crossBundles,
-  board: crossBoard({ hole: [0, 0] }),
+  board: crossBoard({ holes: [[0, 0]] }),
 }
 export const crossHoleEdgeFixture: Fixture = {
   id: "CROSS-HOLE-EDGE",
   title: "CROSS-2L with a mounting hole at the edge of one bus: that bus jogs round it",
   bundles: crossBundles,
-  board: crossBoard({ hole: [-22, -5] }),
+  board: crossBoard({ holes: [[-22, -5]] }),
+}
+
+/** Holes on both buses at different points and one where they meet: each bus forks round its own. */
+export const crossHolesFixture: Fixture = {
+  id: "CROSS-HOLES",
+  title: "CROSS-2L with holes on each bus at different points and one where they meet",
+  bundles: crossBundles,
+  board: crossBoard({ holes: [[-24, 0], [0, 24], [0, 0]] }),
+}
+
+/** Two holes 6 mm apart across bus H: a three-way fork, the middle lanes through the gap between them. */
+export const crossHolePairFixture: Fixture = {
+  id: "CROSS-HOLE-PAIR",
+  title: "CROSS-2L with two holes across bus H: a three-way fork",
+  bundles: crossBundles,
+  board: crossBoard({ holes: [[-15, 3], [-15, -3]] }),
 }

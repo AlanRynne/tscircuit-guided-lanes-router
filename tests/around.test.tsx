@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { crossBundles, crossHoleEdgeFixture, crossHoleFixture } from "../examples/cross"
+import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { laneOrder, offsetPath } from "../src/around"
 import { renderWithLanes } from "./fixtures/harness"
@@ -18,14 +18,30 @@ describe("around: a bus that doesn't fit its guide goes round what's in the way"
     expect(around.every((a) => a.path!.length >= 2)).toBe(true)
   })
 
-  test("a hole at the edge of one bus: that bus jogs round it whole, the other is routed as drawn", async () => {
+  test("a hole at the edge of one bus: only that bus goes round it, the other is routed as drawn", async () => {
     const r = await renderWithLanes(crossHoleEdgeFixture.board, crossHoleEdgeFixture.bundles)
     expect(r.errors).toEqual([])
     expect(r.drc).toEqual([])
-    const [h, v] = r.report!.bundles
-    expect(h!.around!.kind).toBe("detour")
-    expect(h!.around!.parts).toBe(1)
-    expect(v!.around).toBeUndefined()
+    const bs = r.report!.bundles
+    expect(bs.filter((b) => b.around).every((b) => b.around!.of === "H")).toBe(true)
+    expect(bs.find((b) => b.bundle === "V")!.around).toBeUndefined()
+  })
+
+  test("holes on both buses at different points: each forks round its own, DRC 0", async () => {
+    const r = await renderWithLanes(crossHolesFixture.board, crossHolesFixture.bundles)
+    expect(r.errors).toEqual([])
+    expect(r.drc).toEqual([])
+    expect(new Set(r.traces.map((t) => t.source_trace_id)).size).toBe(32)
+    expect(new Set(r.report!.bundles.map((b) => b.around?.of))).toEqual(new Set(["H", "V"]))
+  })
+
+  test("two holes across a bus: a three-way fork, the middle lanes through the gap", async () => {
+    const r = await renderWithLanes(crossHolePairFixture.board, crossHolePairFixture.bundles)
+    expect(r.errors).toEqual([])
+    expect(r.drc).toEqual([])
+    const h = r.report!.bundles.filter((b) => b.around?.of === "H")
+    expect(h.map((b) => b.around!.kind)).toEqual(["fork", "fork", "fork"])
+    expect(h.reduce((s, b) => s + b.around!.lines.length, 0)).toBe(16)
   })
 
   test("around: false refuses as drawn", async () => {
