@@ -1,4 +1,4 @@
-import { staggerAutoFixture, staggerSquareFixture } from "./stagger"
+import { stagger45Fixture, staggerAutoFixture, staggerSquareFixture } from "./stagger"
 import { phase4Fixtures } from "./phase4"
 import { directAutoFixture, directAutoSuggestedFixture, directFixture, directSketchFixture, directTreeFixture, directTreeSwapFixture } from "./direct"
 import { matrixAutoFixture, matrixFixture, matrixGapFixture, matrixSketchFixture, matrixTopRightFixture } from "./matrix"
@@ -486,7 +486,7 @@ integrationFixtures.push(
     board: busBoard({ n: 8, y0: -6, y1: 6, map: (k) => 9 - k, maxLengthSkew: "1mm" }),
   },
 )
-integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directTreeSwapFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, staggerSquareFixture)
+integrationFixtures.push(matrixFixture, matrixTopRightFixture, matrixGapFixture, directFixture, directTreeFixture, directTreeSwapFixture, directAutoFixture, directAutoSuggestedFixture, directSketchFixture, matrixSketchFixture, matrixAutoFixture, staggerAutoFixture, stagger45Fixture, staggerSquareFixture)
 
 integrationFixtures.push(...fanoutFixtures)
 

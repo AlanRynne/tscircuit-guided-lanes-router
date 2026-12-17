@@ -37,7 +37,8 @@ describe("suggestGuides", () => {
   })
 
   test("a snap of 0 keeps the search tree's own coordinates (still routed by the guides planner)", () => {
-    const raw = suggestGuides(renderBoard(spec), cfg, 0, { snap: 0 })
+    // The grid search's own tree (the comb, tried first, draws its branches on round coordinates already).
+    const raw = suggestGuides(renderBoard(spec), { ...cfg, tree: { comb: false } }, 0, { snap: 0 })
     expect(raw.tidy).toBe("merged")
     expect(raw.branches[0]![0]!.y).toBeCloseTo(-17.3, 6)
     expect(() => planBundle(renderBoard(spec), guides(raw))).not.toThrow()
@@ -50,9 +51,10 @@ describe("suggestGuides", () => {
 
 describe("stage 1's refusals are data, not only text (what suggestGuides' nudge reads)", () => {
   const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+  // slide: false, so these stay refusals (the default slides the trunk off such pads: tests/slide.test.ts).
   const plan = (s: Spec) => {
     try {
-      planBundle(renderBoard(s), { bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "guides" } })
+      planBundle(renderBoard(s), { bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "guides" }, slide: false })
     } catch (e) {
       return e as GuidedLanesError
     }

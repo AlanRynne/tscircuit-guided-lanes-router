@@ -135,7 +135,7 @@ export interface BundleImpedance {
 /* ------------------------------------------------------------------ */
 
 export const fmt = (p: Pt) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`
-export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1">): never => {
+export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1" | "guideEdit" | "lengthen" | "roundPad">): never => {
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 
@@ -146,6 +146,16 @@ export const padHalfExtent = (pad: Pad, e: Pt) => {
   if (pad.shape.circle) return Math.min(pad.shape.width, pad.shape.height) / 2
   const l = rotate(e, -(pad.shape.rotation ?? 0))
   return (Math.abs(l.x) * pad.shape.width) / 2 + (Math.abs(l.y) * pad.shape.height) / 2
+}
+
+/** How far a ray from the pad's centre along unit e runs inside the pad (the support extent overstates it off-axis). */
+export const padRayExit = (pad: Pad, e: Pt) => {
+  if (!pad.shape) return 0
+  if (pad.shape.circle) return Math.min(pad.shape.width, pad.shape.height) / 2
+  const l = rotate(e, -(pad.shape.rotation ?? 0))
+  const tx = Math.abs(l.x) > 1e-12 ? pad.shape.width / 2 / Math.abs(l.x) : Infinity
+  const ty = Math.abs(l.y) > 1e-12 ? pad.shape.height / 2 / Math.abs(l.y) : Infinity
+  return Math.min(tx, ty)
 }
 
 export const centroid = (pts: Pt[]): Pt => ({
@@ -233,6 +243,7 @@ function validateConfig(cfg: BundleConfig, b: { label: string }) {
   if (typeof t !== "object" || t === null) return bad('tree must be "auto" or an options object')
   if (t.planner !== undefined && t.planner !== "search" && t.planner !== "guides") bad(`tree.planner must be "search" or "guides", got ${JSON.stringify(t.planner)}`)
   if (t.mergeNets !== undefined && typeof t.mergeNets !== "boolean") bad(`tree.mergeNets must be true or false, got ${JSON.stringify(t.mergeNets)}`)
+  if (t.comb !== undefined && typeof t.comb !== "boolean") bad(`tree.comb must be true or false, got ${JSON.stringify(t.comb)}`)
   if (t.mergeNets && (t.planner === "search" || cfg.vias === "auto")) bad('tree.mergeNets joins a net\'s other pads with the guides planner only (not planner: "search" or vias: "auto")')
   if (t.pins !== undefined && t.pins !== "fixed" && t.pins !== "free") bad(`tree.pins must be "fixed" or "free", got ${JSON.stringify(t.pins)}`)
   length(t.gridStep, "tree.gridStep", "positive")

@@ -1,3 +1,4 @@
+import { combPlans } from "./comb"
 import { count } from "./perf"
 import { joinNet, type JoinGoal, type JoinWorld } from "./joins"
 import {
@@ -14,6 +15,7 @@ import {
   len,
   lineIntersection,
   pointSegDist,
+  cross,
   mul,
   perpLeft,
   pointInShape,
@@ -33,10 +35,12 @@ import {
 } from "./geometry"
 import { GuidedLanesError, type GuidedLanesErrorCode } from "./errors"
 import { SNAP_TRIES, shiftEnd, shortJogs, snapCandidates } from "./snap"
+import { movesOf } from "./local-fix"
 import { parseLength } from "./units"
 import { LayerIndex, obstacleIndex, segBox, traceIndex, type Box, type TraceSeg } from "./spatial"
 import { edgeClearance, outlineBox } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
+import { SLIDE_DEPTH, SLIDE_TRIES, slideable, slideTrunk, type SlidePad } from "./slide"
 import { along, laneLayers, locateTap, nodeOrders, splitChains, treeParents } from "./order"
 import { defaultViaRow, type ViaRowFn } from "./split"
 import { diagnoseNoRoute } from "./diagnose"
@@ -92,6 +96,7 @@ import {
   netMatcher,
   obstacleShape,
   padHalfExtent,
+  padRayExit,
   padsOf,
   pinLabel,
   resolveBundle,
@@ -157,10 +162,12 @@ interface Stub {
  * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
  */
 export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false, crowd?: Crowd): Pt {
-  const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
   // A point that states its own exit (a two-row escape via, src/dualrow.ts) leaves that way.
   let e: Pt | undefined = (pad.point as { exitDirection?: Pt }).exitDirection
   const s = pad.shape
+  // A round pad that states no exit (a BGA ball) has no way out that sub-buses could find: the fixes say so.
+  const roundPad = !e && !!s?.circle
+  const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label, roundPad ? { roundPad } : undefined)
   if (!e && s && !s.circle) {
     const long = Math.max(s.width, s.height)
     const short = Math.min(s.width, s.height)
@@ -386,13 +393,14 @@ interface PlanRequest {
 }
 
 /** Run one planner and log it: what was tried, and how it ended (a refusal's code, then rethrown). */
-function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" | "guides"; maxUncoupled?: number }, run: () => TreePlan): TreePlan {
+function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" | "guides" | "comb"; maxUncoupled?: number }, run: () => TreePlan): TreePlan {
   const pins = typeof cfg.tree === "object" ? cfg.tree.pins : undefined
   const a: PlanAttempt = { planner: what.planner, ...(pins === "free" ? { pins } : {}), ...(req.swaps ? { swaps: req.swaps } : {}), ...(what.maxUncoupled !== undefined ? { maxUncoupled: what.maxUncoupled } : {}), result: "ok" }
   try {
     const plan = run()
     req.attempts.push(a)
-    return plan
+    // The search leaves runs of collinear guide points: merge them (the same lines, simpler guides).
+    return what.planner === "search" ? tidyPlan(plan) : plan
   } catch (e) {
     if (e instanceof GuidedLanesError) req.attempts.push({ ...a, result: e.code })
     throw e
@@ -421,12 +429,94 @@ function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, 
   }
 }
 
+/** Combs whose trunk left the drawn line (src/comb.ts): the search gets a say against them. */
+const movedCombs = new WeakSet<TreePlan>()
+/** The search's tree replaces a moved comb only when its estimated copper is below this share of the comb's. */
+const SEARCH_OVER_MOVED_COMB = 0.9
+
+/**
+ * Copper a tree asks for, estimated alike for every planner: each line square from its pad to its tap, then
+ * along its branch (and the branch it joins) and the trunk to the bundle's end.
+ */
+export function treeWire(plan: TreePlan, rb: ResolvedBundle): number {
+  const lines: Pt[][] = [plan.path, ...plan.branches]
+  const toEnd = (p: Pt, skip: Set<number>, depth: number): number => {
+    let best = { d: Infinity, li: 0, k: 0 }
+    lines.forEach((L, li) => {
+      if (skip.has(li)) return
+      for (let k = 0; k + 1 < L.length; k++) {
+        const d = pointSegDist(p, L[k]!, L[k + 1]!)
+        if (d < best.d - 1e-9) best = { d, li, k }
+      }
+    })
+    if (best.d === Infinity) return 0
+    const L = lines[best.li]!
+    let len = dist(p, L[best.k + 1]!)
+    for (let k = best.k + 1; k + 1 < L.length; k++) len += dist(L[k]!, L[k + 1]!)
+    if (best.li === 0 || depth > 8) return len
+    return len + toEnd(L[L.length - 1]!, new Set([...skip, best.li]), depth + 1)
+  }
+  const end = plan.path[plan.path.length - 1]!
+  let total = 0
+  for (const conn of rb.connections) {
+    const tap = plan.tapPoints[conn.name]
+    if (!tap) continue
+    const pad = conn.pointsToConnect.reduce((m, q) => (dist(q, end) > dist(m, end) ? q : m))
+    total += Math.abs(pad.x - tap.x) + Math.abs(pad.y - tap.y) + toEnd(tap, new Set(), 0)
+  }
+  return total
+}
+
+/** The same tree with repeated and collinear guide points merged: the search leaves runs of them. */
+function tidyPlan(plan: TreePlan): TreePlan {
+  const tidy = <P extends Pt>(L: P[]): P[] => {
+    const out: P[] = []
+    for (const q of L) {
+      const last = out[out.length - 1]
+      if (last && dist(q, last) < 1e-6 && (q as GuidedPt).layer === (last as GuidedPt).layer) continue
+      const prev = out[out.length - 2]
+      if (prev && last && (q as GuidedPt).layer === (last as GuidedPt).layer && Math.abs(cross(sub(last, prev), sub(q, last))) < 1e-6 && dot(sub(last, prev), sub(q, last)) > 0) out.pop()
+      out.push(q)
+    }
+    return out
+  }
+  // Layered guides keep every vertex: a layer change, or a via row's place, is a vertex.
+  if ([plan.path, ...plan.branches].some((L) => L.some((q) => (q as GuidedPt).layer !== undefined))) return plan
+  return { ...plan, path: tidy(plan.path), branches: plan.branches.map(tidy) }
+}
+
 function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, req: PlanRequest): TreePlan {
   const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
   const swapPlan = req.swaps === "checked"
+  // The comb (a clean hand-style tree, src/comb.ts) comes before any grid search, unless asked off.
+  const combOK = cfg.vias !== "auto" && !(typeof cfg.tree === "object" && (cfg.tree.comb === false || cfg.tree.mergeNets || cfg.tree.layers))
+  const viaComb = <T,>(search: () => T): T | TreePlan => {
+    if (!combOK) return search()
+    let plan: TreePlan
+    try {
+      plan = attempt(req, cfg, { planner: "comb" }, () => planForWith(ctx, cfg, rb, entry, index, "comb", swapPlan))
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return search()
+    }
+    // A comb that had to move the trunk off the drawn line lengthens every lane. The search may find a tree
+    // that keeps the trunk through the pad groups: take it, tidied, when it is clearly shorter.
+    // Only with free pins: fitting the search's tree to fixed pins costs seconds (STAGGER-AUTO: 17 s), and pins
+    // wired for the comb's tree rarely suit the search's anyway.
+    const free = typeof cfg.tree === "object" && cfg.tree.pins === "free"
+    if (!movedCombs.has(plan) || !free) return plan
+    let other: TreePlan
+    try {
+      other = search() as TreePlan
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return plan
+    }
+    return treeWire(other, rb) < SEARCH_OVER_MOVED_COMB * treeWire(plan, rb) ? other : plan
+  }
   if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
     const planner = explicit ?? "search"
-    return attempt(req, cfg, { planner }, () => planForWith(ctx, cfg, rb, entry, index, planner, swapPlan))
+    return viaComb(() => attempt(req, cfg, { planner }, () => planForWith(ctx, cfg, rb, entry, index, planner, swapPlan))) as TreePlan
   }
   const guides = (c: BundleConfig, r: ResolvedBundle): TreePlan =>
     attempt(req, c, { planner: "guides", maxUncoupled: r.maxUncoupled }, () => ({ ...planForWith(ctx, c, r, entry, index, "guides", swapPlan), maxUncoupledUsed: r.maxUncoupled }))
@@ -446,7 +536,7 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
           }
     // Same-net joins are the guides planner's: a power net never falls back to a search tree that would drop them.
     if (explicit || (typeof cfg.tree === "object" && cfg.tree.mergeNets)) throw e
-    return attempt(req, cfg, { planner: "search" }, () => planForWith(ctx, cfg, rb, entry, index, "search", swapPlan))
+    return viaComb(() => attempt(req, cfg, { planner: "search" }, () => planForWith(ctx, cfg, rb, entry, index, "search", swapPlan))) as TreePlan
   }
 }
 
@@ -469,8 +559,11 @@ function detourMemo(srj: SimpleRouteJsonInput, key: string, solve: () => number 
 /** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
 let diagnosing = false
 
-function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides", swapPlan = false): TreePlan {
+function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, asked: "search" | "guides" | "comb", swapPlan = false): TreePlan {
   const { srj } = ctx
+  // The comb is the guides planner on the drawn guides plus branches drawn for the pad groups (src/comb.ts).
+  const comb = asked === "comb"
+  const planner = comb ? "guides" : asked
   if (entry !== "taps") fail("CONFIG_INVALID", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
     fail("CONFIG_INVALID", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
@@ -639,10 +732,11 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message, error: err }
       }
     }
+    const planOn = (guides: GuidedPt[][]): TreePlan => {
     let result: TreePlan
     for (;;) {
       try {
-        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, tapClosed, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
+        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, tapClosed, endOnTrunk: cfg.slide !== false && !planLayers, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
         break
       } catch (err) {
         // A merged net whose tap pad no straight can take: tap at its next pad.
@@ -676,6 +770,41 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     const joins = accepted ? joinExtras(ctx, rb, accepted.copper, merged, w, lmin) : {}
     const planned: StagePlan = { ...result, joins: Object.keys(joins).length ? joins : undefined, netPoints: points }
     return planned
+    }
+    if (!comb) return planOn(guides)
+    // The comb: branches for the pad groups the trunk can't reach, each candidate set checked by the
+    // guides planner and stage 1; the first that routes is the tree.
+    if (straightLayers || merged.size) fail("TREE_NO_ROUTE", rb, "the comb plans single-layer trees of single-pad lines only")
+    const sets = combPlans({
+      trunk: guide,
+      // Drawn branches end on the drawn trunk: keep it where they are.
+      fixedTrunk: (cfg.branches?.length ?? 0) > 0,
+      starts,
+      shapes: obstacles.map(obstacleShape),
+      width: w,
+      pitch: p,
+      clearance: rb.clearance,
+      maxUncoupled: rb.maxUncoupled,
+      lmin,
+      jog,
+      cornerFor,
+    })
+    if (!sets.length) fail("TREE_NO_ROUTE", rb, "no comb fits: every pad group's branch is blocked or out of reach")
+    let last: unknown
+    for (const set of sets)
+      try {
+        const plan = planOn([set.trunk, ...guides.slice(1), ...set.branches])
+        // Fixed pins: a comb whose order isn't the pins' would only fail at routing; the search fits trees to pins.
+        if (opts.pins !== "free" && plan.order.join("|") !== slots.join("|"))
+          fail("LANE_ORDER_MISMATCH", rb, `the comb delivers the lanes as ${plan.order.join(", ")}, the end pads are wired ${slots.join(", ")}`)
+        if (set.trunk !== guide) movedCombs.add(plan)
+        return plan
+      } catch (e) {
+        // The comb is only a first try: any refusal hands over to the next candidate, then the search.
+        if (!(e instanceof GuidedLanesError)) throw e
+        last = e
+      }
+    throw last
   }
   try {
     const problem: Parameters<typeof planTree>[0] = {
@@ -861,6 +990,11 @@ function guidesPlan(
     tapClosed?: (node: number, i: number) => boolean
     /** A tap onto a straight on another layer than its pad's: what its via costs, in mm. */
     viaCost?: number
+    /**
+     * Pads too close to the trunk for a square exit may still tap it: stage 1 slides the trunk so their lane
+     * runs through the pad (an end-on join, see slide.ts). Off with `slide: false`.
+     */
+    endOnTrunk?: boolean
   },
   validate?: (plan: TreePlan) => { names: string[]; message: string; error?: GuidedLanesError } | undefined,
   fixed: { key: string; a: Pt; b: Pt }[] = [],
@@ -946,7 +1080,8 @@ function guidesPlan(
         const cost = Math.abs(lat) + Math.abs(a) + (a ? bendCost : 0) + via + skewCost(node, F, Math.abs(lat) + Math.abs(a))
         if (t < lo || t > hi || (best && cost >= best.cost) || banned.has(spotOf(s.key, node, i, t))) continue
         if (!a) {
-          if (Math.abs(lat) < s.half(e) + band || !clearOf(s, s.pos, F, st)) continue
+          const close = Math.abs(lat) < s.half(e) + band
+          if ((close && !(k.endOnTrunk && node === 0 && Math.abs(lat) > 1e-6)) || !clearOf(s, s.pos, F, st)) continue
           best = { node, i, F, lat, cost }
           continue
         }
@@ -1139,7 +1274,7 @@ export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: StagePlan,
   const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
   const inner = routeBundle({ ...ctx, srj: withTaps(srj, plan.netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak(stageConfig({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}) }, plan)), index)
   const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed, ...(plan.attempts ? { attempts: plan.attempts } : {}) } } }
+  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: tidyPlan(plan).path, branches: tidyPlan(plan).branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed, ...(plan.attempts ? { attempts: plan.attempts } : {}) } } }
 }
 
 /**
@@ -1186,8 +1321,47 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   } catch (err) {
     const snapped = snapAndRetry(ctx, cfg, index, err)
     if (snapped) return snapped
+    const slid = slideAndRetry(ctx, cfg, index, err)
+    if (slid) return slid
     throw err
   }
+}
+
+/**
+ * A tap tree's lanes refused beside pads that sit inside the band: slide the trunk off them and route again
+ * (see slide.ts), a few times at most, each time from the last try's refusals. The report says by how much (`slid`).
+ */
+function slideAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
+  if (!(first instanceof GuidedLanesError) || !slideable(first)) return undefined
+  if (cfg.tree || cfg.entry !== "taps" || !cfg.path || cfg.path.length < 2 || cfg.slide === false) return undefined
+  const rb = resolveBundle(ctx.srj, cfg, index)
+  const pads = new Map<string, SlidePad>()
+  for (const o of ctx.srj.obstacles) {
+    const port = o.circuitJsonMetadata?.pcb_port_id
+    if (port !== undefined && o.type === "rect" && o.layers.includes(rb.layer)) pads.set(String(port), { center: o.center, width: o.width, height: o.height })
+  }
+  // Breadth-first over slides, smallest first at each depth (each try is one more route of the bundle).
+  type At = { path: GuidedPt[]; branches?: GuidedPt[][]; tapPoints?: Record<string, Pt> }
+  let queue: { at: At; err: GuidedLanesError; by: number }[] = [{ at: { path: cfg.path, branches: cfg.branches, tapPoints: cfg.tapPoints }, err: first, by: 0 }]
+  let tries = 0
+  for (let depth = 0; depth < SLIDE_DEPTH && queue.length; depth++) {
+    const next: typeof queue = []
+    for (const { at, err, by } of queue)
+      for (const moved of slideTrunk(err, { ...at, width: rb.width, clearance: rb.clearance, lmin: minSegmentLength(rb.width), pad: (p) => pads.get(p) })) {
+        if (tries++ >= SLIDE_TRIES) return undefined
+        const to: At = { path: moved.path, branches: moved.branches, tapPoints: moved.tapPoints }
+        try {
+          const r = routeBundleOnce(ctx, { ...cfg, ...to }, index)
+          r.report.slid = { by: Math.round((by + moved.by) * 1e4) / 1e4, why: first.message, path: to.path, ...(to.branches?.length ? { branches: to.branches } : {}) }
+          return r
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+          if (slideable(e)) next.push({ at: to, err: e, by: by + moved.by })
+        }
+      }
+    queue = next
+  }
+  return undefined
 }
 
 function snapAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
@@ -1219,6 +1393,13 @@ function snapAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first
           return r
         } catch (e) {
           if (e instanceof GuidedLanesError && e.code === "SEGMENT_TOO_SHORT" && e.segment) next.push({ path: moved, err: e, shifts: s })
+          // The jog is gone but the guide fails on something else: keep the first such shift as a local fix
+          // (src/local-fix.ts). It moves the loop on to the next refusal instead of the same short jog again.
+          else if (e instanceof GuidedLanesError && !first.snapTried)
+            first.snapTried = {
+              why: `shift the guide's ${s[0] && s[1] ? "ends" : s[0] ? "start" : "end"} sideways (${[s[0] && `start ${+s[0].toFixed(4)} mm`, s[1] && `end ${+s[1].toFixed(4)} mm`].filter(Boolean).join(", ")}, + is left looking along the guide) onto the pads, which clears the short jog; routed that way it then fails ${e.code}${e.at ? ` at ${e.at}` : ""}`,
+              moves: movesOf(path0, moved),
+            }
         }
       }
     }
@@ -1905,16 +2086,29 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
       const jog = taper?.nodes.has(tap.node) ? lmin : Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       const dLat = Math.abs(qLat)
-      if (qLat * Math.sign(tap.lat) <= 0) fail("SEGMENT_TOO_SHORT", rb, `the tap sits on the wrong side of its lane`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+      // End-on join: the lane's line runs through the pad (a slid trunk's outer lane, level with a key beside
+      // it), so the lane starts in the pad, on its own line, and leaves it straight along the lane.
+      const halfAcross = padHalfExtent(lane.start, n)
+      const endOn = !tap.vias.length && !tap.approach.length && !tap.autoVia && dLat <= halfAcross - w / 2 - 1e-9 && halfAcross < padHalfExtent(lane.start, u) + 1e-9
+      if (!endOn && qLat * Math.sign(tap.lat) <= 0)
+        fail("SEGMENT_TOO_SHORT", rb, `the tap sits on the wrong side of its lane`, at, {
+          refusal: { kind: "short-tap", pad: lane.start.label, ...(tap.node === 0 && !tap.vias.length && !tap.approach.length ? { inside: { at: tap.T, by: qLat } } : {}) },
+        })
       let st: Stub
-      if (dLat >= half + lmin + jog - 1e-9) st = buildStub(tap.T, e, S, u, dLat - jog, rb, at)
+      if (endOn) {
+        const Q = add(tap.T, mul(n, -qLat))
+        const J = add(Q, mul(u, padHalfExtent(lane.start, u) + lmin))
+        st = { pts: [Q, J], j: dot(sub(J, S), u) }
+      } else if (dLat >= half + lmin + jog - 1e-9) st = buildStub(tap.T, e, S, u, dLat - jog, rb, at)
       else {
         // Too close for a square exit and a jog (a big through-hole pad beside its lane): leave the pad at
         // 45° straight onto the lane, when what sticks out of the pad (or the tap's via) is still a segment.
         const g = norm(add(u, e))
-        const halfDiag = tap.vias.length ? tap.viaD / 2 : padHalfExtent(lane.start, g)
+        const halfDiag = tap.vias.length ? tap.viaD / 2 : padRayExit(lane.start, g)
         if (tap.approach.length || dLat * Math.SQRT2 < halfDiag + lmin - 1e-9)
-          fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${dLat.toFixed(2)} mm from its lane, too close for a square exit and a 45° jog, or a 45° exit`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+          fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${dLat.toFixed(2)} mm from its lane, too close for a square exit and a 45° jog, or a 45° exit`, at, {
+            refusal: { kind: "short-tap", pad: lane.start.label, ...(tap.node === 0 && !tap.vias.length && !tap.approach.length ? { inside: { at: tap.T, by: qLat } } : {}) },
+          })
         const J = add(tap.T, mul(g, dLat * Math.SQRT2))
         st = { pts: [tap.T, J], j: dot(sub(J, S), u) }
       }
@@ -1948,8 +2142,18 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
     const lastLen = dist(core[core.length - 2]!, core[core.length - 1]!)
     const single = core.length === 2
     const room = single ? firstLen - sStub.j - eStub.j : Math.min(firstLen - sStub.j, lastLen - eStub.j)
-    if (room < lmin - 1e-9)
-      fail("SEGMENT_TOO_SHORT", rb, `the stubs join the lane ${single ? "with" : "past its first bend, leaving"} ${room.toFixed(3)} mm of straight; move the path ends towards the pads`, `lane ${name}`)
+    if (room < lmin - 1e-9) {
+      if (single) fail("SEGMENT_TOO_SHORT", rb, `the stubs join the lane with ${room.toFixed(3)} mm of straight; move the path ends towards the pads`, `lane ${name}`)
+      // Name the end whose straight is short, and how much longer it must be (src/local-fix.ts lengthens it).
+      const end: 0 | 1 = firstLen - sStub.j <= lastLen - eStub.j ? 0 : 1
+      fail(
+        "SEGMENT_TOO_SHORT",
+        rb,
+        `the stubs join the lane past the path's ${end === 0 ? "first" : "last"} bend, leaving ${room.toFixed(3)} mm of straight (needs ${lmin.toFixed(3)} mm); lengthen the path's ${end === 0 ? "first" : "last"} straight, or move that end towards the pads`,
+        `lane ${name}, ${end === 0 ? "start" : "far"} end`,
+        { lengthen: { end, by: Math.ceil((lmin - room) * 100 - 1e-6) / 100 + 0.01 } },
+      )
+    }
     core[0] = sStub.pts[sStub.pts.length - 1]!
     core[core.length - 1] = eStub.pts[eStub.pts.length - 1]!
     return { lane, name, core, sStub, eStub, tap: undefined as Tap | undefined }
@@ -3344,7 +3548,7 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
               bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
               `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
               where(c),
-              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b] } } : undefined,
+              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b], padAt: o.center, short: need - d } } : undefined,
             ),
         })
       }

@@ -252,6 +252,10 @@
           "$ref": "#/definitions/SavedMiss",
           "description": "Internal: why the bus's saved routes weren't replayed."
         },
+        "slide": {
+          "description": "Taps only: when lanes on the trunk are refused beside pads that sit inside the band (keys just off a trunk drawn through their columns), slide the trunk sideways as little as clears them, back onto the drawn line by one 45° jog past the last of them, and route again. The report's `slid` says by how much; the returned guide is the moved one. Default on; `false` refuses instead.",
+          "type": "boolean"
+        },
         "snap": {
           "description": "Direct entry on a drawn guide: when the only refusal is a jog under the minimum segment (the guide's end a hair off its pads, or a lane pitch a little off the pad pitch), shift that end's last straight sideways by the jog and route again (a few tries at most). The report's `snapped` says how far each end moved. Default on; `false` refuses instead.",
           "type": "boolean"
@@ -1149,6 +1153,10 @@
         "branchRounds": {
           "description": "Search planner: branch rip-up rounds. Each takes out every line of one branch (with the branches on it) and reroutes them together, farthest first, and keeps the result only if the tree is cheaper: that moves a shared climb as a whole, which rerouting one line at a time can't. Default 0: it costs about three times the planning time and, on the boards measured so far, the extra starting orders (`thorough`) found trees as cheap.",
           "type": "number"
+        },
+        "comb": {
+          "description": "Before searching a grid, try the comb: the drawn path as the trunk and one straight branch per group of pads it can't reach, square to the trunk and beside the group, the way a tree is drawn by hand. The first comb stage 1 accepts is the tree; otherwise the search runs as before. Not with `vias: \"auto\"`, `layers` or `mergeNets`. Default true; false for the grid search alone.",
+          "type": "boolean"
         },
         "gridStep": {
           "$ref": "#/definitions/Length",

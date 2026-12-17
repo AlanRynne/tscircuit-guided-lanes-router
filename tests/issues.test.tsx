@@ -2,7 +2,8 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { fixesFor, issueTag } from "../src/issues"
+import { fixesFor, issueTag, shiftStraight } from "../src/issues"
+import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
 import { renderWithLanes } from "./fixtures/harness"
 
@@ -92,20 +93,61 @@ describe("issues: each with its fixes", () => {
     expect(d.options[2]!.guide).toEqual({ ...guide, entry: "fanout" })
   })
 
+  test("AMBIGUOUS_PAD_EXIT on a planned guide offers no fanout-entry guide: the planner plans direct entries only", () => {
+    const guide = { bus: "BUS", path: "auto" as const }
+    const fixes = fixesFor(new GuidedLanesError("AMBIGUOUS_PAD_EXIT", "BUS", "pad J1.pin1 faces two ways"), guide as any)
+    const d = fixes.find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    expect(d.options[2]!.label).toBe("Start from given points")
+    expect(d.options[2]!.guide).toBeUndefined()
+  })
+
+  test("AMBIGUOUS_PAD_EXIT at a BGA ball asks for a breakout first, and offers no sub-buses", () => {
+    const err = Object.assign(new GuidedLanesError("AMBIGUOUS_PAD_EXIT", "BUS", "square or round pads in a cluster with no clear row direction"), { roundPad: true })
+    const fixes = fixesFor(err, { bus: "BUS", path: "auto" } as any)
+    expect(fixes.some((f) => f.kind === "mechanical")).toBe(false)
+    const d = fixes.find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    expect(d.options.map((o) => o.label)).toEqual(["Fan out first (breakout)", "Reassign pins to the outer rows"])
+  })
+
   test("sub-buses are opt-in: a refusal they might fix offers around: \"split\", the guide otherwise unchanged", () => {
     const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     const split = (g: object, code: string) =>
       fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any).find((f) => f.kind === "mechanical" && f.guide.around === "split")
-    expect(split(guide, "SEGMENT_TOO_SHORT")).toMatchObject({ guide: { ...guide, around: "split" } })
-    expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toBeDefined()
+    expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toMatchObject({ guide: { ...guide, around: "split" } })
+    // A drawn guide's short segment is in the guide itself: every sub-bus would inherit it (brief D-018).
+    expect(split(guide, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, path: "auto" }, "SEGMENT_TOO_SHORT")).toBeDefined()
     // Only "auto" guides split on a pad exit (one sub-bus per pad group).
     expect(split(guide, "AMBIGUOUS_PAD_EXIT")).toBeUndefined()
     expect(split({ ...guide, path: "auto" }, "AMBIGUOUS_PAD_EXIT")).toBeDefined()
     // Not where the user turned around off, already allows splits, or around doesn't apply.
-    expect(split({ ...guide, around: false }, "SEGMENT_TOO_SHORT")).toBeUndefined()
-    expect(split({ ...guide, around: "split" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
-    expect(split({ ...guide, tree: "auto" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, around: false }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
+    expect(split({ ...guide, around: "split" }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
+    expect(split({ ...guide, tree: "auto" }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
     expect(split(guide, "SKEW_EXCEEDED")).toBeUndefined()
+  })
+
+  test("the ladder: a planner refusal offers split first; a drawn guide's refusal offers the planner as a design option", () => {
+    const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
+    const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
+    expect(auto.find((f) => f.kind === "mechanical")).toMatchObject({ guide: { bus: "BUS", path: "auto", around: "split" } })
+    const drawn = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
+    for (const code of ["BUNDLE_DOES_NOT_FIT", "SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION"]) {
+      const fixes = fixesFor(err(code), drawn as any)
+      const planner = fixes.flatMap((f) => (f.kind === "design" ? f.options : [])).find((o) => o.guide?.path === "auto")
+      expect(planner?.guide, code).toEqual({ ...drawn, path: "auto" })
+      // Never mechanical: a drawn guide is the user's intent (D-001).
+      expect(fixes.some((f) => f.kind === "mechanical" && f.guide.path === "auto"), code).toBe(false)
+    }
+    // A planned guide isn't offered the planner again, and a tree isn't offered it at all.
+    expect(auto.flatMap((f) => (f.kind === "design" ? f.options : [])).some((o) => o.guide?.path === "auto")).toBe(false)
+    expect(fixesFor(err("BUNDLE_DOES_NOT_FIT"), { ...drawn, tree: "auto" } as any).flatMap((f) => (f.kind === "design" ? f.options : [])).some((o) => o.guide?.path === "auto")).toBe(false)
+  })
+
+  test("a planned bus that fails keeps path: \"auto\" in its returned guide, so it loops back to the same plan", () => {
+    expect(guideOf({ bus: "BUS", autoPath: true, maxUncoupled: "15mm" } as any)).toEqual({ bus: "BUS", path: "auto", maxUncoupled: "15mm" })
   })
 
   test("every error has at least one fix", () => {
@@ -119,5 +161,17 @@ describe("issues: each with its fixes", () => {
 
   test("RootCircuit has the db the left-out errors go into", () => {
     expect(typeof (new RootCircuit() as unknown as { db: { pcb_autorouting_error: { insert: unknown } } }).db.pcb_autorouting_error.insert).toBe("function")
+  })
+})
+
+describe("shiftStraight", () => {
+  test("an end straight moves with its end, so the next segment keeps its 45°", () => {
+    const path = [{ x: 0, y: 0 }, { x: 0, y: -8 }, { x: 3, y: -11 }, { x: 3, y: -20 }]
+    const out = shiftStraight(path, 0, 1.36)!
+    expect(out[0]!.x).toBeCloseTo(1.36)
+    expect(out[1]!.x).toBeCloseTo(1.36)
+    // Segment 1 still runs at 45°.
+    expect(Math.abs(out[2]!.x - out[1]!.x)).toBeCloseTo(Math.abs(out[2]!.y - out[1]!.y))
+    expect(out[3]).toEqual(path[3])
   })
 })

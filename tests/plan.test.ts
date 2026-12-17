@@ -9,7 +9,7 @@ import { checkPlan, checkTree, codeOf, framePath, gapToRect, minGap, mirrorY, mo
 const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
 const branch = [{ x: -10, y: -24 }, { x: -10, y: 0 }]
 const cfg = (planner: "search" | "guides", extra: Partial<BundleConfig> = {}): BundleConfig => ({
-  bus: "BUS", path: trunk, branches: [branch], entry: "taps", maxUncoupled: "20mm", tree: { planner } as any, ...extra,
+  bus: "BUS", path: trunk, branches: [branch], entry: "taps", maxUncoupled: "20mm", tree: { planner, ...(planner === "search" ? { comb: false } : {}) } as any, ...extra,
 })
 const free = (c: BundleConfig): BundleConfig => ({ ...c, tree: { ...(c.tree as object), pins: "free" } as any })
 const inFrame = (c: BundleConfig, f: Frame): BundleConfig => ({ ...c, path: framePath(c.path!, f), branches: c.branches?.map((b) => framePath(b, f)) })

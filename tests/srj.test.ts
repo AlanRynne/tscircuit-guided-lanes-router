@@ -459,7 +459,8 @@ describe("taps: edge cases", () => {
     const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }, { name: "b", at: [-6, -20] }], endOrder: ["a", "b"] })
     const plan = (extra: Partial<BundleConfig>) => {
       // relax: false: the planned tree as planned (relaxing may pull the trunk off y = 10).
-      const r = solve(p, taps({ tree: "auto", maxUncoupled: "5mm", relax: false, ...extra }))
+      // comb: false: these are the grid search's merges (the comb would give each column a branch).
+      const r = solve(p, taps({ tree: "auto", maxUncoupled: "5mm", relax: false, ...extra, tree: { comb: false, ...(typeof extra.tree === "object" ? extra.tree : {}) } }))
       // Stage 1 routes the planned tree: lanes at exact pitch along the trunk.
       const ys = ["a", "b"].map((n) => yAt(route(r.traces, n), 10))
       expect(Math.abs(ys[0]! - ys[1]!)).toBeCloseTo(0.6, 9)
@@ -581,9 +582,11 @@ describe("taps: edge cases", () => {
       const attempts = planBundle(wired("dbaec"), cfg[0]!).attempts!
       expect(attempts).toEqual([
         { planner: "guides", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
+        // The comb (src/comb.ts) comes before the grid search; with these pins it delivers the wrong order.
+        { planner: "comb", result: "LANE_ORDER_MISMATCH" },
         { planner: "search", result: "LANE_ORDER_MISMATCH" },
         { planner: "guides", pins: "free", swaps: "checked", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
-        { planner: "search", pins: "free", swaps: "checked", result: "ok" },
+        { planner: "comb", pins: "free", swaps: "checked", result: "ok" },
       ])
     }, 20000)
 

@@ -411,6 +411,13 @@ export interface BundleConfig {
    * Default on; `false` refuses instead.
    */
   snap?: boolean
+  /**
+   * Taps only: when lanes on the trunk are refused beside pads that sit inside the band (keys just off a trunk
+   * drawn through their columns), slide the trunk sideways as little as clears them, back onto the drawn line by
+   * one 45° jog past the last of them, and route again. The report's `slid` says by how much; the returned guide
+   * is the moved one. Default on; `false` refuses instead.
+   */
+  slide?: boolean
   /** Set from a `<GuidedBus>` or `<GuidedPair>` of the same name. Not for direct use. */
   declared?: DeclaredRules
   /** Set from the circuit when `trace` names a `<trace name>`: the connection it is. Not for direct use. */
@@ -558,6 +565,13 @@ export interface TreeOptions {
    * joining as one block), and corners are sized by the lanes each part carries. No search.
    */
   planner?: "search" | "guides"
+  /**
+   * Before searching a grid, try the comb: the drawn path as the trunk and one straight branch per group of
+   * pads it can't reach, square to the trunk and beside the group, the way a tree is drawn by hand. The
+   * first comb stage 1 accepts is the tree; otherwise the search runs as before. Not with `vias: "auto"`,
+   * `layers` or `mergeNets`. Default true; false for the grid search alone.
+   */
+  comb?: boolean
   /**
    * Search planner: "45" lets runs go diagonally as well as horizontally and vertically (turns of 45°
    * and 90°, merges at 45° or square), which shortens the staircases staggered layouts otherwise get.
@@ -770,6 +784,11 @@ export interface BundleReport {
   autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
+  /**
+   * Set when a tap tree's trunk was slid off its drawn line because pads beside it sat inside the band: the
+   * sideways shift (mm, + to the path's left), the refusal that asked for it, and the trunk and branches routed on.
+   */
+  slid?: { by: number; why: string; path: GuidedPt[]; branches?: GuidedPt[][] }
   /** "trace": a single guided net (`trace`). */
   kind: "bus" | "pair" | "trace"
   layer: string
@@ -888,7 +907,8 @@ export interface BundleReport {
  * the search planner. With lane swaps, pins no tree delivers in order are planned again as free pins (`swaps`).
  */
 export interface PlanAttempt {
-  planner: "search" | "guides"
+  /** "comb": the guides planner on the drawn guides plus a branch per pad group (src/comb.ts). */
+  planner: "search" | "guides" | "comb"
   /** "free": planned without holding the lines to the end pads' order. */
   pins?: "free"
   /** A free-pins plan made for lane swaps: "checked" through stage 1, or "unchecked" (the last resort). */

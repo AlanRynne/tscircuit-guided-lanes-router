@@ -1,6 +1,7 @@
 import { dir, dist, dot, sub, type Pt } from "./geometry"
 import { ERROR_CODES, GuidedLanesError } from "./errors"
 import { shiftStraights } from "./negotiate"
+import { applyEdit, editFor } from "./local-fix"
 import { splitMayHelp } from "./around"
 import type { BundleConfig, BundleInput, BundleReport, GuidedPt } from "./types"
 
@@ -115,16 +116,35 @@ function straightOf(path: Pt[], from: Pt, to: Pt): number | undefined {
   return best?.k
 }
 
+/**
+ * Move straight `k` of a drawn path sideways by `s` (+ is left), every segment keeping its angle. shiftStraights
+ * keeps the path's ends where they are, so a first or last straight would turn about its end: here its end
+ * moves with it (the lanes start or end where they fit; snap still lands them on their pads).
+ */
+export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[] | undefined {
+  const moved = shiftStraights(path, new Map([[k, s]]))
+  if (!moved) return undefined
+  const u = dir(path[k]!, path[k + 1]!)
+  const n = { x: -u.y, y: u.x }
+  const out = [...moved]
+  for (const i of [k === 0 ? 0 : -1, k + 1 === path.length - 1 ? path.length - 1 : -1]) if (i >= 0) out[i] = { ...path[i]!, x: path[i]!.x + n.x * s, y: path[i]!.y + n.y * s }
+  const keeps = out.every((q, i) => i === 0 || (dist(out[i - 1]!, q) > 1e-3 && dot(dir(path[i - 1]!, path[i]!), dir(out[i - 1]!, q)) > 1 - 1e-9))
+  return keeps ? out : undefined
+}
+
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
+  const local = localFix(err, guide)
+  if (local) fixes.push(local)
   switch (err.code) {
     case "BUNDLE_DOES_NOT_FIT": {
       const spot = err.fit
       if (spot?.shift !== undefined && path && spot.line === "path") {
         const k = straightOf(path, spot.from, spot.to)
-        const moved = k !== undefined ? shiftStraights(path, new Map([[k, spot.shift]])) : undefined
+        const moved = k !== undefined ? shiftStraight(path, k, spot.shift) : undefined
         // A straight that ends at both pads (a two-point guide) can't move: shiftStraights keeps the ends, so the
         // "fix" would be the same guide. A mechanical fix must change something.
         const same = moved?.every((q, i) => Math.hypot(q.x - path[i]!.x, q.y - path[i]!.y) < 1e-6)
@@ -145,13 +165,29 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       break
     }
     case "AMBIGUOUS_PAD_EXIT":
+      // A round pad in a grid (a BGA ball) has no way out between its neighbours: a breakout is the answer, so
+      // it comes first, and nothing here is mechanical (no sub-bus leaves a ball either).
+      if (err.roundPad) {
+        fixes.push({
+          kind: "design",
+          question: "A round pad in a grid (a BGA ball) has no way out between its neighbours. How should the bus reach its pins?",
+          options: [
+            { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase (a dogbone for a BGA) takes each ball to a via or an exit at the edge, and the bus starts at its exits" },
+            { label: "Reassign pins to the outer rows", consequence: "connect the bus to balls on the outer rows, next to each other, in lane order (where the part lets you choose); then the lanes may connect directly" },
+          ],
+        })
+        break
+      }
       fixes.push({
         kind: "design",
         question: "A pad can't be left in one clear direction (pins on more than one side, or on a corner). How should the bus reach its pins?",
         options: [
           { label: "Reassign pins to one side", consequence: "connect the bus to pins on one side of the part, next to each other, in lane order (where the part lets you choose, as an MCU's pin mux does); then the lanes connect directly" },
           { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase fans the pins out to one edge, and the bus starts at its exits" },
-          { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout)", guide: { ...guide, entry: "fanout" } },
+          // A planned guide plans direct entries only, so the fanout entry needs a drawn path (no guide to offer).
+          guide.path === "auto"
+            ? { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout), on a drawn path: the planner plans direct entries only" }
+            : { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout)", guide: { ...guide, entry: "fanout" } },
         ],
       })
       break
@@ -176,18 +212,55 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
-  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't.
-  if (splitMayHelp(guide as BundleConfig, err.code))
+  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
+  // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
+  // D-018: on the designer benchmark and srj12-007 that fix never routed).
+  // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
+  // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
+  // user's intent (D-001), so this is a design option for the user, never a mechanical fix the loop takes alone.
+  if (path && splitMayHelp({ ...(guide as BundleConfig), path: "auto" } as never, err.code))
+    fixes.push({
+      kind: "design",
+      question: "The drawn guide can't be routed. Keep drawing, or let the planner suggest one?",
+      options: [
+        { label: "Change the drawn guide", consequence: "edit the path as this error says, and route again" },
+        { label: "Let the planner plan it", consequence: 'path: "auto" plans a corridor between the ends; if it is refused too, its fixes offer sub-buses', guide: { ...guide, path: "auto" } },
+      ],
+    })
   return fixes
+}
+
+/** The part a bus-in-parts error is about (its bundle is labelled `BUS/n`), counted from 1. */
+const partOf = (err: GuidedLanesError, guide: BundleInput): number | undefined => {
+  const m = /\/(\d+)$/.exec(err.bundle)
+  const k = m ? Number(m[1]) : undefined
+  return k !== undefined && Array.isArray(guide.parts) && guide.parts[k - 1] ? k : undefined
+}
+
+/** The router's local fix for a drawn guide as a whole replacement guide, if it made one that applies. */
+function localFix(err: GuidedLanesError, guide: BundleInput): IssueFix | undefined {
+  if (guide.branches || guide.tree) return undefined
+  const k = partOf(err, guide)
+  const drawn = k !== undefined ? guide.parts![k - 1]!.path : guide.path
+  if (!Array.isArray(drawn)) return undefined
+  const edit = editFor(err, drawn as GuidedPt[])
+  const moved = edit && applyEdit(drawn as GuidedPt[], edit)
+  if (!edit || !moved) return undefined
+  const next = k !== undefined ? { ...guide, parts: guide.parts!.map((p, i) => (i === k - 1 ? { ...p, path: moved } : p)) } : { ...guide, path: moved }
+  return { kind: "mechanical", why: k !== undefined ? `part ${k}: ${edit.why}` : edit.why, guide: next }
 }
 
 /** An error as an issue (not yet numbered). */
 export function errorIssue(err: Error, bus: string, guide?: BundleInput): Omit<LaneIssue, "id"> {
   if (!(err instanceof GuidedLanesError)) return { severity: "error", code: "INTERNAL", bus, what: err.message, fixes: [] }
-  return { severity: "error", code: err.code, bus, ...(err.at ? { at: err.at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
+  // A part of a bus (a bus in parts, or the router's own sub-buses) is named in `at`, so the fix goes to the right part.
+  const part = err.bundle.startsWith(`${bus}/`) ? err.bundle.slice(bus.length + 1) : undefined
+  const at = [part !== undefined && `part ${part}`, err.at].filter(Boolean).join(", ")
+  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
 }
 
 /** The warnings and notes on a routed bundle (not yet numbered). `guide` is the guide it was routed on. */
@@ -210,6 +283,8 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
   }
   if (r.snapped && (r.snapped.start || r.snapped.end))
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.slid)
+    out.push({ severity: "info", code: "SLID", bus, what: `pads beside the trunk sat inside the band, so the trunk was routed ${Math.abs(r.slid.by)} mm to the ${r.slid.by > 0 ? "left" : "right"} of the drawn line, back onto it by one 45° jog before its end`, fixes: accept("write the slid guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)
     out.push({ severity: "info", code: "RELAX_KEPT_STAGE1", bus, what: `relaxing didn't give a better route (${r.relax.reason ?? "no reason given"}); the guide was kept as routed`, fixes: [] })
   if (r.savedMiss)
