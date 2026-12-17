@@ -37,7 +37,8 @@ describe("suggestGuides", () => {
   })
 
   test("a snap of 0 keeps the search tree's own coordinates (still routed by the guides planner)", () => {
-    const raw = suggestGuides(renderBoard(spec), cfg, 0, { snap: 0 })
+    // The grid search's own tree (the comb, tried first, draws its branches on round coordinates already).
+    const raw = suggestGuides(renderBoard(spec), { ...cfg, tree: { comb: false } }, 0, { snap: 0 })
     expect(raw.tidy).toBe("merged")
     expect(raw.branches[0]![0]!.y).toBeCloseTo(-17.3, 6)
     expect(() => planBundle(renderBoard(spec), guides(raw))).not.toThrow()

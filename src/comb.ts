@@ -289,8 +289,10 @@ export function combBranches(I: CombInput): Pt[][][] {
   const acc = [0]
   for (let k = 1; k < T.length; k++) acc.push(acc[k - 1]! + dist(T[k - 1]!, T[k]!))
   const hw = (n: number) => ((Math.max(1, n) - 1) * I.pitch) / 2 + I.width / 2
-  // A pad taps the trunk directly when its square exit and the jog fit in maxUncoupled with room to spare.
-  const reach = I.maxUncoupled - I.jog - I.lmin
+  // A pad taps the trunk directly only when it sits close beside the bundle, as a person would draw it: just past
+  // the band's edge with room for its exit and jog (and never beyond maxUncoupled). Pads further out get a branch,
+  // rather than a long uncoupled stub of their own.
+  const reach = Math.min(I.maxUncoupled - I.jog - I.lmin, hw(I.starts.length) + I.clearance + 2 + I.lmin + I.jog)
   const placed: Placed[] = []
   const far: Placed[] = []
   // Each pad belongs to the longest straight it sits beside (its foot on the straight), else to the
