@@ -413,8 +413,8 @@ export function combBranches(I: CombInput): Pt[][][] {
 
   const sets: Pt[][][] = []
   const seen = new Set<string>()
-  // Away from the end first (a column's lines then run on towards the end beside it), then towards it.
-  for (const prefer of [-1, 1]) {
+  // Towards the end first (the lines then never run back away from it), then away from it.
+  for (const prefer of [1, -1]) {
     const chosen: { pts: Pt[]; at: number; n: number; seg: number; side: number }[] = []
     // Biggest groups first: they need the most room.
     for (const g of [...groups].sort((a, b) => b.pads.length - a.pads.length)) {
