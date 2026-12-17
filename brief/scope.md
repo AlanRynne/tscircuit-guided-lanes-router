@@ -1,0 +1,28 @@
+# Scope
+
+Guided lanes is **not a general router**. It supplements tscircuit: it cleanly routes chosen nets along preferred paths in an early phase, to make the autorouter's job easier (D-001).
+
+## What we cover
+
+| Area | Notes |
+| --- | --- |
+| Buses, differential pairs, single guided nets | N lanes at an exact pitch along a guide; pairs keep their gap; `trace` for one net |
+| Guides with branches, taps and trees | `branches`, `tapPoints`, `tree` planners; T ends from the middle of a pin row (`tee`) |
+| Layer changes | via rows on a guide vertex, split buses across two layers (`layers`), two-row connectors (`farRow`) |
+| Length, delay, impedance, guards | stub tuning, tuning zones, `match: "delay"`, impedance targets from the stackup, guard lanes, crosstalk budget |
+| Lane order | lane swaps where the far end is wired in another order (`swaps`); pin order suggestions (`suggestPinOrder`) |
+| Several buses in one phase | negotiation: shoves and rip-ups where they meet |
+| Going round what's in the way | `around`: detour or fork, reported loudly with the guide used; sub-bus splits only with `around: "split"` |
+| Agent contract | returned guides, issues with fixes, partial results, the lanes file and `check`, saved routes |
+| Planners | `path: "auto"`, `suggestGuides`, comb and search tree planners, as helpers that write guides |
+
+## What we don't cover, and why
+
+| Not covered | Why | Instead |
+| --- | --- | --- |
+| Routing a whole board, or nets nobody guided | That is the autorouter's job; we make it easier | tscircuit's default autorouter, after our phase (`unguided: "pass"` hands them over inside our phase) |
+| Escaping dense parts (BGAs, 4-sided QFNs) | A breakout problem, not a lanes problem (D-010, D-013) | `<breakout>` before our phase: dogbone, tscircuit's fanout, or our own fanout algorithm through its `algorithmFn` |
+| Replacing user-controllable tscircuit features with black boxes | Users must stay in control of their board (D-001) | Extend tscircuit patterns: `<bus>`, `<differentialpair>`, `<breakout>`, saved paths |
+| Choosing where a bus goes when the user hasn't said | The guide is the user's intent | Planners suggest guides at design time; the user (or agent) keeps them in the source |
+| Winning a general-router benchmark | We are judged by intent: routed cleaner, or refused with a working fix (D-015) | The 1,168-bus run stays a nightly regression, not the goal |
+| tscircuit's own `autorouter="bus-lanes"` as a competitor | It is what this project replaces | — |

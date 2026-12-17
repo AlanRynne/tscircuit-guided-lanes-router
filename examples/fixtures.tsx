@@ -390,6 +390,8 @@ errorFixtures.push(
     title: "Config pitch that differs from the <GuidedBus> pcbTraceSpacing",
     expect: "CONFIG_CONFLICT",
     bundles: rulesBundles({ pcbTraceSpacing: "0.8mm" }),
+    // All or nothing: one bus failing fails the phase (without strict, the other buses route and this one is left out).
+    options: { strict: true },
     board: rulesBoard(),
   },
   {
@@ -398,6 +400,8 @@ errorFixtures.push(
     expect: "BUNDLE_DOES_NOT_FIT",
     // The bus detours up to y = 15.5: its outer lane runs 1.5 mm from the top edge (y = 18), under the board's 2 mm edge clearance.
     bundles: rulesBundles({ path: [{ x: -20, y: 5 }, { x: -10, y: 5 }, { x: -10, y: 15.5 }, { x: 10, y: 15.5 }, { x: 10, y: 5 }, { x: 20, y: 5 }] }),
+    // All or nothing: one bus failing fails the phase (without strict, the other buses route and this one is left out).
+    options: { strict: true },
     board: rulesBoard({ edge: "2mm" }),
   },
   {
@@ -419,6 +423,7 @@ errorFixtures.push(
     expect: "LENGTH_OUT_OF_BOUNDS",
     // The lanes run about 50 mm pad to pad.
     bundles: rulesBundles(),
+    options: { strict: true },
     board: rulesBoard({ maxLength: "45mm" }),
   },
   {

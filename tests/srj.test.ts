@@ -70,7 +70,7 @@ describe("routing-data cases a board can't produce", () => {
 
   test("every connection in the phase must belong to a bundle", () => {
     const lanes = fourLanes()
-    expect(codeOf(() => solve(srj({ lanes, buses: bus(["c0", "c1", "c2"]) }), [{ bus: "BUS", path }]))).toBe("UNGUIDED_CONNECTION")
+    expect(codeOf(() => solveGuidedLanes(srj({ lanes, buses: bus(["c0", "c1", "c2"]) }), { bundles: [{ bus: "BUS", path }], strict: true }))).toBe("UNGUIDED_CONNECTION")
   })
 
   test("a bundle with no name takes the phase's only bus", () => {

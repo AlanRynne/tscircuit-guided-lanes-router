@@ -1,0 +1,222 @@
+import { dir, dist, dot, sub, type Pt } from "./geometry"
+import { ERROR_CODES, GuidedLanesError } from "./errors"
+import { shiftStraights } from "./negotiate"
+import { splitMayHelp } from "./around"
+import type { BundleConfig, BundleInput, BundleReport, GuidedPt } from "./types"
+
+/**
+ * Issues (step 1 of the way-forward plan): everything the phase has to say about a bus, in one shape for errors,
+ * warnings and notes, each with the fixes an agent can apply.
+ *
+ * - error: the bus wasn't routed (the phase's other buses still are, unless `strict`).
+ * - warning: the bus was routed, with a compromise worth a look (a fork it wasn't asked for, a reference-plane gap).
+ * - info: the bus was routed; something changed that needs no action (relax backed off, an end snapped).
+ *
+ * A fix is "mechanical" (a whole replacement guide for the bus: swap it in and route again) or "design" (a question
+ * with options, for the user to decide). Fixes are not tried before they are offered: the next run checks them.
+ */
+
+export type IssueSeverity = "error" | "warning" | "info"
+
+export interface MechanicalFix {
+  kind: "mechanical"
+  /** What the fix does, in a sentence. */
+  why: string
+  /** The bus's whole guide with the fix in: replace the bus's entry in `bundles` with it. */
+  guide: BundleInput
+}
+
+export interface DesignOption {
+  label: string
+  /** What happens if this one is picked. */
+  consequence?: string
+  /** The bus's guide for this option, when one is a guide change. */
+  guide?: BundleInput
+  /** A tscircuit snippet for this option (a `<breakout>`, a pin move), when the change is in the board. */
+  snippet?: string
+}
+
+export interface DesignFix {
+  kind: "design"
+  question: string
+  options: DesignOption[]
+}
+
+export type IssueFix = MechanicalFix | DesignFix
+
+export interface LaneIssue {
+  /** `<bus>-<n>`: stable within a run, and what the short message suffix names. */
+  id: string
+  severity: IssueSeverity
+  /** An error code (ERROR_CODES), or a warning or note code (WARNING_CODES). */
+  code: string
+  /** The bus (or pair, or trace) as configured. */
+  bus: string
+  /** Where, when known: a point or a stretch, as the error gives it. */
+  at?: string
+  /** What happened, in a sentence or two. */
+  what: string
+  fixes: IssueFix[]
+}
+
+/** Codes for warnings and notes on a routed bus. */
+export const WARNING_CODES = {
+  AROUND_DETOUR: "The bus didn't fit its guide; it was routed on a detour round what was in the way",
+  AROUND_FORK: "The bus didn't fit its guide; it was forked round what was in the way and joined again",
+  AROUND_SPLIT: "The bus couldn't be routed as one; it was split into sub-buses",
+  SNAPPED: "An end of the guide was shifted sideways onto its pads",
+  RELAX_KEPT_STAGE1: "Relaxing the guide didn't give a better route; the guide was kept as routed",
+  PLANE_GAP: "A lane crosses a gap in its reference plane",
+  CROSSTALK: "Lanes of two bundles run side by side over the crosstalk budget",
+  NOTE: "The router noted something about this route",
+  SAVED_STALE: "The bus's saved routes no longer match it (its guide, pads or rules changed); it was routed again from its guide",
+  SAVED_CLASH: "The bus's saved routes no longer fit the board; it was routed again from its guide",
+} as const
+
+/** The short tag every error message ends with: the issue's id and code, for code that reads circuit JSON. */
+export const issueTag = (i: Pick<LaneIssue, "id" | "code">) => `[guided-lanes:v1 ${i.id} ${i.code}]`
+
+/** Numbers issues per bus, in the order they're added. */
+export class IssueList {
+  readonly issues: LaneIssue[] = []
+  private counts = new Map<string, number>()
+  add(issue: Omit<LaneIssue, "id">): LaneIssue {
+    const n = (this.counts.get(issue.bus) ?? 0) + 1
+    this.counts.set(issue.bus, n)
+    const full = { id: `${issue.bus}-${n}`, ...issue }
+    this.issues.push(full)
+    return full
+  }
+}
+
+/** What an error says, without the code and bundle in front and the fix after (both are fields of the issue). */
+function detailOf(err: GuidedLanesError): string {
+  const m = err.message.replace(/ \[guided-lanes:v1 [^\]]*\]$/, "")
+  const head = `${err.code} in bundle "${err.bundle}"${err.at ? ` at ${err.at}` : ""}: `
+  const body = m.startsWith(head) ? m.slice(head.length) : m
+  const tail = `. Fix: ${err.fix}`
+  return body.endsWith(tail) ? body.slice(0, -tail.length) : body
+}
+
+/** The straight of `path` that a fit-check stretch lies on: the one most nearly along it and nearest its middle. */
+function straightOf(path: Pt[], from: Pt, to: Pt): number | undefined {
+  const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
+  const u = dir(from, to)
+  let best: { k: number; d: number } | undefined
+  for (let k = 0; k < path.length - 1; k++) {
+    const a = path[k]!
+    const b = path[k + 1]!
+    if (dist(a, b) < 1e-9 || Math.abs(dot(dir(a, b), u)) < 0.99) continue
+    const v = dir(a, b)
+    const t = Math.max(0, Math.min(dist(a, b), dot(sub(mid, a), v)))
+    const d = dist(mid, { x: a.x + v.x * t, y: a.y + v.y * t })
+    if (!best || d < best.d) best = { k, d }
+  }
+  return best?.k
+}
+
+/** The fixes for an error, given the bus's guide as configured. */
+export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
+  const fixes: IssueFix[] = []
+  const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  switch (err.code) {
+    case "BUNDLE_DOES_NOT_FIT": {
+      const spot = err.fit
+      if (spot?.shift !== undefined && path && spot.line === "path") {
+        const k = straightOf(path, spot.from, spot.to)
+        const moved = k !== undefined ? shiftStraights(path, new Map([[k, spot.shift]])) : undefined
+        // A straight that ends at both pads (a two-point guide) can't move: shiftStraights keeps the ends, so the
+        // "fix" would be the same guide. A mechanical fix must change something.
+        const same = moved?.every((q, i) => Math.hypot(q.x - path[i]!.x, q.y - path[i]!.y) < 1e-6)
+        if (moved && !same)
+          fixes.push({ kind: "mechanical", why: `move the guide's straight ${k} by ${spot.shift.toFixed(2)} mm (+ is left, looking along the guide), where the lanes fit`, guide: { ...guide, path: moved } })
+      }
+      if (guide.around === false) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
+      fixes.push({
+        kind: "design",
+        question: "The lanes don't fit beside this stretch. How should the bus make room?",
+        options: [
+          { label: "Draw the guide where there is room", consequence: "the bus takes another way past what's in the way" },
+          { label: "Narrow the bus", consequence: "a smaller pitch or fewer lanes on this guide (the rest as another bus)" },
+          { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"] as [string, string] } } : {}) },
+          { label: "Move what's in the way", consequence: `move ${spot?.blockers.slice(0, 3).join(", ") || "the blocking part"} on the board` },
+        ],
+      })
+      break
+    }
+    case "AMBIGUOUS_PAD_EXIT":
+      fixes.push({
+        kind: "design",
+        question: "A pad can't be left in one clear direction (pins on more than one side, or on a corner). How should the bus reach its pins?",
+        options: [
+          { label: "Reassign pins to one side", consequence: "connect the bus to pins on one side of the part, next to each other, in lane order (where the part lets you choose, as an MCU's pin mux does); then the lanes connect directly" },
+          { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase fans the pins out to one edge, and the bus starts at its exits" },
+          { label: "Start from given points", consequence: "entry: \"fanout\" starts each lane at its point as given (after a fanout)", guide: { ...guide, entry: "fanout" } },
+        ],
+      })
+      break
+    case "TREE_NO_ROUTE":
+      if (err.hint?.suggestMaxUncoupled)
+        fixes.push({ kind: "mechanical", why: `give the taps more room to reach the guide (maxUncoupled ${err.hint.suggestMaxUncoupled})`, guide: { ...guide, maxUncoupled: err.hint.suggestMaxUncoupled } })
+      break
+    case "SEGMENT_TOO_SHORT":
+      if (guide.snap === false) fixes.push({ kind: "mechanical", why: "let the router shift the guide's ends onto the pads (snap)", guide: { ...guide, snap: true } })
+      break
+    case "LANE_ORDER_MISMATCH":
+      fixes.push({
+        kind: "design",
+        question: "The far end is wired in another order than the lanes arrive in. Rewire, or cross the lanes?",
+        options: [
+          { label: "Rewire the far end", consequence: "wire the far end in the order the lanes arrive (suggestPinOrder gives it); no vias" },
+          ...(guide.swaps === "off" ? [{ label: "Swap lanes on the way", consequence: "the lanes cross under on another layer in swap blocks (vias on every crossing lane)", guide: { ...guide, swaps: "auto" as const } }] : []),
+        ],
+      })
+      break
+    case "OBSTACLE_COLLISION":
+      if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
+      break
+  }
+  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't.
+  if (splitMayHelp(guide as BundleConfig, err.code))
+    fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
+  // Every error keeps its one-line fix as a design choice, so no issue is left without one.
+  if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
+  return fixes
+}
+
+/** An error as an issue (not yet numbered). */
+export function errorIssue(err: Error, bus: string, guide?: BundleInput): Omit<LaneIssue, "id"> {
+  if (!(err instanceof GuidedLanesError)) return { severity: "error", code: "INTERNAL", bus, what: err.message, fixes: [] }
+  return { severity: "error", code: err.code, bus, ...(err.at ? { at: err.at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
+}
+
+/** The warnings and notes on a routed bundle (not yet numbered). `guide` is the guide it was routed on. */
+export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | undefined): Omit<LaneIssue, "id">[] {
+  const out: Omit<LaneIssue, "id">[] = []
+  const accept = (why: string): IssueFix[] => (guide ? [{ kind: "mechanical", why, guide }] : [])
+  // A bus in parts reports `around` on each part; the issue is the bus's, once.
+  if (r.around && r.around.part === 1) {
+    const code = r.around.kind === "detour" ? "AROUND_DETOUR" : r.around.kind === "fork" ? "AROUND_FORK" : "AROUND_SPLIT"
+    out.push({
+      severity: "warning",
+      code,
+      bus,
+      what: `${WARNING_CODES[code]} (${r.around.parts} part(s)): ${r.around.why}`,
+      fixes: [
+        ...accept("accept the way round as drawn: write the guide it was routed on into the source"),
+        { kind: "design", question: "The bus went round something. Keep that, or make room for it as drawn?", options: [{ label: "Keep the way round", guide }, { label: "Make room on the board", consequence: "move what's in the way, then route as drawn (around: false refuses instead)" }] },
+      ],
+    })
+  }
+  if (r.snapped && (r.snapped.start || r.snapped.end))
+    out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.relax?.kept === "stage1" && r.relax.backedOff)
+    out.push({ severity: "info", code: "RELAX_KEPT_STAGE1", bus, what: `relaxing didn't give a better route (${r.relax.reason ?? "no reason given"}); the guide was kept as routed`, fixes: [] })
+  if (r.savedMiss)
+    out.push({ severity: "info", code: r.savedMiss.code, bus, what: `${WARNING_CODES[r.savedMiss.code]}: ${r.savedMiss.why}`, fixes: [] })
+  for (const w of r.warnings) {
+    const code = /reference plane/.test(w) ? "PLANE_GAP" : /^crosstalk:/.test(w) ? "CROSSTALK" : "NOTE"
+    out.push({ severity: "warning", code, bus, what: w, fixes: [] })
+  }
+  return out
+}

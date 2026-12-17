@@ -1452,7 +1452,14 @@ const TAPER_DROP_TRIES = 2
 /** Taps per jog when a tap bundle doesn't set `taper`. */
 export const DEFAULT_TAPER = 3
 
-function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: { taperGroup: number; tees: TeeEnd[]; taperDrop?: { n: number; why: string } }, taperState: { jogs: number; tees: number }): RoutedBundle {
+type Stage1Opts = { taperGroup: number; tees: TeeEnd[]; taperDrop?: { n: number; why: string } }
+
+/** Stage 1 on one guide; the route keeps the config it was routed from (`used`, what `report.guide` is read from). */
+function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: Stage1Opts, taperState: { jogs: number; tees: number }): RoutedBundle {
+  return { ...routeStage1Once(ctx, cfg, index, opts, taperState), used: cfg }
+}
+
+function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, opts: Stage1Opts, taperState: { jogs: number; tees: number }): RoutedBundle {
   const { taperGroup } = opts
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)
@@ -2650,8 +2657,12 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
   const planarOf = (pts: Pt[][]) => pts.map((q, li) => polylineLength(q) + lead[li]!)
   const lengthsOf = (pts: Pt[][]) => planarOf(pts).map((l, li) => l + viaLead[li]!)
   let lengths = lengthsOf(lanesPts)
-  const busData = rb.kind === "bus" && !rb.single ? (srj.buses ?? []).find((x) => x.busId === rb.label || x.name === rb.label) : undefined
-  const matchNames = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
+  // A part of a bus (src/around.ts) is labelled `BUS/k`: its rules are the bus's, and its siblings already routed
+  // (`matchWith`) count like lengthMatchTo connections, so the whole bus is matched as one group.
+  const busName = cfg.part !== undefined ? (cfg.bus ?? rb.label.replace(/\/[^/]*$/, "")) : rb.label
+  const busData = rb.kind === "bus" && !rb.single ? (srj.buses ?? []).find((x) => x.busId === busName || x.name === busName) : undefined
+  const matchTo = (busData?.lengthMatchToConnectionNames ?? []).filter((n) => !rb.connections.some((c) => c.name === n))
+  const matchNames = [...new Set([...matchTo, ...(cfg.matchWith ?? [])])].filter((n) => !rb.connections.some((c) => c.name === n))
   const earlier = earlierLengths(srj, true)
   // Bundles routed earlier in this phase count too (a strobe pair before the bus that matches it). A via is
   // copper on every layer it spans, all at one point: it counts once.
@@ -2839,12 +2850,16 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
     const s = tuneShortfall.find((x) => name === undefined || x.name === name)
     return s ? `; stub tuning couldn't fix lane ${s.name}: ${s.reason}` : cfg.tune === false ? "; stub tuning is off (tune: false)" : ""
   }
-  const skew = spread(lengths)
+  // A part tuned against its siblings (`matchWith`) is refused when the bus as a whole still breaks its skew, so the
+  // solver learns why (src/solver.ts matchParts).
+  const siblings = (cfg.matchWith ?? []).flatMap((n) => (earlier.has(n) && !rb.connections.some((c) => c.name === n) ? [earlier.get(n)!] : []))
+  const sig = signal(lengths)
+  const skew = siblings.length ? Math.max(...sig, ...siblings) - Math.min(...sig, ...siblings) : spread(lengths)
   const delaySkew = delays ? spread(delays) : undefined
   if (matchDelay && delaySkew! > delayLimit! + 1e-8)
     fail("DELAY_SKEW_EXCEEDED", rb, `the lanes' delays differ by ${delaySkew!.toFixed(3)} ps, over the ${+delayLimit!.toFixed(4)} ps maxDelaySkew${why()}`)
   if (rb.kind === "bus" && rb.skewLimit !== undefined && skew > rb.skewLimit + 1e-8)
-    fail("SKEW_EXCEEDED", rb, `bus skew is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${viaLead.some((v) => v > 0) ? ` (as tscircuit's DRC measures it: each via counts ${DRC_VIA_LENGTH} mm)` : ""}${why()}`)
+    fail("SKEW_EXCEEDED", rb, `${siblings.length ? "skew with the bus's other parts" : "bus skew"} is ${skew.toFixed(3)} mm, over its ${rb.skewLimit} mm maxLengthSkew${viaLead.some((v) => v > 0) ? ` (as tscircuit's DRC measures it: each via counts ${DRC_VIA_LENGTH} mm)` : ""}${why()}`)
   lengths.forEach((len, li) => {
     const name = built[li]!.name
     if (!isSig[li]) return
@@ -2985,7 +3000,7 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
               ...(rb.skewLimit !== undefined ? { maxLengthSkew: rb.skewLimit } : {}),
               ...(rb.minLength !== undefined ? { minLength: rb.minLength } : {}),
               ...(rb.maxLength !== undefined ? { maxLength: rb.maxLength } : {}),
-              ...(matchNames.length ? { lengthMatchTo: matchNames } : {}),
+              ...(matchTo.length ? { lengthMatchTo: matchTo } : {}),
             },
           }
         : {}),

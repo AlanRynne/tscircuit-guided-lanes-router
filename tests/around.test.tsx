@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
+import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { laneOrder, offsetPath, padGroups } from "../src/around"
 import { resolveBundle } from "../src/bundle"
@@ -51,15 +51,49 @@ describe("around: a bus that doesn't fit its guide goes round what's in the way"
     expect(r.traces.length).toBe(0)
   })
 
-  test("a bus that can't be routed as drawn splits into sub-buses as a last resort (E11 without around: false)", async () => {
+  test("sub-buses are opt-in: by default a bus that can't be routed as drawn is refused, with around: \"split\" as a fix", async () => {
     const e11 = allFixtures.find((f) => f.id === "E11")!
     const r = await renderWithLanes(e11.board, e11.bundles.map((b) => ({ ...b, around: true })))
+    expect(r.traces.length).toBe(0)
+    expect(r.errors.map((e) => e.message as string).some((m) => /^SEGMENT_TOO_SHORT/.test(m))).toBe(true)
+  })
+
+  test("with around: \"split\", a bus that can't be routed as drawn splits into sub-buses as a last resort (E11)", async () => {
+    const e11 = allFixtures.find((f) => f.id === "E11")!
+    const r = await renderWithLanes(e11.board, e11.bundles.map((b) => ({ ...b, around: "split" as const })))
     expect(r.errors).toEqual([])
     expect(r.drc).toEqual([])
     const around = r.report!.bundles.map((b) => b.around!)
     expect(around[0]!.kind).toBe("split")
     expect(around[0]!.why).toContain("SEGMENT_TOO_SHORT")
     expect(around.flatMap((a) => a.lines).length).toBe(4)
+  })
+})
+
+describe("a bus in parts is one match group", () => {
+  test("CROSS-HOLE-MATCH: the forked bus's parts are tuned against each other and meet its 5 mm skew as one group", async () => {
+    const r = await renderWithLanes(crossHoleMatchFixture.board, crossHoleMatchFixture.bundles)
+    expect(r.errors).toEqual([])
+    expect(r.drc).toEqual([])
+    expect(r.report!.bundles.map((b) => b.around?.kind)).toEqual(["fork", "fork"])
+    const groups = r.report!.matchGroups!
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toMatchObject({ bundle: "H", parts: ["H/1", "H/2"], tolerance: 5, pass: true })
+    expect(groups[0]!.members).toHaveLength(16)
+    const ls = r.report!.bundles.flatMap((b) => b.lanes.map((l) => l.length))
+    expect(Math.max(...ls) - Math.min(...ls)).toBeLessThanOrEqual(5 + 1e-6)
+  })
+
+  test("parts that can't be matched fail the bus with SKEW_EXCEEDED, naming the part and why", async () => {
+    // CROSS-HOLE-EDGE with a 5 mm rule and no tuning zone: the 13-lane part's middle lanes have no room to meander.
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, crossBundles.map((b) => ({ ...b, maxLengthSkew: "5mm" })))
+    expect(r.report!.failed).toEqual(["H"])
+    const err = r.report!.issues!.find((i) => i.severity === "error")!
+    expect(err).toMatchObject({ bus: "H", code: "SKEW_EXCEEDED" })
+    expect(err.what).toMatch(/across its 2 parts/)
+    expect(err.what).toMatch(/H\/1: .*stub tuning couldn't fix/)
+    // V is still routed, its own group.
+    expect(r.report!.matchGroups!.map((g) => g.bundle)).toEqual(["V"])
   })
 })
 

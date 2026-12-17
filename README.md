@@ -4,6 +4,8 @@
 
 A routing phase for [tscircuit](https://tscircuit.com) that routes a bus, or a differential pair, along a path you draw. Every lane is held at an exact centre-to-centre pitch and kept together from end to end, with a bundle's lines collected from their pads into one tidy block. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
 
+What the project is for, what it covers and doesn't, and the decisions behind it: [brief/](brief/README.md).
+
 ## Why
 
 tscircuit's default router treats each net on its own. For a 32-line bus to one connector it finds *a* route, often tangled, and on large boards it can take minutes or time out. guided-lanes takes the opposite approach: **you draw the shape** (a trunk and branches), and it routes every line along it as parallel, evenly spaced lanes, with exact pitch, 45° corners, and every pad tapped onto the nearest guide.
@@ -168,20 +170,57 @@ const lanes = guidedLanes({ circuit, bundles: [{ trace: "CLK", path: [{ x: -27, 
 
 mergeNets needs the guides planner: with it the planner never falls back to the search planner (which has no joins), and `planner: "search"` or `vias: "auto"` beside it is refused. In a bus, a merged net's lane and joins take the bus's width; a wider lane inside a bus waits for mixed widths (Phase 4 O).
 
-## Locked routes and stable output
+## The guide that was used (`report.guides`)
+
+The router changes the guide you draw: relaxing pulls it taut, `path: "auto"` and `tree: "auto"` plan it, snapping shifts an end, negotiation shoves it off another bus, and `around` forks or splits a bus round an obstacle. The report gives back the guide each bundle was actually routed on, as a config entry:
+
+- `report.guides`: one entry per configured bundle, in config order. Pass the list back as `bundles` with `relax: false` and the same copper comes out, with no planning or relaxing (CI checks this on every fixture: `tests/roundtrip-*.test.tsx`).
+- `report.bundles[i].guide`: the same entry for the bus that bundle belongs to.
+
+A guide is the entry as you wrote it, with the geometry the router decided put in: `path` (with `layer` on its vertices), `layer`, `branches`, `tapPoints`, `approach`, tap `vias` by connection name, and `maxUncoupled` when a planner widened it. Planner switches that are done (`tree: "auto"`, `path: "auto"`) are left out. A `tree` with `mergeNets` is kept, as the guides planner, because it joins each net's other pads to the lane. A guide never holds a rule read from the board or a `<GuidedBus>` (width, pitch, clearance, stackup), so writing one back into your source adds no drift from tscircuit.
+
+A bus that `around` forked or split comes back in parts: `{ bus: "H", parts: [{ lines: [...], path: [...] }, ...] }`, each part with its connections in lane order and its own guide. Given in parts, a bus routes each part as drawn, and it stays one bus in the report's match groups.
+
+```ts
+// Plan once, write the guide into the source, then edit it as you like.
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path: "auto" }], onReport: (r) => writeFileSync("data.guide.json", JSON.stringify(r.guides, null, 2)) })
+```
+
+## Saved routes and stable output
 
 **Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism-*.test.tsx` render every fixture twice and compares the bytes).
 
-**Locking a route.** Every routed bundle's report carries `locked`, a plain JSON object holding its traces, its copper and the pads it was routed between. Pass it back as the bundle's `lock` (the object, or its JSON text) and the bundle is replayed unchanged: no planning, relaxing or tuning, the same traces byte for byte. Store it once you like a route, so later edits elsewhere on the board don't move it:
+**Saved routes.** Every routed bus comes back in `report.saved` (and in the lanes file, see [Checking a board](#checking-a-board-the-lanes-file)) with its routes and a key:
 
 ```ts
-const lanes = guidedLanes({ bundles: [{ bus: "DATA", path, lock: readFileSync("data.lock.json", "utf8") }], onReport: (r) => writeFileSync("data.lock.json", JSON.stringify(r.bundles[0].locked)) })
+report.saved.DATA = {
+  key: "3f1c…a2.9b0e…41.77d2…0c",   // guide . pads . rules
+  routes: [{ connection: ".J1 > port.pin1", route: [{ route_type: "wire", x: -10, y: 2.5, width: 0.2, layer: "top" }, …] }, …],
+}
 ```
 
-- **Pads.** A lock replays only on the pads it was routed between: a pad the route ends on or touches that has moved, changed size or rotation, changed layer or gone is `LOCK_PAD_MOVED`, naming the pad and where it went. Route the bundle without its lock (and store the new one), or put the pad back.
-- **Rechecked.** Everything else may change, so the replayed copper is checked against the board as stage 1 checks its own (pads, holes, the board edge, earlier phases' traces and earlier bundles); a part placed on it since fails as `OBSTACLE_COLLISION`, saying the locked route no longer fits. Bundles after it route around it as usual.
-- **Stale locks.** A lock for another bundle, for other connections (a lane added or gone), of another version, or that isn't a lock is `LOCK_STALE`.
-- **Report.** A replayed bundle's report is the stored one, with `fromLock: true`, no `relax`, and `locked` again, so it can be passed on.
+The routes are in tscircuit's own saved-path shape (`<autoroutingphase pcbTracePaths>`: a port selector and its wire/via route, in board coordinates). Ports are named as tscircuit's selectors when `circuit` is in the config; without it, by connection name, which only this router reads back.
+
+Pass them back as the phase's `saved`, by bus name, and every bus whose key still matches is **replayed**: its routes as they were, with no planning, relaxing or tuning. A lanes file's `buses` can be passed as they are:
+
+```ts
+const file = JSON.parse(readFileSync("board.lanes.json", "utf8"))
+const lanes = guidedLanes({ bundles: guidesOf(file), saved: file.buses })
+```
+
+- **The key** is three hashes: the bus's **guide** (the one it was routed on; the entry as you wrote it matches too, `written`), its **pads** (every pad on its nets and every point its connections join: place, size, rotation, layers) and its **rules** (width, pitch, clearances, via sizes, length rules, layer count, impedance widths). The router's version isn't in it: a saved route that still fits is kept across upgrades.
+- **Changed.** A bus whose key doesn't match is routed again from its guide, with an info issue `SAVED_STALE` saying which part changed. The new routes and key come back in the report, ready to save.
+- **Rechecked.** Everything else on the board may change, so replayed copper is checked as stage 1 checks its own (pads, holes, the board edge, earlier phases' traces, the phase's other buses). Saved copper that no longer fits is routed again from its guide, with the fit check and its ways round, and an info issue `SAVED_CLASH`.
+- **Report.** A replayed bus's report has `replayed: true` and is measured from its routes (lane lengths, vias, skew, totals); the planning fields (`relax`, `tree`, `autoPath`, ...) are absent because nothing was planned.
+- **Not yet.** `farRow` buses route as a near and a far bus, saved under `DATA~near` and `DATA~far` in `report.saved`; the lanes file doesn't carry them yet.
+
+`saved` replaces `lock` (Phase 4 S), which is gone: the key does what the lock's pad check did, and a changed bus reroutes instead of failing.
+
+**Freezing in tscircuit itself.** With `circuit` in the config, the routes are valid `pcbTracePaths` for the phase, so you can also freeze them natively, with no router in the loop. That has gaps on tscircuit's side today, worth knowing before choosing it (upstream asks):
+
+- tscircuit replays a saved path without checking that its pads are still where they were: a path whose pad moved is stretched to it, silently. Our key catches that and reroutes.
+- `pcbTracePaths` must cover every connection in the phase: one stale bus means the whole phase is rerouted or fails. Our `saved` is per bus.
+- tscircuit's phase-result cache doesn't run for an `algorithmFn` phase, and its export of a phase's paths fails on some boards (MIXED-4L: "continuous layers").
 
 ## How a bundle is routed
 
@@ -331,11 +370,13 @@ Guides stay one simple line: when a bus doesn't fit its guide (a mounting hole i
 
 Along the guide, each cluster of things in the way gets its own jog, so a part comes back between them when there is room. A jog runs on through a layer change (its via row moves with it, kept 2 mm clear of the jog) but not round a bend: what's in the way too near a bend slides that whole stretch sideways instead, its ends moving along the stretches either side so every angle holds. The guide's first and last stretches never slide (their stubs fan in from the pads). A jog shorter than the outer lanes' corner cuts need is made larger, where the room allows.
 
-When the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. If nothing routes, the bus's first refusal is the error.
+Neither happens silently: each is a warning in `report.issues` (`AROUND_DETOUR`, `AROUND_FORK`) that says what was in the way and where, and whose mechanical fix is the guide the bus was routed on, ready to write into the source.
 
-A `path: "auto"` bus also takes this fallback on `AMBIGUOUS_PAD_EXIT`, `UNCOUPLED_TOO_LONG`, `SWAP_NO_ROOM`, `LAYER_MISMATCH` and `TAP_OFF_PATH`, and tries one split before the even ones: by the **pad groups** at its ends (pads chained within 2.5× the end's typical pitch whose long axes run the same way, so a row with a skipped pin stays one group and the two sides of a chip corner are two). Each pair of groups (start group, far group) becomes a sub-bus that plans its own guide; at most 8. When a sub-bus can't route beside its siblings' copper, it is routed first and the rest tried again (once per part) before the next plan. Each part's refusal names it as `B/1`, `B/2`, …. On the 64 multi-drop benchmark buses this takes `path: "auto"` from 0 to 5 passes.
+**Sub-buses are opt-in** (`around: "split"`): they are slow (tens of seconds on a big bus) and add vias. With it, when the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. If nothing routes, the bus's first refusal is the error. Without it, a bus refused with one of those codes gets `around: "split"` as a mechanical fix in its error, so an agent can opt in with one edit.
 
-Each part is its own bundle in the report, labelled `<bus>/<part>`, with `around`: `kind`, `of`, `part`, `parts`, the `lines` it carries, the `path` it was routed on and `why`. It covers buses on a direct guide (drawn, or `path: "auto"`) without tree, taps, branches, `layers`, guard lanes, `farRow`, lane swaps or a fixed `order`. A part's skew is held to the bus's `maxLengthSkew` within the part only. `around: false` refuses as drawn. In examples/cross.tsx, CROSS-HOLE forks both buses of CROSS-2L round an M3 hole where they meet, CROSS-HOLE-EDGE takes one bus round a hole at its edge, CROSS-HOLES forks each bus round holes at different points, and CROSS-HOLE-PAIR forks bus H three ways round two holes across it.
+With `around: "split"`, a `path: "auto"` bus also takes this fallback on `AMBIGUOUS_PAD_EXIT`, `UNCOUPLED_TOO_LONG`, `SWAP_NO_ROOM`, `LAYER_MISMATCH` and `TAP_OFF_PATH`, and tries one split before the even ones: by the **pad groups** at its ends (pads chained within 2.5× the end's typical pitch whose long axes run the same way, so a row with a skipped pin stays one group and the two sides of a chip corner are two). Each pair of groups (start group, far group) becomes a sub-bus that plans its own guide; at most 8. When a sub-bus can't route beside its siblings' copper, it is routed first and the rest tried again (once per part) before the next plan. Each part's refusal names it as `B/1`, `B/2`, …. On the 64 multi-drop benchmark buses this takes `path: "auto"` from 0 to 5 passes.
+
+Each part is its own bundle in the report, labelled `<bus>/<part>`, with `around`: `kind`, `of`, `part`, `parts`, the `lines` it carries, the `path` it was routed on and `why`. It covers buses on a direct guide (drawn, or `path: "auto"`) without tree, taps, branches, `layers`, guard lanes, `farRow`, lane swaps or a fixed `order`. **A bus in parts stays one match group.** Its `maxLengthSkew` (and `lengthMatchTo`) holds across all its parts, as tscircuit's DRC checks the bus: when the parts as first routed break it, they are routed again one at a time, longest first, each tuned (stubs, then its tuning zone) with the parts already settled counting as fixed lengths. `report.matchGroups` has one group for the bus, listing its `parts`; if the parts still can't be matched, the bus fails with `SKEW_EXCEEDED`, saying which part couldn't be tuned and why. Delay matching (`match: "delay"`) is still checked per part. `around: false` refuses as drawn. In examples/cross.tsx, CROSS-HOLE forks both buses of CROSS-2L round an M3 hole where they meet, CROSS-HOLE-EDGE takes one bus round a hole at its edge, CROSS-HOLES forks each bus round holes at different points, CROSS-HOLE-PAIR forks bus H three ways round two holes across it, and CROSS-HOLE-MATCH forks a length-matched bus round a hole near its edge and matches its parts as one group.
 
 ## Splitting a bus across two layers
 
@@ -383,7 +424,7 @@ A dual-row connector whose pads sit too close to pass a trace between them can't
 - **Rules.** The via sizes default to the bundle's vias (the board's smallest), and `viaToPad` to the board's via-to-pad clearance. Raise `viaToPad` for a wider solder-mask dam between pad and via; escape vias next to SMD pads should be tented. `layer` defaults to the other outer layer.
 - **Lines.** Each row's lines must sit side by side at the start (lane swaps reorder lines within a row). Rows are told apart along the approach: the lines must end on exactly two rows.
 - **Report.** The bus routes as two internal buses, `<bus>~near` and `<bus>~far`, which are two entries in `report.bundles`. A far lane's `length` includes its escape stub, and its `vias` include the escape via.
-- **Refusals.** `ROWS_TOO_CLOSE` when the escape vias don't fit between the rows (it suggests `"outside"`). `PITCH_TOO_SMALL` when a via beside the next lane breaks the via clearance. `SEGMENT_TOO_SHORT` when the guide's last straight has no room for the dip. `LANE_ORDER_MISMATCH` when the rows' lines are interleaved at the start. `CONFIG_CONFLICT` with `layers`, taps, trees, `lock`, `guardLanes` or an explicit `order`.
+- **Refusals.** `ROWS_TOO_CLOSE` when the escape vias don't fit between the rows (it suggests `"outside"`). `PITCH_TOO_SMALL` when a via beside the next lane breaks the via clearance. `SEGMENT_TOO_SHORT` when the guide's last straight has no room for the dip. `LANE_ORDER_MISMATCH` when the rows' lines are interleaved at the start. `CONFIG_CONFLICT` with `layers`, taps, trees, `guardLanes` or an explicit `order`.
 
 [ROW2-IN](examples/ROW2-IN.circuit.tsx) is a 16-line bus into a 2x8 connector at 0.5 mm pitch whose pads are 0.2 mm apart. Without `farRow` it is refused ([ROW2-PLAIN](examples/ROW2-PLAIN.circuit.tsx)). [ROW2-STAGGER](examples/ROW2-STAGGER.circuit.tsx) uses 0.6 mm escape vias in two staggered columns, [ROW2-OUT](examples/ROW2-OUT.circuit.tsx) uses `escape: "outside"`, and [ROW2-CLOSE](examples/ROW2-CLOSE.circuit.tsx) has rows too close for vias between them.
 
@@ -545,7 +586,6 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | --- | --- | --- |
 | `bus` / `pair` | the phase's only bus or pair | Bus ID (its JSX `name`). Pairs: an index, or a name: the phase's only pair, or found through `circuit` (see [notes](docs/NOTES.md)) |
 | `trace` | none | A single guided net: a `<trace name>` (with `circuit`), or the connection's name in the routing data ([Single nets](#single-nets-and-power-nets)) |
-| `lock` | none | Replay a stored route unchanged: a report's `bundles[i].locked`, or its JSON text ([Locked routes](#locked-routes-and-stable-output)) |
 | `path` | straight between the pad-group centres | Centerline in absolute board mm, at multiples of 45° (any direction with `geometry: "any-angle"`). `"auto"` plans it around everything in the way (direct entry only, see below) |
 | `layer` | the path's first vertex's `layer`, else the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's (first) layer; one outside the bus's `pcbAllowedLayers` is refused. A path vertex's `layer` changes it there ([via rows](#changing-layer-via-rows)) |
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
@@ -620,7 +660,7 @@ With the MCU level with the gap between the first and second rows (`MATRIX-GAP`)
 
 ### Planned guides (`path: "auto"`)
 
-A bus from one connector straight into another needs no drawn guide: `path: "auto"` plans one (`src/autopath.ts`). Each end starts in front of its pads, heading the way the stubs leave them. Between the ends an A* search on a square lattice finds the cheapest octilinear corridor that keeps the bundle's half width plus clearance from other nets' pads, holes and copper and from the board edge. Turns are 45° only and the straight between two turns is at least the bundle's corner length, so no corner needs cutting. The planned guide is in `report.bundles[i].autoPath.path`: pass it back as `path` to edit or lock it. On [AUTO-PATH-OFF](examples/AUTO-PATH-OFF.circuit.tsx) the default straight line runs into the part between the headers; [AUTO-PATH](examples/AUTO-PATH.circuit.tsx) routes around it. When no corridor fits on one layer, the search may change layer: a via-row move drops the whole bundle through a row of vias (the same rows as a guide vertex with `layer`), and the planned guide then carries that vertex. Layers the bundle's pads are not on cost a little more, so the bus comes back as soon as it can. By default the planner uses the top and bottom layers only (no inner layers), or just the bundle's layer when `vias: false`. It searches at a lattice step of a third of the bundle's corner length (0.2–0.5 mm) and retries once at half that step before refusing. [AUTO-PATH-VIAS](examples/AUTO-PATH-VIAS.circuit.tsx) dives under a wall of pads; the srj12 HDMI buses from the tscircuit-autorouter benchmark (samples 007–010, `tests/fixtures/srj12-sample00*.json`) each plan one via row and route with no drawn guide. When the route on a planned guide is refused in a way another plan may avoid, the planner tries again (at most 6 plans, 15 s): a stub that can't take its end's exit tries the other ways that end's pads face, and a too-short segment or a collision near an end tries larger stand-offs. A sideways-facing pad's lane must run past it, so the guide starts offset far enough for that. The refused plans are listed in `report.bundles[i].autoPath.tries`; if none routes, the first refusal is thrown. The planner only takes direct entry at both ends (no taps, fanout, tree or split bundles).
+A bus from one connector straight into another needs no drawn guide: `path: "auto"` plans one (`src/autopath.ts`). Each end starts in front of its pads, heading the way the stubs leave them. Between the ends an A* search on a square lattice finds the cheapest octilinear corridor that keeps the bundle's half width plus clearance from other nets' pads, holes and copper and from the board edge. Turns are 45° only and the straight between two turns is at least the bundle's corner length, so no corner needs cutting. The planned guide is in `report.bundles[i].autoPath.path`: pass it back as `path` to edit it. On [AUTO-PATH-OFF](examples/AUTO-PATH-OFF.circuit.tsx) the default straight line runs into the part between the headers; [AUTO-PATH](examples/AUTO-PATH.circuit.tsx) routes around it. When no corridor fits on one layer, the search may change layer: a via-row move drops the whole bundle through a row of vias (the same rows as a guide vertex with `layer`), and the planned guide then carries that vertex. Layers the bundle's pads are not on cost a little more, so the bus comes back as soon as it can. By default the planner uses the top and bottom layers only (no inner layers), or just the bundle's layer when `vias: false`. It searches at a lattice step of a third of the bundle's corner length (0.2–0.5 mm) and retries once at half that step before refusing. [AUTO-PATH-VIAS](examples/AUTO-PATH-VIAS.circuit.tsx) dives under a wall of pads; the srj12 HDMI buses from the tscircuit-autorouter benchmark (samples 007–010, `tests/fixtures/srj12-sample00*.json`) each plan one via row and route with no drawn guide. When the route on a planned guide is refused in a way another plan may avoid, the planner tries again (at most 6 plans, 15 s): a stub that can't take its end's exit tries the other ways that end's pads face, and a too-short segment or a collision near an end tries larger stand-offs. A sideways-facing pad's lane must run past it, so the guide starts offset far enough for that. The refused plans are listed in `report.bundles[i].autoPath.tries`; if none routes, the first refusal is thrown. The planner only takes direct entry at both ends (no taps, fanout, tree or split bundles).
 
 `examples/direct.tsx` (`DIRECT-GAP`) wires the same 16 keys directly, one line per switch with no diodes, rows or columns, and collects all 16 in that gap. Row 1 drops in from above, row 2 rises in from below, and rows 3 and 4 run up the free channels between the switch columns (`approach` waypoints). All on the top layer; ground is chained on the bottom.
 
@@ -802,11 +842,57 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 - **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is. The pads at the bundle's other end keep their shapes: each lane leaves its pad along its long axis, as on any bundle.
 - **Length.** tscircuit's DRC measures a connection pin to pin, fanout trace included, so the router does too: a lane's `length` (and its `delay` under `match: "delay"`) includes the fanout trace from the pin to its exit, given on its own as `fanoutLength`. `maxLengthSkew`, the length bounds and length tuning all see that total (MIXED-4L's USB pair: the MCU's two fanout traces differ by 0.12 mm, which the pair's stub tuning takes up).
 
+## Partial results and issues
+
+**One bus that can't be routed doesn't blank the phase.** The other bundles are routed, the failed one is left out (tscircuit marks its traces missing), and `report.failed` names it. The phase fails only when nothing routes. `strict: true` in the config gives the old all-or-nothing behaviour: the first failure fails the phase.
+
+**Issues.** `report.issues` lists everything the phase has to say, in one shape for all three severities:
+
+- `error`: the bundle wasn't routed.
+- `warning`: it was routed, with a compromise worth a look: a detour, fork or split it wasn't asked for (`AROUND_*`), a reference-plane gap, crosstalk.
+- `info`: it was routed and something changed that needs no action: an end snapped onto its pads, relaxing kept the guide as routed.
+
+```ts
+{ id: "H-1", severity: "error", code: "BUNDLE_DOES_NOT_FIT", bus: "H", at: "path (-40, 0)–(40, 0)", what: "16 lanes need 9.2 mm …",
+  fixes: [{ kind: "mechanical", why: "let the router go round what's in the way (around) …", guide: { bus: "H", around: true, path: [ … ] } },
+          { kind: "design", question: "The lanes don't fit beside this stretch. How should the bus make room?", options: [ … ] }] }
+```
+
+A **mechanical** fix is the bus's whole replacement guide: swap it in for the bus's entry and route again. A **design** fix is a question with options, for the user to decide. Some options carry a guide. Fixes aren't tried before they're offered: the next run checks them. A bus that went round something gets a warning whose mechanical fix is the guide it was routed on, so accepting it writes the way round into the source. `AMBIGUOUS_PAD_EXIT` asks about pin assignment first (pins on one side, in lane order), then a `<breakout>` before this phase, then `entry: "fanout"`.
+
+**In circuit JSON.** Only an error's message reaches circuit JSON, so every message ends with a short tag naming its issue: `[guided-lanes:v1 H-1 BUNDLE_DOES_NOT_FIT]`. When the phase routes with some bundles left out, it completes, so tscircuit records only the missing traces. With `circuit` in the config, each left-out bundle's error is also written as a `pcb_autorouting_error` with its tag. Warnings and notes stay in the report, because tscircuit has no way for a routing phase to return them (an upstream ask).
+
+## Checking a board: the lanes file
+
+```sh
+bunx guided-lanes check board.tsx            # writes board.lanes.json beside it
+bunx guided-lanes check board.tsx --json     # also prints the file
+```
+
+`check` renders the board (its default export: a component or an element) and writes one file with everything an agent needs after a run, one entry per bus, pair or trace:
+
+```json
+{ "version": 1,
+  "buses": {
+    "H": { "status": "failed", "guide": { "bus": "H", "around": false, "path": [ … ] },
+           "issues": [ { "id": "H-1", "severity": "error", "code": "BUNDLE_DOES_NOT_FIT", "fixes": [ … ] } ] },
+    "V": { "status": "routed", "guide": { … }, "issues": [] } } }
+```
+
+- `status`: `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it).
+- `guide`: the guide it was routed on (`report.guides`), or its entry as written when it failed. `guidesOf(file)` gives them back as a phase's `bundles`.
+- `issues`: as in the report, each with its fixes. Issues about the phase as a whole (connections in no bundle) are under `phase`.
+- `key`, `routes` (routed buses): its saved routes and the key they replay under (see [Saved routes](#saved-routes-and-stable-output)). Pass the file's `buses` back as the phase's `saved`.
+
+The exit code is 1 when any bus isn't routed. The file's JSON Schema is [schema/lanes-file.schema.json](schema/lanes-file.schema.json), generated from the types in src/lanes-file.ts (`bun run schema`; a test fails when it is out of date). A board with several guided-lanes phases names each with `name` in its config, and each entry carries its `phase`.
+
+**The fix loop.** An agent reads the file, swaps each failed bus's guide for a mechanical fix, routes again and repeats; a design fix goes to the user. tests/lanes-file.test.tsx runs that loop on CROSS-HOLE-EDGE: one round of mechanical fixes routes every bus.
+
 ## Errors
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
 
-`UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `LOCK_PAD_MOVED`, `LOCK_STALE`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
+`UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TAP_OFF_PATH`, `CONFIG_CONFLICT`, `LENGTH_OUT_OF_BOUNDS`, `INVALID_STACKUP`, `UNKNOWN_LAYER`, `FANOUT_EXITS_CROSS`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `TUNE_ZONE_UNSUPPORTED`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`.
 
 ## Limits
 

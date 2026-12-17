@@ -327,7 +327,7 @@ export function stretchBlockers(srj: SimpleRouteJsonInput, cfg: BundleConfig, in
 export function checkFit(srj: SimpleRouteJsonInput, cfg: BundleConfig, index = 0): FitResult {
   const label = bundleLabel(cfg, index)
   const skip = (why: string): FitResult => ({ bundle: label, skipped: why, misfits: [] })
-  if (cfg.lock !== undefined) return skip("locked: the stored route is replayed and rechecked")
+  if (cfg.replay !== undefined) return skip("saved: the saved routes are replayed and rechecked")
   if (cfg.tree) return skip("the planner draws the tree; stage 1 checks it")
   if (!cfg.path) return skip("no guide drawn (the default straight path is checked by stage 1)")
   const entry = cfg.entry ?? "direct"
