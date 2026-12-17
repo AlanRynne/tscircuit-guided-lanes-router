@@ -189,9 +189,12 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const viaCost = opts.viaCost ?? 0.5
   const rowCost = N * viaCost + 2
 
-  // Clearance field per layer: the room each lattice point has (mm beyond what the bundle needs).
+  // Clearance field per layer: the room each lattice point has (mm beyond what the bundle needs). The ends are
+  // checked first on a field over just the cells their leads cross: a bundle with no room to leave its pads is
+  // refused before the whole board's field is built (the same values: a point's room doesn't depend on the window).
   const margin = 1
-  const rooms = layers.map((l) => clearanceField(srj, rb, l, { nx, ny, at, h }, dMax, margin, [A, B], [S0, E0], opts.copper ?? []))
+  const fieldOver = (i0: number, j0: number, wx: number, wy: number) =>
+    layers.map((l) => clearanceField(srj, rb, l, { nx: wx, ny: wy, at: (i, j) => at(i + i0, j + j0), h }, dMax, margin, [A, B], [S0, E0], opts.copper ?? []))
 
   // The ends: per lateral offset, the guide's end point, its lead's far point (a lattice cell), and the cost.
   interface End {
@@ -200,7 +203,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     cost: number
     lead: number
   }
-  const endsOf = (g: EndGroup, P0: Pt, okLayers: number[]): Map<number, End>[] => {
+  const endsOf = (g: EndGroup, P0: Pt, okLayers: number[], room: (l: number, dc: number, cell: number) => number): Map<number, End>[] => {
     const lat = perpLeft(g.n)
     const [lo, hi] = g.offsets
     const M = Math.ceil(Math.max(maxOffset(g), Number.isFinite(lo) ? Math.abs(lo) : 0, Number.isFinite(hi) ? Math.abs(hi) : 0) / h)
@@ -222,7 +225,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
         let clear = along > 0
         for (let t = 0; t <= steps && clear; t++) {
           const c2 = cellOf(add(pt, mul(g.n, (along * t) / steps)))
-          clear = c2 >= 0 && rooms[l]![octant(g.n) % 4]![c2]! >= 0
+          clear = c2 >= 0 && room(l, octant(g.n) % 4, c2) >= 0
         }
         if (!clear) continue
         const e = { pt, cell, cost: along + Math.abs(off) * offsetCost, lead: along }
@@ -232,10 +235,31 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     }
     return byLayer
   }
-  const starts = endsOf(A, S0, startLayers)
-  const goals = endsOf(B, E0, [...endLayers])
+  // The cells the ends' leads cross (every lead clear, so none is skipped), then their window's field.
+  let wi0 = nx, wj0 = ny, wi1 = -1, wj1 = -1
+  const visit = (_l: number, _dc: number, c: number) => {
+    const i = c % nx
+    const j = Math.floor(c / nx)
+    wi0 = Math.min(wi0, i)
+    wi1 = Math.max(wi1, i)
+    wj0 = Math.min(wj0, j)
+    wj1 = Math.max(wj1, j)
+    return 0
+  }
+  endsOf(A, S0, startLayers, visit)
+  endsOf(B, E0, [...endLayers], visit)
+  let starts: Map<number, End>[] = layers.map(() => new Map())
+  let goals: Map<number, End>[] = layers.map(() => new Map())
+  if (wi1 >= 0) {
+    const wx = wi1 - wi0 + 1
+    const window = fieldOver(wi0, wj0, wx, wj1 - wj0 + 1)
+    const inWindow = (l: number, dc: number, c: number) => window[l]![dc]![(Math.floor(c / nx) - wj0) * wx + (c % nx) - wi0]!
+    starts = endsOf(A, S0, startLayers, inWindow)
+    goals = endsOf(B, E0, [...endLayers], inWindow)
+  }
   if (!starts.some((m) => m.size) || !goals.some((m) => m.size))
     fail("BUNDLE_DOES_NOT_FIT", rb, `path: "auto": no room for the bundle to leave the ${starts.some((m) => m.size) ? "far" : "start"} end's pads straight on any layer they are on`, "path")
+  const rooms = fieldOver(0, 0, nx, ny)
 
   // A* over (layer, cell, heading, steps since the last turn).
   const cells = nx * ny
