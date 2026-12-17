@@ -235,11 +235,9 @@ describe("relax pipeline on every fixture", () => {
       // relaxTree (the default) and the corner-cutting stand-in, which backs off more often.
       for (const pipeline of [{}, { relax: cornerCut(3) }]) {
         const on = solveGuidedLanes(srj, { ...base, relax: true, pipeline }, declarations).report
-        if (process.env.RELAX_LOG) console.log(f.id, pipeline.relax ? "cut" : "tree", JSON.stringify(on.bundles.map((b, i) => [+(off.bundles[i]?.totalLength ?? NaN).toFixed(2), +b.totalLength.toFixed(2), off.bundles[i]?.bends, b.bends, b.relax?.kept, b.relax?.rechecks, b.relax?.reason?.slice(0, 90)])))
-        on.bundles.forEach((b) => {
-          // Partial results: a bundle stage 1 refuses with relax off is left out of that report, not thrown.
-          const was = off.bundles.find((x) => x.bundle === b.bundle)
-          if (!was) return
+        if (process.env.RELAX_LOG) console.log(f.id, pipeline.relax ? "cut" : "tree", JSON.stringify(on.bundles.map((b, i) => [+off.bundles[i]!.totalLength.toFixed(2), +b.totalLength.toFixed(2), off.bundles[i]!.bends, b.bends, b.relax?.kept, b.relax?.rechecks, b.relax?.reason?.slice(0, 90)])))
+        on.bundles.forEach((b, i) => {
+          const was = off.bundles[i]!
           expect(b.totalLength).toBeLessThanOrEqual(was.totalLength + 1e-6)
           expect(b.bends).toBeLessThanOrEqual(was.bends)
           expect(b.relax).toBeDefined()
