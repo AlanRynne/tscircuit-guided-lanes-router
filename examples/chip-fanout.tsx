@@ -49,8 +49,8 @@ const bundles = (extra: Partial<BundleInput> = {}): BundleInput[] => [{ bus: "BU
 
 export const chipFanoutOff: Fixture & { expect: string } = {
   id: "CHIP-FANOUT-OFF",
-  title: 'Pins on all four sides of a QFN, path: "auto" alone: the back pins\' leads run too far uncoupled',
-  expect: "UNCOUPLED_TOO_LONG",
+  title: 'Pins on all four sides of a QFN, path: "auto" alone: pins on the far side have no exit that faces the lane',
+  expect: "AMBIGUOUS_PAD_EXIT",
   bundles: bundles(),
   board: chipFanoutBoard(FOUR_SIDE_PINS, { x: 12, y: -4 }),
 }

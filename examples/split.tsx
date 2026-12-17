@@ -43,7 +43,8 @@ export const splitOneLayerFixture: Fixture & { expect: string } = {
   id: "SPLIT2",
   title: "The same 16-line bus on one layer: it doesn't fit the gap",
   expect: "BUNDLE_DOES_NOT_FIT",
-  bundles: splitBundles(),
+  // As drawn (`around: false`); by default the router would take the bus round the holes.
+  bundles: splitBundles({ around: false }),
   board: splitBoard(),
 }
 

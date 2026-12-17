@@ -5,6 +5,7 @@ import { renderWithLanes } from "./fixtures/harness"
 import { dir, isMultipleOf45, type Pt } from "../src/geometry"
 import { readFileSync } from "fs"
 import { formatGuides, solveGuidedLanes, suggestGuides } from "../src"
+import { splitEnds } from "../src/autopath"
 
 setDefaultTimeout(30_000)
 
@@ -75,16 +76,15 @@ describe('planned guides with layer changes (path: "auto")', () => {
       expect(traces.reduce((k, t) => k + t.route.filter((p) => p.route_type === "via").length, 0)).toBe(19)
     })
 
-  // Pins on two sides of a QFP corner: the average exit (the diagonal) leaves the right-side pins no stub, so the
-  // first plan is refused; the retry leaves along the top-side pins' exit, and then offset so the right-side
-  // pins' lanes run past them.
-  test("QFP corner pins: retried with another exit, all lines routed", () => {
+  // Pins on two sides of a QFP corner: the guide leaves along the average exit (the diagonal between them) and
+  // each pin gets its own lead onto it (src/corner.ts), so the first plan routes.
+  test("QFP corner pins: per-pin leads, all lines routed on the first plan", () => {
     const { traces, report } = solveGuidedLanes(cornerSrj() as any, { bundles: [{ bus: "B0", path: "auto", maxUncoupled: "15mm" }] })
     expect(traces.length).toBe(5)
     const planned = report.bundles[0]!.autoPath!
-    // Leaving up along the top-side pins, centred, still leaves the right-side pins' lanes behind them; offset, it routes.
-    expect(planned.tries).toEqual(["exits avg/avg, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT", "exits ↑/↓, stand-off +0/0 mm: AMBIGUOUS_PAD_EXIT"])
-    expect(planned.path[1]!.x).toBeCloseTo(planned.path[0]!.x, 6)
+    expect(planned.tries).toBeUndefined()
+    const d = { x: planned.path[1]!.x - planned.path[0]!.x, y: planned.path[1]!.y - planned.path[0]!.y }
+    expect(d.x).toBeCloseTo(d.y, 6)
   })
 
   test("suggestGuides on a direct-entry bus returns the planned guide, layer vertex included", () => {
@@ -120,3 +120,27 @@ function cornerSrj() {
   for (let k = 0; k < 6; k++) obstacles.push({ type: "rect", layers: ["top"], center: { x: 4, y: 2.0 - k * 0.5 }, width: 1.5, height: 0.3, connectedTo: [`nc_r${k}`] })
   return { layerCount: 2, minTraceWidth: 0.15, bounds: { minX: -10, maxX: 30, minY: -10, maxY: 30 }, obstacles, connections, buses: [{ busId: "B0", connectionNames: connections.map((c: any) => c.name) }] }
 }
+
+describe("splitting a bundle's pads into its two ends", () => {
+  // A long column (x = 0, y = 0..15) wired to a short row beside its bottom: the column's top pads are nearer the
+  // row's pads than the column's own first pad, which nearest-pad splitting got wrong.
+  const pad = (x: number, y: number) => ({ pos: { x, y } }) as any
+  const pairs = Array.from({ length: 6 }, (_, k) => [pad(0, 15 - 3 * k), pad(3 + 0.5 * k, 1)])
+  test("one pad of each lane at each end, whatever the order the pads are listed in", () => {
+    const listed = pairs.map((p, k) => (k % 2 ? [p[1], p[0]] : p))
+    const [A, B] = splitEnds(listed)
+    expect(A.every((q) => q.pos.x === 0)).toBe(true)
+    expect(B.every((q) => q.pos.y === 1)).toBe(true)
+  })
+
+  // A chip's 0.5 mm pin column beside a 2.54 mm header column (srj05 breakout): both ends run the same way, so a
+  // 2-means split cut across them and put half chip, half header at each end.
+  test("a fine-pitch column beside a long header column: each end is one column", () => {
+    const side = Array.from({ length: 17 }, (_, k) => [pad(0, -4 + 0.5 * k), pad(6, -20.32 + 2.54 * k)])
+    const listed = side.map((p, k) => (k % 3 ? p : [p[1], p[0]]))
+    const [A, B] = splitEnds(listed)
+    expect(A.map((q) => q.pos.x)).toEqual(Array(17).fill(A[0]!.pos.x))
+    expect(B.map((q) => q.pos.x)).toEqual(Array(17).fill(B[0]!.pos.x))
+    expect(A[0]).toBe(listed[0]![0])
+  })
+})

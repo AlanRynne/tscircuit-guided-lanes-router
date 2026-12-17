@@ -12,7 +12,7 @@ const render = (id: string) => {
 describe('fanout step (fanout: "auto", examples/chip-fanout.tsx)', () => {
   test('path: "auto" alone refuses pins on all four sides of a QFN', async () => {
     const r = await render("CHIP-FANOUT-OFF")
-    expect(r.errors[0]?.message ?? "").toMatch(/^UNCOUPLED_TOO_LONG/)
+    expect(r.errors[0]?.message ?? "").toMatch(/^AMBIGUOUS_PAD_EXIT/)
   })
 
   test("CHIP-FANOUT: the chip end is fanned out, every line routes, DRC is clean", async () => {
@@ -22,7 +22,7 @@ describe('fanout step (fanout: "auto", examples/chip-fanout.tsx)', () => {
     const f = r.report!.bundles[0]!.fanout!
     expect(f.ends.length).toBe(1)
     expect(f.ends[0]!.end).toBe(0)
-    expect(f.tries[0]).toMatch(/^not fanned: UNCOUPLED_TOO_LONG/)
+    expect(f.tries[0]).toMatch(/^not fanned: AMBIGUOUS_PAD_EXIT/)
     // Each connection gets escape copper and a lane.
     const names = new Set(r.traces.map((t: any) => t.source_trace_id))
     expect(names.size).toBe(FOUR_SIDE_PINS.length)
