@@ -31,7 +31,9 @@ const pt = (p: Pt): Pt => ({ x: p.x, y: p.y })
 function userEntry(cfg: BundleConfig): BundleInput {
   const out: Record<string, unknown> = { ...cfg }
   for (const k of INTERNAL) delete out[k]
-  if (cfg.autoPath && out.path === undefined) delete out.path
+  // A planned bus keeps its planner switch: the entry as written is `path: "auto"`, so a failed bus loops back to the
+  // same plan, and its fixes (split, brief D-011) see that it was planned.
+  if (cfg.autoPath && out.path === undefined) out.path = "auto"
   return out as BundleInput
 }
 

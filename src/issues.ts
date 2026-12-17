@@ -176,11 +176,24 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
-  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't.
-  if (splitMayHelp(guide as BundleConfig, err.code))
+  // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
+  // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
+  // D-017: on the designer benchmark and srj12-007 that fix never routed).
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT"))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
+  // The ladder (brief D-017): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
+  // user's intent (D-001), so this is a design option for the user, never a mechanical fix the loop takes alone.
+  if (path && splitMayHelp({ ...(guide as BundleConfig), path: "auto" } as never, err.code))
+    fixes.push({
+      kind: "design",
+      question: "The drawn guide can't be routed. Keep drawing, or let the planner suggest one?",
+      options: [
+        { label: "Change the drawn guide", consequence: "edit the path as this error says, and route again" },
+        { label: "Let the planner plan it", consequence: 'path: "auto" plans a corridor between the ends; if it is refused too, its fixes offer sub-buses', guide: { ...guide, path: "auto" } },
+      ],
+    })
   return fixes
 }
 

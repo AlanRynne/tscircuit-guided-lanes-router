@@ -3,6 +3,7 @@ import { RootCircuit } from "@tscircuit/core"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { fixesFor, issueTag } from "../src/issues"
+import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
 import { renderWithLanes } from "./fixtures/harness"
 
@@ -96,16 +97,39 @@ describe("issues: each with its fixes", () => {
     const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     const split = (g: object, code: string) =>
       fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any).find((f) => f.kind === "mechanical" && f.guide.around === "split")
-    expect(split(guide, "SEGMENT_TOO_SHORT")).toMatchObject({ guide: { ...guide, around: "split" } })
-    expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toBeDefined()
+    expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toMatchObject({ guide: { ...guide, around: "split" } })
+    // A drawn guide's short segment is in the guide itself: every sub-bus would inherit it (brief D-017).
+    expect(split(guide, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, path: "auto" }, "SEGMENT_TOO_SHORT")).toBeDefined()
     // Only "auto" guides split on a pad exit (one sub-bus per pad group).
     expect(split(guide, "AMBIGUOUS_PAD_EXIT")).toBeUndefined()
     expect(split({ ...guide, path: "auto" }, "AMBIGUOUS_PAD_EXIT")).toBeDefined()
     // Not where the user turned around off, already allows splits, or around doesn't apply.
-    expect(split({ ...guide, around: false }, "SEGMENT_TOO_SHORT")).toBeUndefined()
-    expect(split({ ...guide, around: "split" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
-    expect(split({ ...guide, tree: "auto" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, around: false }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
+    expect(split({ ...guide, around: "split" }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
+    expect(split({ ...guide, tree: "auto" }, "BUNDLE_DOES_NOT_FIT")).toBeUndefined()
     expect(split(guide, "SKEW_EXCEEDED")).toBeUndefined()
+  })
+
+  test("the ladder: a planner refusal offers split first; a drawn guide's refusal offers the planner as a design option", () => {
+    const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
+    const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
+    expect(auto.find((f) => f.kind === "mechanical")).toMatchObject({ guide: { bus: "BUS", path: "auto", around: "split" } })
+    const drawn = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
+    for (const code of ["BUNDLE_DOES_NOT_FIT", "SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION"]) {
+      const fixes = fixesFor(err(code), drawn as any)
+      const planner = fixes.flatMap((f) => (f.kind === "design" ? f.options : [])).find((o) => o.guide?.path === "auto")
+      expect(planner?.guide, code).toEqual({ ...drawn, path: "auto" })
+      // Never mechanical: a drawn guide is the user's intent (D-001).
+      expect(fixes.some((f) => f.kind === "mechanical" && f.guide.path === "auto"), code).toBe(false)
+    }
+    // A planned guide isn't offered the planner again, and a tree isn't offered it at all.
+    expect(auto.flatMap((f) => (f.kind === "design" ? f.options : [])).some((o) => o.guide?.path === "auto")).toBe(false)
+    expect(fixesFor(err("BUNDLE_DOES_NOT_FIT"), { ...drawn, tree: "auto" } as any).flatMap((f) => (f.kind === "design" ? f.options : [])).some((o) => o.guide?.path === "auto")).toBe(false)
+  })
+
+  test("a planned bus that fails keeps path: \"auto\" in its returned guide, so it loops back to the same plan", () => {
+    expect(guideOf({ bus: "BUS", autoPath: true, maxUncoupled: "15mm" } as any)).toEqual({ bus: "BUS", path: "auto", maxUncoupled: "15mm" })
   })
 
   test("every error has at least one fix", () => {

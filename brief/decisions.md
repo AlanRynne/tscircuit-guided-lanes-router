@@ -63,6 +63,11 @@ Code: src/pipeline.ts.
 A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a nightly regression, not the goal. To add: a designer-shaped staged set, a fix-loop count, a hand-off test.
 Code: scripts/bench.ts.
 
+### D-017 · 2026-12-17 · The fix loop climbs a ladder · in force
+A refusal's fixes go from the planner's guide, to the planner with sub-buses, to a drawn guide, to a breakout or a pin change ([flow.md](flow.md#the-ladder-d-017)). A planned bus that fails returns its entry as written (`path: "auto"`), so it loops back to the same plan and its refusal offers `around: "split"`. A drawn guide that fails offers the planner's guide as a design option, decided by Alan. Split is not offered for a drawn guide's `SEGMENT_TOO_SHORT`.
+Why: run as-is on srj12-007, the fix loop never routed the bus: the planner's switch was dropped from the failed bus's guide, so split was never offered and the guide looped back as a straight line. With it, srj12 007-010 route in two runs each. Split on a drawn guide's short segment failed on every try (designer benchmark, srj12-007). Plan: [errors that steer the fix loop](https://claude.ai/artifact/E9WXnCWKzi9SvNrNxzgNAd).
+Code: src/guide.ts, src/issues.ts.
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
