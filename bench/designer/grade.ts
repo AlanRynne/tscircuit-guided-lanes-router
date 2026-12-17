@@ -6,7 +6,7 @@
  * no more vias than the default autorouter used on the same bus.
  *
  * Refusal quality (a bus that doesn't route): an error code, a fix, and whether the agent's fix loop (swap in the
- * first mechanical fix, route again, at most 2 rounds) gets it routed with intent kept. A refusal whose only fixes
+ * first mechanical fix, route again, at most 8 runs; `--rounds N`) gets it routed with intent kept. A refusal whose only fixes
  * are design questions is counted as "asks the user": right when the fix is a pin or placement change.
  */
 import type { BoardCase } from "./cases"

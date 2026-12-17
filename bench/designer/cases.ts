@@ -39,6 +39,9 @@ const pair = (a: string, b: string): Srj13Bus => ({ name: `${a}_${b}`, a, b })
 
 export const CASES: BoardCase[] = [
   ...["006", "007", "008", "009", "010"].map(srj12),
+  // The same boards with a hand-drawn guide (via row to bottom near the HDMI connector): for the router-built local
+  // fixes of a drawn guide (D-019). The bare ids above use path "auto".
+  ...["007", "008", "009", "010"].map((n) => ({ ...srj12(n), id: `srj12-${n}-hand`, title: `srj12 sample ${n}, hand-drawn guide` })),
   {
     id: "srj13-04",
     group: "B",

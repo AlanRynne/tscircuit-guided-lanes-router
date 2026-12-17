@@ -23,8 +23,10 @@ const opt = (f: string) => (args.includes(f) ? args[args.indexOf(f) + 1] : undef
 const OUT = opt("--out") ?? join(DATA, "designer-run")
 const JOBS = Number(opt("--jobs") ?? 3)
 // A whole srj13 board takes the default router over 50 min (example-04, 17 Dec): give each hand-off render 5 h.
+// The fix loop: up to this many runs after the first (D-019 took 6 on srj12-007 by hand).
+const ROUNDS = Number(opt("--rounds") ?? 8)
 const HANDOFF_S = Number(opt("--handoff-timeout") ?? 18000)
-const ids = args.filter((a, i) => !a.startsWith("--") && !["--jobs", "--out", "--handoff-timeout"].includes(args[i - 1] ?? ""))
+const ids = args.filter((a, i) => !a.startsWith("--") && !["--jobs", "--out", "--handoff-timeout", "--rounds"].includes(args[i - 1] ?? ""))
 const cases = CASES.filter((c) => !ids.length || ids.includes(c.id))
 const WORKER = join(import.meta.dir, "worker.tsx")
 const ROOT = join(import.meta.dir, "../..")
@@ -75,7 +77,7 @@ const errorsOf = (r: any) =>
  * The fix loop an agent runs (brief flow.md): for each bus with an error, swap in its first mechanical fix; route
  * again; at most `max` rounds. Returns each round's render.
  */
-async function fixLoop(c: BoardCase, first: any, dir: string, max = 2): Promise<any[]> {
+async function fixLoop(c: BoardCase, first: any, dir: string, max = ROUNDS): Promise<any[]> {
   const rounds: any[] = []
   let cur = first
   for (let r = 1; r <= max; r++) {
