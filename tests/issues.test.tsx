@@ -1,0 +1,107 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { RootCircuit } from "@tscircuit/core"
+import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
+import { allFixtures } from "../examples/fixtures"
+import { fixesFor, issueTag } from "../src/issues"
+import { ERROR_CODES, GuidedLanesError } from "../src/errors"
+import { renderWithLanes } from "./fixtures/harness"
+
+setDefaultTimeout(120_000)
+
+const fixture = (id: string) => allFixtures.find((f) => f.id === id)!
+const TAG = /\[guided-lanes:v1 ([^\s\]]+) ([A-Z_]+)\]$/
+
+describe("partial results: one bus that can't be routed doesn't blank the phase", () => {
+  // H can't fit past the hole as drawn (around: false); V routes.
+  const bundles = crossBundles.map((b) => (b.bus === "H" ? { ...b, around: false } : b))
+
+  test("the other bus is routed; the failed one is in report.failed and report.issues", async () => {
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, bundles)
+    expect(r.report!.failed).toEqual(["H"])
+    expect(r.report!.bundles.map((b) => b.bundle)).toEqual(["V"])
+    expect(new Set(r.traces.map((t) => t.source_trace_id)).size).toBe(16)
+    const err = r.report!.issues!.find((i) => i.severity === "error")!
+    expect(err).toMatchObject({ id: "H-1", code: "BUNDLE_DOES_NOT_FIT", bus: "H" })
+    // The failed bus keeps its guide as written, so it can be fixed and passed back.
+    expect(r.report!.guides![0]).toMatchObject({ bus: "H", around: false })
+    // tscircuit marks H's traces missing.
+    expect(r.errors.some((e) => e.type === "pcb_trace_missing_error")).toBe(true)
+  })
+
+  test("with circuit in the config, the left-out bus's error also reaches circuit JSON, tagged", async () => {
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, bundles, {}, true)
+    const msgs = r.errors.filter((e) => e.type === "pcb_autorouting_error").map((e) => e.message as string)
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0]!).toMatch(/^BUNDLE_DOES_NOT_FIT in bundle "H"/)
+    expect(msgs[0]!.match(TAG)!.slice(1)).toEqual(["H-1", "BUNDLE_DOES_NOT_FIT"])
+  })
+
+  test("strict: all or nothing, as before", async () => {
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, bundles, { strict: true })
+    expect(r.report).toBeUndefined()
+    expect(r.traces).toHaveLength(0)
+    const msg = r.errors.find((e) => e.type === "pcb_autorouting_error")!.message as string
+    expect(msg.match(TAG)!.slice(1)).toEqual(["H-1", "BUNDLE_DOES_NOT_FIT"])
+  })
+
+  test("a phase where nothing routes fails with the first error, tagged", async () => {
+    const f = fixture("FIT1")
+    const r = await renderWithLanes(f.board, f.bundles)
+    const msg = r.errors.find((e) => e.type === "pcb_autorouting_error")!.message as string
+    expect(msg).toMatch(/^BUNDLE_DOES_NOT_FIT/)
+    expect(msg).toMatch(TAG)
+  })
+})
+
+describe("issues: each with its fixes", () => {
+  test("BUNDLE_DOES_NOT_FIT: a mechanical fix is the whole guide with the stretch moved, and design options", async () => {
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, crossBundles.map((b) => (b.bus === "H" ? { ...b, around: false } : b)))
+    const err = r.report!.issues!.find((i) => i.severity === "error")!
+    const mech = err.fixes.filter((f) => f.kind === "mechanical")
+    expect(mech.length).toBeGreaterThan(0)
+    for (const m of mech) if (m.kind === "mechanical") expect(m.guide.bus).toBe("H")
+    expect(mech.some((m) => m.kind === "mechanical" && m.guide.around === true)).toBe(true)
+    expect(err.fixes.some((f) => f.kind === "design" && f.options.length >= 2)).toBe(true)
+  })
+
+  test("a mechanical fix routes: the around fix passed back routes H", async () => {
+    const bundles = crossBundles.map((b) => (b.bus === "H" ? { ...b, around: false } : b))
+    const first = await renderWithLanes(crossHoleEdgeFixture.board, bundles)
+    const fix = first.report!.issues!.find((i) => i.bus === "H")!.fixes.find((f) => f.kind === "mechanical" && f.guide.around === true)!
+    const again = await renderWithLanes(crossHoleEdgeFixture.board, first.report!.guides!.map((g) => (g.bus === "H" && fix.kind === "mechanical" ? fix.guide : g)))
+    expect(again.report!.failed).toBeUndefined()
+    expect(again.errors).toEqual([])
+  })
+
+  test("a bus that went round something is a warning whose mechanical fix is the guide it was routed on", async () => {
+    const r = await renderWithLanes(crossHoleEdgeFixture.board, crossBundles)
+    const w = r.report!.issues!.filter((i) => i.bus === "H" && i.code.startsWith("AROUND_"))
+    expect(w).toHaveLength(1)
+    expect(w[0]!.severity).toBe("warning")
+    const fix = w[0]!.fixes[0]!
+    expect(fix.kind).toBe("mechanical")
+    if (fix.kind === "mechanical") expect(fix.guide).toEqual(r.report!.guides![0]!)
+  })
+
+  test("AMBIGUOUS_PAD_EXIT asks about pin assignment first, then a breakout, then fanout entry", () => {
+    const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
+    const fixes = fixesFor(new GuidedLanesError("AMBIGUOUS_PAD_EXIT", "BUS", "pad J1.pin1 faces two ways"), guide)
+    const d = fixes.find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    expect(d.options.map((o) => o.label)).toEqual(["Reassign pins to one side", "Fan out first (breakout)", "Start from given points"])
+    expect(d.options[2]!.guide).toEqual({ ...guide, entry: "fanout" })
+  })
+
+  test("every error has at least one fix", () => {
+    for (const code of Object.keys(ERROR_CODES) as (keyof typeof ERROR_CODES)[])
+      expect(fixesFor(new GuidedLanesError(code, "B", "x"), { bus: "B" }).length, code).toBeGreaterThan(0)
+  })
+
+  test("the tag is short: the issue's id and code", () => {
+    expect(issueTag({ id: "DATA-1", code: "BUNDLE_DOES_NOT_FIT" })).toBe("[guided-lanes:v1 DATA-1 BUNDLE_DOES_NOT_FIT]")
+  })
+
+  test("RootCircuit has the db the left-out errors go into", () => {
+    expect(typeof (new RootCircuit() as unknown as { db: { pcb_autorouting_error: { insert: unknown } } }).db.pcb_autorouting_error.insert).toBe("function")
+  })
+})

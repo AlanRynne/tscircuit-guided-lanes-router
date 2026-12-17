@@ -1,10 +1,12 @@
 import { GuidedLanesSolver, phaseOptions } from "./solver"
 import { withTiming } from "./perf"
-import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 import { bundleFromInput } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
 import { guideOf } from "./guide"
+import { issueTag, type LaneIssue } from "./issues"
+import { GuidedLanesError } from "./errors"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
@@ -122,6 +124,7 @@ export function solveGuidedLanes(
   })
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
+    tagError(err, solver)
     if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
     throw err
   }
@@ -157,8 +160,46 @@ export function solveGuidedLanes(
     }
   }
   if (timing) report.timing = timing
+  reportFailures(report, config)
   config.onReport?.(report)
   return { traces, report, solver }
+}
+
+/**
+ * A phase that routed with some bundles left out completes with the rest, so tscircuit only marks the missing
+ * traces. With `circuit` in the config, each left-out bundle's error also goes into circuit JSON as a
+ * `pcb_autorouting_error`, its message ending in the issue's tag, as a failed phase's would.
+ */
+function reportFailures(report: GuidedLanesReport, config: GuidedLanesConfig) {
+  const db = (config.circuit as { db?: { pcb_autorouting_error?: { insert(e: object): unknown } } } | undefined)?.db
+  if (!report.failed?.length || !db?.pcb_autorouting_error) return
+  const json = circuitJsonOf(config.circuit!)
+  for (const i of report.issues ?? []) {
+    if (i.severity !== "error") continue
+    const message = nameTraces(`${i.code} in bundle "${i.bus}"${i.at ? ` at ${i.at}` : ""}: ${i.what} ${issueTag(i)}`, json)
+    db.pcb_autorouting_error.insert({ pcb_error_id: `pcb_autorouting_error_guided_lanes_${i.id}`, error_type: "pcb_autorouting_error", message })
+  }
+}
+
+/**
+ * End a failed phase's message with its issue's short tag (`[guided-lanes:v1 DATA-1 BUNDLE_DOES_NOT_FIT]`), and
+ * name the other bundles that failed: only the message reaches circuit JSON.
+ */
+function tagError(err: Error, solver: GuidedLanesSolver) {
+  let issues: LaneIssue[]
+  try {
+    issues = solver.issues()
+  } catch {
+    return
+  }
+  const errors = issues.filter((i) => i.severity === "error")
+  const found = (err instanceof GuidedLanesError && errors.find((i) => i.code === err.code && i.bus === err.bundle)) || errors.find((i) => err instanceof GuidedLanesError && i.code === err.code)
+  // With `strict` the phase stops at its first failure, before it is listed: number it after the bus's other issues.
+  const mine =
+    found || (err instanceof GuidedLanesError ? { id: `${err.bundle}-${issues.filter((i) => i.bus === err.bundle).length + 1}`, code: err.code } : errors[0])
+  if (!mine) return
+  const more = errors.filter((i) => i !== mine)
+  err.message = `${err.message}${more.length ? ` (${more.length} more: ${more.map((i) => `${i.id} ${i.code}`).join(", ")})` : ""} ${issueTag(mine)}`
 }
 
 /**

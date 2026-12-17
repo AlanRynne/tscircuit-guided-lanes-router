@@ -619,6 +619,12 @@ export interface GuidedLanesConfig {
    * experiments and tests; the relaxer's interface is `relaxTree`'s.
    */
   pipeline?: import("./pipeline").PipelineOptions
+  /**
+   * All or nothing: the first bundle that can't be routed fails the whole phase, as before partial results.
+   * Default false: a bundle that can't be routed is left out (tscircuit marks its traces missing), the rest of the
+   * phase is routed, and every failure is in `report.issues`. The phase fails only when nothing routes.
+   */
+  strict?: boolean
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**
@@ -976,6 +982,13 @@ export interface GuidedLanesReport {
    * (with `relax: false`) to route the same copper without planning or relaxing again.
    */
   guides?: BundleInput[]
+  /**
+   * Everything the phase has to say, one shape for all (src/issues.ts): an error for each bundle that wasn't routed,
+   * a warning or note for routed ones (a fork it wasn't asked for, an end snapped), each with its fixes.
+   */
+  issues?: import("./issues").LaneIssue[]
+  /** Bundles that couldn't be routed (the rest of the phase was; see `strict`). Their errors are in `issues`. */
+  failed?: string[]
   /** The stackup the phase was routed with: tscircuit's, else the config's. Absent when neither has one. */
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */
