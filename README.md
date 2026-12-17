@@ -4,6 +4,8 @@
 
 A routing phase for [tscircuit](https://tscircuit.com) that routes a bus, or a differential pair, along a path you draw. Every lane is held at an exact centre-to-centre pitch and kept together from end to end, with a bundle's lines collected from their pads into one tidy block. It plugs into `<autoroutingphase algorithmFn>`, so tscircuit's own routing is untouched.
 
+What the project is for, what it covers and doesn't, and the decisions behind it: [brief/](brief/README.md).
+
 ## Why
 
 tscircuit's default router treats each net on its own. For a 32-line bus to one connector it finds *a* route, often tangled, and on large boards it can take minutes or time out. guided-lanes takes the opposite approach: **you draw the shape** (a trunk and branches), and it routes every line along it as parallel, evenly spaced lanes, with exact pitch, 45° corners, and every pad tapped onto the nearest guide.

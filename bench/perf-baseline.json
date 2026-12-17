@@ -1,21 +1,21 @@
 {
- "measuredAt": "2026-12-17T13:51:27.955Z",
+ "measuredAt": "2026-12-17T13:53:48.911Z",
  "runs": 3,
  "bun": "1.4.4",
  "boards": [
   {
    "id": "STAGGER-AUTO",
-   "routerMs": 8967.9,
-   "renderMs": 9796,
+   "routerMs": 9500.5,
+   "renderMs": 10293.7,
    "stages": {
-    "fit": 0.5,
-    "plan": 8845.4,
-    "stage1": 19.4,
-    "relax": 40.6,
-    "recheck": 29.6,
-    "negotiation": 6.1,
-    "checks": 2.3,
-    "other": 10.2
+    "fit": 0.4,
+    "plan": 9373.5,
+    "stage1": 21.9,
+    "relax": 46.2,
+    "recheck": 32.1,
+    "negotiation": 6.6,
+    "checks": 0.7,
+    "other": 8.6
    },
    "counts": {
     "searches": 275,
@@ -29,17 +29,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 8148.7,
+     "ms": 8372.6,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 327.9,
+     "ms": 503.4,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 368.8,
+     "ms": 497.6,
      "ok": false
     }
    ],
@@ -48,17 +48,17 @@
   },
   {
    "id": "STAGGER-SQUARE",
-   "routerMs": 5029.4,
-   "renderMs": 5789.2,
+   "routerMs": 4938.2,
+   "renderMs": 5672.5,
    "stages": {
-    "fit": 0.5,
-    "plan": 4721.1,
+    "fit": 8.8,
+    "plan": 4666.8,
     "stage1": 24.3,
-    "relax": 245.1,
-    "recheck": 8.4,
-    "negotiation": 8.9,
-    "checks": 0.5,
-    "other": 10.9
+    "relax": 210.4,
+    "recheck": 6.2,
+    "negotiation": 7.7,
+    "checks": 0.6,
+    "other": 2.9
    },
    "counts": {
     "searches": 346,
@@ -72,17 +72,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 2883.2,
+     "ms": 2987.1,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 1185.8,
+     "ms": 1170.9,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 652.1,
+     "ms": 508.8,
      "ok": false
     }
    ],
@@ -91,17 +91,17 @@
   },
   {
    "id": "LA3",
-   "routerMs": 1223.2,
-   "renderMs": 1458.1,
+   "routerMs": 1028.9,
+   "renderMs": 1223.7,
    "stages": {
     "fit": 0.5,
-    "plan": 1136.1,
-    "stage1": 10.3,
-    "relax": 53.2,
-    "recheck": 2.9,
-    "negotiation": 4.3,
-    "checks": 0.5,
-    "other": 4
+    "plan": 948.7,
+    "stage1": 9.9,
+    "relax": 50.9,
+    "recheck": 2.4,
+    "negotiation": 4.2,
+    "checks": 0.7,
+    "other": 2.5
    },
    "counts": {
     "searches": 93,
@@ -115,17 +115,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 496.7,
+     "ms": 412.4,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 478.1,
+     "ms": 391.7,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 161.3,
+     "ms": 144.6,
      "ok": true
     }
    ],
@@ -134,16 +134,16 @@
   },
   {
    "id": "MATRIX-AUTO",
-   "routerMs": 2539.6,
-   "renderMs": 3595.6,
+   "routerMs": 2355.8,
+   "renderMs": 3340.7,
    "stages": {
     "fit": 0.5,
-    "plan": 2481.2,
-    "stage1": 10.9,
-    "relax": 24.2,
-    "recheck": 8.2,
-    "negotiation": 4.9,
-    "checks": 0.5,
+    "plan": 2298.8,
+    "stage1": 10.6,
+    "relax": 23.8,
+    "recheck": 8,
+    "negotiation": 4.5,
+    "checks": 0.4,
     "other": 3
    },
    "counts": {
@@ -157,17 +157,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 912.3,
+     "ms": 814.9,
      "ok": false
     },
     {
      "seed": "farthest",
-     "ms": 1355.2,
+     "ms": 1286.2,
      "ok": true
     },
     {
      "seed": "nearest",
-     "ms": 213.8,
+     "ms": 197.8,
      "ok": true
     }
    ],
@@ -176,17 +176,17 @@
   },
   {
    "id": "DIRECT-AUTO",
-   "routerMs": 1134.3,
-   "renderMs": 1888.9,
+   "routerMs": 1184.4,
+   "renderMs": 2053.7,
    "stages": {
     "fit": 0.5,
-    "plan": 974.7,
-    "stage1": 29,
-    "relax": 48.8,
-    "recheck": 53.1,
+    "plan": 1017.7,
+    "stage1": 28.3,
+    "relax": 53.6,
+    "recheck": 55.5,
     "negotiation": 6.7,
     "checks": 0.6,
-    "other": 10
+    "other": 9.8
    },
    "counts": {
     "searches": 161,
@@ -199,17 +199,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 463.8,
+     "ms": 486.7,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 406.4,
+     "ms": 422.3,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 104.6,
+     "ms": 108.7,
      "ok": false
     }
    ],
@@ -218,17 +218,17 @@
   },
   {
    "id": "DIRECT-AUTO-SUGGESTED",
-   "routerMs": 1058.1,
-   "renderMs": 1854.3,
+   "routerMs": 1129.2,
+   "renderMs": 1967.5,
    "stages": {
-    "fit": 0.5,
-    "plan": 897.3,
-    "stage1": 26.9,
-    "relax": 50.8,
-    "recheck": 55.6,
-    "negotiation": 7,
-    "checks": 0.6,
-    "other": 9.4
+    "fit": 9.9,
+    "plan": 961.3,
+    "stage1": 32.7,
+    "relax": 45,
+    "recheck": 55.4,
+    "negotiation": 9.9,
+    "checks": 0.7,
+    "other": 3.5
    },
    "counts": {
     "searches": 161,
@@ -241,17 +241,17 @@
    "seeds": [
     {
      "seed": "guide",
-     "ms": 410.4,
+     "ms": 479.2,
      "ok": true
     },
     {
      "seed": "farthest",
-     "ms": 381.4,
+     "ms": 374.6,
      "ok": false
     },
     {
      "seed": "nearest",
-     "ms": 105.5,
+     "ms": 107.5,
      "ok": false
     }
    ],
@@ -260,16 +260,16 @@
   },
   {
    "id": "MEM32",
-   "routerMs": 543.7,
-   "renderMs": 945.4,
+   "routerMs": 492.8,
+   "renderMs": 889.6,
    "stages": {
-    "fit": 9.3,
-    "stage1": 206,
-    "relax": 18.4,
-    "tune": 283.5,
-    "negotiation": 6.8,
-    "checks": 0.6,
-    "other": 8.3
+    "fit": 8.4,
+    "stage1": 186.7,
+    "relax": 18.2,
+    "tune": 252.2,
+    "negotiation": 7.3,
+    "checks": 0.8,
+    "other": 8.2
    },
    "counts": {
     "clearanceChecks": 403,
@@ -281,17 +281,17 @@
   },
   {
    "id": "TZ1",
-   "routerMs": 629,
-   "renderMs": 967.8,
+   "routerMs": 632.7,
+   "renderMs": 968.1,
    "stages": {
-    "fit": 4.4,
-    "tune": 84,
-    "stage1": 317.5,
-    "relax": 6.7,
-    "recheck": 184.1,
-    "negotiation": 5.5,
+    "fit": 4.9,
+    "tune": 87.8,
+    "stage1": 321.6,
+    "relax": 7.6,
+    "recheck": 186.3,
+    "negotiation": 5.2,
     "checks": 0.5,
-    "other": 3
+    "other": 8.5
    },
    "counts": {
     "clearanceChecks": 176,
@@ -303,18 +303,18 @@
   },
   {
    "id": "MIXED-4L",
-   "routerMs": 1991.7,
-   "renderMs": 3301,
+   "routerMs": 1936.8,
+   "renderMs": 3408.2,
    "stages": {
-    "fit": 7.8,
-    "tune": 25.2,
-    "stage1": 113.4,
-    "relax": 11.3,
-    "recheck": 12.3,
-    "negotiation": 9.5,
-    "checks": 1.7,
-    "other": 6.8,
-    "handoff": 1789.2
+    "fit": 8.8,
+    "tune": 27.4,
+    "stage1": 118.1,
+    "relax": 11.2,
+    "recheck": 12.5,
+    "negotiation": 10.4,
+    "checks": 1.8,
+    "other": 7.8,
+    "handoff": 1722.6
    },
    "counts": {
     "clearanceChecks": 50,
@@ -326,14 +326,14 @@
   },
   {
    "id": "CROSS-2L",
-   "routerMs": 256,
-   "renderMs": 618.5,
+   "routerMs": 259,
+   "renderMs": 651,
    "stages": {
-    "fit": 8.8,
-    "stage1": 222,
-    "negotiation": 2.8,
-    "checks": 0.6,
-    "other": 3.1
+    "fit": 8.9,
+    "stage1": 225.6,
+    "negotiation": 2.7,
+    "checks": 0.8,
+    "other": 8.9
    },
    "counts": {
     "clearanceChecks": 2
@@ -344,15 +344,15 @@
   },
   {
    "id": "USB-ETH-4L",
-   "routerMs": 76.9,
-   "renderMs": 243.9,
+   "routerMs": 84.6,
+   "renderMs": 295.3,
    "stages": {
-    "fit": 5.1,
-    "stage1": 28.1,
-    "relax": 19.6,
-    "negotiation": 6.1,
-    "checks": 0.7,
-    "other": 4.8
+    "fit": 6.1,
+    "stage1": 32,
+    "relax": 20.4,
+    "negotiation": 7.9,
+    "checks": 0.6,
+    "other": 5.4
    },
    "counts": {
     "clearanceChecks": 3
@@ -363,14 +363,14 @@
   },
   {
    "id": "FANOUT-QFN",
-   "routerMs": 106.5,
-   "renderMs": 617.2,
+   "routerMs": 142,
+   "renderMs": 718.4,
    "stages": {
-    "fit": 4.6,
-    "stage1": 88.5,
-    "negotiation": 2.4,
-    "checks": 0.8,
-    "other": 3.4
+    "fit": 5.4,
+    "stage1": 113.3,
+    "negotiation": 3.4,
+    "checks": 1.2,
+    "other": 3.9
    },
    "counts": {
     "clearanceChecks": 1
@@ -381,16 +381,16 @@
   },
   {
    "id": "MATRIX",
-   "routerMs": 98.1,
-   "renderMs": 1154.6,
+   "routerMs": 105.4,
+   "renderMs": 1227.3,
    "stages": {
-    "fit": 8.4,
-    "stage1": 51.3,
-    "relax": 18.1,
-    "recheck": 6.5,
-    "negotiation": 4.5,
-    "checks": 0.4,
-    "other": 3
+    "fit": 10,
+    "stage1": 55,
+    "relax": 18.6,
+    "recheck": 7.3,
+    "negotiation": 4.7,
+    "checks": 0.5,
+    "other": 3.1
    },
    "counts": {
     "clearanceChecks": 2
