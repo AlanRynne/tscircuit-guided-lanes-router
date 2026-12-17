@@ -1,6 +1,7 @@
 import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, segSegDist, segShapeDist, sub } from "./geometry"
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
-import { padExitDirection } from "./router"
+import { type Crowd, padCrowd, padExitDirection } from "./router"
+import { cornerLeads, leadEnd } from "./corner"
 import { GuidedLanesError } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
@@ -413,12 +414,48 @@ function tidy(pts: GuidedPt[]): GuidedPt[] {
 }
 
 /**
- * Split the lanes' pad pairs into the bundle's two ends: one pad of each pair at each end. Start from the
- * order along the axis through the two pads farthest apart, then move each pair's pads to the end whose
- * centre is nearer (summed over both pads) until nothing changes. Nearest-to-the-first-lane's-pads put pads of
- * a long row at the wrong end when the two ends are close or side by side.
+ * Split the lanes' pad pairs into the bundle's two ends: one pad of each pair at each end. First by
+ * single-linkage (two chains of pads with a gap between them), else by a constrained 2-means. The first lane's
+ * first pad is always at the start. Nearest-to-the-first-lane's-pads put pads of a long row at the wrong end
+ * when the two ends are close or side by side.
  */
 export function splitEnds(pads: Pad[][]): [Pad[], Pad[]] {
+  const flip = linkageSplit(pads) ?? meansSplit(pads)
+  return [pads.map((ps, k) => ps[flip[k] ? 1 : 0]!), pads.map((ps, k) => ps[flip[k] ? 0 : 1]!)]
+}
+
+/**
+ * Single-linkage clustering of all the pads into two clusters (join the closest pads until two clusters are
+ * left). Two ends that sit side by side (a chip's pin column next to a header column) are two tight chains with
+ * a gap between them, which this finds where a 2-means split cuts across both. Undefined when some lane has
+ * both pads in one cluster (an end that is itself spread wider than the gap between the ends).
+ */
+function linkageSplit(pads: Pad[][]): boolean[] | undefined {
+  const pts = pads.flatMap(([a, b]) => [a!.pos, b!.pos])
+  const n = pts.length
+  const parent = pts.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)))
+  const edges: [number, number, number][] = []
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) edges.push([dist(pts[i]!, pts[j]!), i, j])
+  edges.sort((a, b) => a[0] - b[0])
+  let clusters = n
+  for (const [, i, j] of edges) {
+    if (clusters <= 2) break
+    const a = find(i)
+    const b = find(j)
+    if (a !== b) {
+      parent[a] = b
+      clusters--
+    }
+  }
+  if (pads.some((_, k) => find(2 * k) === find(2 * k + 1))) return undefined
+  // The first lane's first pad names the start.
+  const start = find(0)
+  return pads.map((_, k) => find(2 * k) !== start)
+}
+
+/** Constrained 2-means: each lane's pad pair goes to the nearer pair of centroids. */
+function meansSplit(pads: Pad[][]): boolean[] {
   const all = pads.flat()
   let P = all[0]!.pos
   let Q = all[1]!.pos
@@ -434,7 +471,7 @@ export function splitEnds(pads: Pad[][]): [Pad[], Pad[]] {
   }
   // The first lane's first pad names the start, as before.
   if (flip[0]) flip = flip.map((f) => !f)
-  return [pads.map((ps, k) => ps[flip[k] ? 1 : 0]!), pads.map((ps, k) => ps[flip[k] ? 0 : 1]!)]
+  return flip
 }
 
 /** Split the bundle's pads into its two ends and find how each is left. */
@@ -445,7 +482,8 @@ function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | 
   const [A, B] = splitEnds(pads)
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
-  return [group(A, cA, cB, rb, exits?.[0], fitStubs), group(B, cB, cA, rb, exits?.[1], fitStubs)]
+  const crowd = padCrowd(srj)
+  return [group(A, cA, cB, rb, crowd, exits?.[0], fitStubs), group(B, cB, cA, rb, crowd, exits?.[1], fitStubs)]
 }
 
 /**
@@ -459,7 +497,7 @@ export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [
     const towards = norm(sub(other.c, g.c))
     const count = new Map<number, number>()
     for (const pad of g.pads) {
-      const k = octant(padExitDirection(pad, g.pads, towards, other.c, rb))
+      const k = octant(padExitDirection(pad, g.pads, towards, other.c, rb, false, padCrowd(srj)))
       count.set(k, (count.get(k) ?? 0) + 1)
     }
     const first = octant(g.n)
@@ -469,22 +507,41 @@ export function exitCandidates(srj: SimpleRouteJsonInput, rb: ResolvedBundle): [
   return [list(A, B), list(B, A)]
 }
 
-function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, exit?: Pt, fitStubs = false): EndGroup {
+function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd, exit?: Pt, fitStubs = false): EndGroup {
   const towards = norm(sub(other, c))
-  let sum = { x: 0, y: 0 }
-  if (exit) sum = exit
-  else for (const pad of pads) sum = add(sum, padExitDirection(pad, pads, towards, other, rb))
-  const n = DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!
-  const nu = norm(n)
+  const exitsOf = pads.map((pad) => padExitDirection(pad, pads, towards, other, rb, false, crowd))
+  // Pads facing other ways than n (a corner) take their own leads first (src/corner.ts): the end is where those end.
+  const leadsFor = (nu: Pt) =>
+    cornerLeads(
+      pads.map((pad, i) => ({ key: i, pos: pad.pos, e: exitsOf[i]!, half: pad.shape ? reachAlong(pad.shape, exitsOf[i]!) : 0, reach: (d: Pt) => (pad.shape ? reachAlong(pad.shape, d) : 0) })),
+      nu,
+      rb.pitch,
+      minSegmentLength(rb.width),
+    )
+  const sum = exit ?? exitsOf.reduce((s, e) => add(s, e), { x: 0, y: 0 })
+  let nu = norm(DIRS[octant(sum.x * sum.x + sum.y * sum.y > EPS ? sum : towards)]!)
+  let leads = leadsFor(nu)
+  // Pads on three sides: the average can face 135° off some of them; leave along the side that faces the other end
+  // most and still lets every pad take a lead (the middle side: the other two become side pads).
+  const classes = [...new Set(exitsOf.map((e) => octant(e)))]
+  if (!exit && !leads && classes.length > 1) {
+    const best = classes.map((k) => norm(DIRS[k]!)).sort((a, b) => dot(b, towards) - dot(a, towards)).find((d) => leadsFor(d))
+    if (best) {
+      nu = best
+      leads = leadsFor(best)
+    }
+  }
   const lat = perpLeft(nu)
   let front = -Infinity
   let halfSpan = 0
-  for (const pad of pads) {
-    const r = pad.shape ? reachAlong(pad.shape, nu) : 0
-    front = Math.max(front, dot(sub(pad.pos, c), nu) + r)
-    halfSpan = Math.max(halfSpan, Math.abs(dot(sub(pad.pos, c), lat)))
+  for (const [i, pad] of pads.entries()) {
+    const lead = leads?.get(i)
+    const q = lead ? leadEnd(lead) : pad.pos
+    const r = lead ? 0 : pad.shape ? reachAlong(pad.shape, nu) : 0
+    front = Math.max(front, dot(sub(q, c), nu) + r)
+    halfSpan = Math.max(halfSpan, Math.abs(dot(sub(q, c), lat)))
   }
-  return { pads, c, n: nu, front, halfSpan, offsets: fitStubs ? stubOffsets(pads, c, nu, towards, other, rb) : [-Infinity, Infinity] }
+  return { pads, c, n: nu, front, halfSpan, offsets: fitStubs && !leads ? stubOffsets(pads, c, nu, towards, other, rb, crowd) : [-Infinity, Infinity] }
 }
 
 /**
@@ -492,7 +549,7 @@ function group(pads: Pad[], c: Pt, other: Pt, rb: ResolvedBundle, exit?: Pt, fit
  * the guide (as they do unless the far end swaps them). Unbounded when no pad faces off the guide, or when the
  * constraints conflict (the router then says which stub can't be built).
  */
-function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle): [number, number] {
+function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: ResolvedBundle, crowd: Crowd): [number, number] {
   const lat = perpLeft(n)
   const N = pads.length
   const dMax = ((N - 1) * rb.pitch) / 2
@@ -500,7 +557,7 @@ function stubOffsets(pads: Pad[], c: Pt, n: Pt, towards: Pt, other: Pt, rb: Reso
   let lo = -Infinity
   let hi = Infinity
   for (const [i, { pad, l }] of sorted.entries()) {
-    const e = padExitDirection(pad, pads, towards, other, rb)
+    const e = padExitDirection(pad, pads, towards, other, rb, false, crowd)
     const along = dot(e, n)
     const side = dot(e, lat)
     if (along > 0.99 || along < -0.01 || Math.abs(side) < 0.1) continue

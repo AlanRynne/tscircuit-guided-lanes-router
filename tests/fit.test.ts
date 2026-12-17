@@ -28,7 +28,8 @@ const board = (n: number, opts: { extra?: any[]; traces?: any[]; bounds?: [numbe
   } as SimpleRouteJsonInput
 }
 const straight = [{ x: -25, y: 0 }, { x: 25, y: 0 }]
-const cfg = (extra: Partial<BundleConfig> = {}): BundleConfig => ({ bus: "BUS", path: straight, ...extra })
+// `around: false`: these test the check itself, not the router's ways round a misfit (tests/around.test.ts).
+const cfg = (extra: Partial<BundleConfig> = {}): BundleConfig => ({ bus: "BUS", path: straight, around: false, ...extra })
 /** Two 2 × 2 mm blocks at x = 0 leaving a gap of `g` mm across y = `y0`. */
 const gate = (g: number, y0 = 0) => [rect([0, y0 + g / 2 + 1], 2, 2), rect([0, y0 - g / 2 - 1], 2, 2)]
 const errorOf = (fn: () => unknown) => {
@@ -155,7 +156,7 @@ describe("pre-route fit check", () => {
     const b = board(8, { extra: gate(4) })
     // The first bundle is fine; the second doesn't fit. Nothing is routed.
     const two = { ...b, buses: [{ busId: "A", connectionNames: ["L0", "L1", "L2", "L3"], traceWidth: 0.2 }, { busId: "B", connectionNames: ["L4", "L5", "L6", "L7"], traceWidth: 0.2 }] } as SimpleRouteJsonInput
-    const err = errorOf(() => solveGuidedLanes(two, { bundles: [{ bus: "A", path: [{ x: -25, y: 8 }, { x: 25, y: 8 }] }, { bus: "B", path: [{ x: -25, y: -4 }, { x: 25, y: -4 }] }] }))!
+    const err = errorOf(() => solveGuidedLanes(two, { bundles: [{ bus: "A", path: [{ x: -25, y: 8 }, { x: 25, y: 8 }] }, { bus: "B", path: [{ x: -25, y: -4 }, { x: 25, y: -4 }], around: false }] }))!
     expect(err.code).toBe("BUNDLE_DOES_NOT_FIT")
     expect(err.bundle).toBe("B")
   })

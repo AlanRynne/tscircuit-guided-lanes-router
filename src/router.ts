@@ -53,6 +53,7 @@ import { bendSkews, estimateLine } from "./skew"
 import { guardNetOf, isGuard, stitchTrace, stitchVias } from "./guard"
 import { taperCores, type TaperResult } from "./taper"
 import { planTee } from "./tee"
+import { cornerLeads, leadEnd, type CornerLead } from "./corner"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
 import { placeSwaps } from "./swap-pass"
 import type {
@@ -156,7 +157,7 @@ interface Stub {
  * Direction a pad is left by: its long axis, else the normal of its pad row. The sign points along
  * the path (u, into the bundle); when the axis is square to the path, it points towards the path end.
  */
-export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false): Pt {
+export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: { label: string }, anyAngle = false, crowd?: Crowd): Pt {
   const ambiguous = (why: string) => fail("AMBIGUOUS_PAD_EXIT", b, why, pad.label)
   // A point that states its own exit (a two-row escape via, src/dualrow.ts) leaves that way.
   let e: Pt | undefined = (pad.point as { exitDirection?: Pt }).exitDirection
@@ -170,6 +171,9 @@ export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: 
       if (Math.abs(t) < 0.1) t = dot(axis, sub(towards, pad.pos))
       if (Math.abs(t) < 1e-6) ambiguous("the pad's long axis runs along the path end, so neither end of the pad faces it")
       e = t > 0 ? axis : mul(axis, -1)
+      // A pin on the far side of its chip from the path (a QFP side facing away) still leaves outwards: the end
+      // of the pad that faces its own chip's other pins is no way out.
+      if (crowd && crowd(pad, e, long / 2) >= 2 && crowd(pad, mul(e, -1), long / 2) === 0) e = mul(e, -1)
     }
   }
   if (!e && group.length >= 2) {
@@ -205,6 +209,46 @@ export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: 
   if (anyAngle && !isMultipleOf45(e, 1)) return e
   if (!isMultipleOf45(e, 1)) ambiguous(`the pad exits at ${angleDeg(e).toFixed(1)}°, not a multiple of 45°`)
   return snap45(e)
+}
+
+/**
+ * How many pins of a chip's neighbouring sides lie ahead of a pad along d: pads turned square to it, just past
+ * either end of its row and at most 4 mm beyond its end along d. A QFP/QFN side has them on the chip's side
+ * only, so a pad with them ahead faces into its own chip.
+ */
+export type Crowd = (pad: Pad, d: Pt, reach: number) => number
+
+/** Crowd counter over a board's pads (axis-aligned rects; pours, holes and large outlines don't count). */
+export function padCrowd(srj: SimpleRouteJsonInput): Crowd {
+  const pads = srj.obstacles.filter((o) => !o.isCopperPour && o.type === "rect" && Math.max(o.width, o.height) < 6 && Math.min(o.width, o.height) > 0)
+  const long = (o: { width: number; height: number }) => (o.width >= 1.25 * o.height ? "x" : o.height >= 1.25 * o.width ? "y" : undefined)
+  return (pad, d, reach) => {
+    const sh = pad.shape
+    if (!sh || sh.circle || (sh.rotation ?? 0) % 90 !== 0) return 0
+    const own = long(Math.abs(sh.rotation ?? 0) % 180 === 90 ? { width: sh.height, height: sh.width } : sh)
+    if (!own || Math.abs(d.x * d.y) > 1e-9) return 0
+    const m = perpLeft(d)
+    // The pad's row: pads like it, side by side along m, chained at gaps up to 3 mm.
+    const like = pads
+      .filter((o) => long(o) === own && Math.abs(dot(sub(o.center, pad.pos), d)) < 0.2 && Math.abs(o.width * o.height - sh.width * sh.height) <= 0.25 * sh.width * sh.height)
+      .map((o) => dot(sub(o.center, pad.pos), m))
+      .sort((x, y) => x - y)
+    let lo = 0
+    let hi = 0
+    for (const t of like) if (t > hi && t - hi <= 3) hi = t
+    for (const t of [...like].reverse()) if (t < lo && lo - t <= 3) lo = t
+    const turned = own === "x" ? "y" : "x"
+    let k = 0
+    for (const o of pads) {
+      if (long(o) !== turned) continue
+      const r = sub(o.center, pad.pos)
+      const s = dot(r, d)
+      const t = dot(r, m)
+      if (s <= 0 || s > reach + 4) continue
+      if ((t < lo && t >= lo - 3) || (t > hi && t <= hi + 3)) k++
+    }
+    return k
+  }
 }
 
 /** Corner cuts of the lanes: a cut of c on the centerline is c - 2·tan(θ/4)·d on a lane d inside a turn of θ. */
@@ -1446,11 +1490,31 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
     }
 
   const exits = new Map<Pad, Pt>()
+  const crowd = padCrowd(srj)
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])
-    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle"))
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", crowd))
   }
+  // Corner ends (src/corner.ts): at a plain end whose pads face more than one way, each pad that doesn't face
+  // along the path gets a lead of its own (out of its pad, then turned along the path) before its stub.
+  const leads = new Map<Pad, CornerLead>()
+  const cornerEnd = { start: false, end: false }
+  if (entry === "direct" && geometry !== "any-angle")
+    for (const [end, u] of [["start", u0], ["end", uN]] as const) {
+      if (taps && end === "start") continue
+      const group = lanes.map((l) => l[end])
+      const got = cornerLeads(
+        group.map((pad) => ({ key: pad, pos: pad.pos, e: exits.get(pad)!, half: padHalfExtent(pad, exits.get(pad)!), reach: (d: Pt) => padHalfExtent(pad, d) })),
+        u,
+        p,
+        lmin,
+      )
+      if (!got) continue
+      cornerEnd[end] = true
+      for (const [pad, lead] of got) leads.set(pad, lead)
+    }
+  const orderPos = (pad: Pad) => (leads.has(pad) ? leadEnd(leads.get(pad)!) : pad.pos)
 
   // Step 4–5 (centerline only): corner cuts. Lane offsets follow the order below.
   // A split bundle's corners carry one layer's lanes, the larger half.
@@ -1636,8 +1700,8 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
     : []
   const startOrder = taps
     ? nodeOrder[0]!
-    : orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.start.pos })), P0, u0)
-  const endOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l.end.pos })), Pn, uN).reverse()
+    : orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: orderPos(l.start) })), P0, u0)
+  const endOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: orderPos(l.end) })), Pn, uN).reverse()
   // Lane swaps (src/swap.ts): when the far end wants another order, route every lane in the start's order to
   // the far-end slot of that order (virtual ends), and splice swap blocks in after stage 1's lanes are built.
   const swapCfg = cfg.swaps === undefined || cfg.swaps === "auto" ? {} : cfg.swaps === "off" ? undefined : cfg.swaps
@@ -1982,6 +2046,58 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
         done.push({ st, via: viaAt(x.pad, st) })
       }
     }
+  const sameNetHere = netMatcher(srj)
+  // Corner ends: every stub at the end is built here, from its lead's end (or its pad) along the path, then one
+  // jog onto its lane. As for fanout exits, a lane jogs only after the lanes it jogs towards have, its straight
+  // lengthened until its stub clears theirs and the end's other pads.
+  for (const which of ["start", "end"] as const) {
+    if (!cornerEnd[which]) continue
+    const u = which === "start" ? u0 : uN
+    const n = perpLeft(u)
+    const group = ordered.map((l) => l[which])
+    const items = ordered.map((lane, li) => {
+      const pad = lane[which]
+      const core = cores[li]!
+      const S = which === "start" ? core[0]! : core[core.length - 1]!
+      const V = orderPos(pad)
+      return { pad, S, V, lead: leads.get(pad), name: lane.conn.name, qLat: dot(sub(V, S), n), side: dot(V, n) }
+    })
+    const rank = (x: (typeof items)[number]) => (Math.abs(x.qLat) < 1e-4 ? -Infinity : x.qLat > 0 ? x.side : -x.side)
+    items.sort((a, b) => rank(a) - rank(b))
+    const inner = Math.min(rb.clearance, p - w) - 1e-6
+    const done: Stub[] = []
+    // The chip's other pins (and anything else near the end): leads and jogs wrap round them, so they count too.
+    const layerHere = which === "start" ? rb.layer : endLayer
+    const xs = group.map((g) => g.pos.x)
+    const ys = group.map((g) => g.pos.y)
+    const box = { minX: Math.min(...xs) - 8, maxX: Math.max(...xs) + 8, minY: Math.min(...ys) - 8, maxY: Math.max(...ys) + 8 }
+    const nearby = srj.obstacles
+      .filter((o) => !o.isCopperPour && o.layers.includes(layerHere) && o.center.x > box.minX && o.center.x < box.maxX && o.center.y > box.minY && o.center.y < box.maxY)
+      .map((o) => ({ o, shape: obstacleShape(o), gap: o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance }))
+    const apart = (st: Stub) => done.every((o) => st.pts.every((q, k) => k === 0 || o.pts.every((r, m) => m === 0 || segSegDist(st.pts[k - 1]!, q, o.pts[m - 1]!, r) - w >= inner)))
+    for (const x of items) {
+      const at = `${which} stub of ${x.name} (${x.pad.label})`
+      const others = group.filter((g) => g !== x.pad && g.shape)
+      const reach = Math.max(0, ...others.map((g) => dot(sub(g.pos, x.S), u) + Math.max(g.shape!.width, g.shape!.height) / 2 + rb.clearance + w))
+      const padsClear = (st: Stub) => {
+        const J = st.pts[st.pts.length - 1]!
+        const pts = reach > st.j ? [...st.pts, add(x.S, mul(u, reach))] : st.pts
+        if (!pts.every((q, k) => k === 0 || (k === pts.length - 1 && q === J) || others.every((g) => segShapeDist(pts[k - 1]!, q, g.shape!) - w / 2 >= rb.clearance - 1e-6))) return false
+        const mine = nearby.filter((b) => !b.o.connectedTo.some((c) => sameNetHere(c, x.name)))
+        return st.pts.every((q, k) => k < 2 || mine.every((b) => segShapeDist(st.pts[k - 1]!, q, b.shape) - w / 2 >= b.gap - 1e-6))
+      }
+      const a0 = x.lead ? lmin : padHalfExtent(x.pad, u) + lmin
+      const make = (a: number): Stub => {
+        const st = buildStub(x.V, u, x.S, u, a, rb, at)
+        const pts = x.lead ? [...x.lead.pts.slice(0, -1), ...st.pts] : st.pts
+        return { pts, j: st.j, grow: (extra: number) => make(a + extra) }
+      }
+      let st = make(a0)
+      for (let a = a0 + 0.05; !(apart(st) && padsClear(st)) && a <= a0 + 8; a += 0.05) st = make(a)
+      exitStubs.set(x.pad, st)
+      done.push(st)
+    }
+  }
   // T ends (src/tee.ts): a row of pads square to the path at a plain end joins the bundle like a T (the
   // middle pads straight in, the others along tapered arms) instead of a V fan. Its stubs replace the usual ones.
   let teeReport: BundleReport["tee"] | undefined

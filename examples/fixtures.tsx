@@ -21,6 +21,7 @@ import { taperFixtures } from "./taper"
 import { teeFixtures } from "./tee"
 import { farViasFixtures } from "./far-vias"
 import { autoPathFixtures, autoPathOff } from "./auto-path"
+import { cornerFixtures } from "./corner"
 import { bigPadFixtures } from "./big-pad-taps"
 import { impedanceErrorFixtures, impedanceFixtures } from "./impedance"
 import { Pads, PadRow, busBoard, laneNames, laneTraces, pairBoard, unusedPhase, type Fixture } from "./lib"
@@ -197,7 +198,8 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     title: "Hole on the centerline",
     // Caught by the pre-route fit check, which gives the shift that clears it (2.2 mm).
     expect: "BUNDLE_DOES_NOT_FIT",
-    bundles: [{ bus: "BUS", path: straight }],
+    // `around: false`: as drawn. By default the router would take the bus round the hole (see AROUND-*).
+    bundles: [{ bus: "BUS", path: straight, around: false }],
     board: busBoard({ n: 4, extra: [<hole key="h" diameter="2mm" pcbX={0} pcbY={0} />] }),
   },
   {
@@ -225,7 +227,7 @@ export const errorFixtures: (Fixture & { expect: string })[] = [
     id: "E11",
     title: "Arc corner radius tighter than the bundle is wide",
     expect: "SEGMENT_TOO_SHORT",
-    bundles: [{ bus: "BUS", corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
+    bundles: [{ bus: "BUS", around: false, corners: "arc", cornerRadius: "1mm", path: [{ x: -25, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 12 }] }],
     board: busBoard({ n: 4, xB: 10, y1: 17, rotB: 90, h: 50 }),
   },
   {
@@ -403,8 +405,9 @@ errorFixtures.push(
     title: "8-line bus between two mounting holes too close for it",
     expect: "BUNDLE_DOES_NOT_FIT",
     // 3 mm holes 3.8 mm apart, edge to edge: with their 0.2 mm clearance the lane centres have 3.2 mm, so 6
-    // lanes fit at the 0.6 mm pitch, or all 8 at 0.457 mm. Caught before routing, with that hint.
-    bundles: [{ bus: "BUS", path: straight }],
+    // lanes fit at the 0.6 mm pitch, or all 8 at 0.457 mm. Caught before routing, with that hint (`around: false`:
+    // as drawn; by default the router would take the bus round the holes).
+    bundles: [{ bus: "BUS", path: straight, around: false }],
     board: busBoard({
       n: 8,
       extra: [<hole key="h1" diameter="3mm" pcbX={0} pcbY={3.4} />, <hole key="h2" diameter="3mm" pcbX={0} pcbY={-3.4} />],
@@ -496,4 +499,4 @@ errorFixtures.push(tzNoZoneFixture)
 /** Realistic boards that combine features (the site's Showcase group). */
 export const showcaseFixtures: Fixture[] = [showcaseFixture]
 
-export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...layerTreeFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures, ...taperFixtures, ...teeFixtures, ...farViasFixtures, ...autoPathFixtures, ...bigPadFixtures]
+export const allFixtures = [...geometryFixtures, ...errorFixtures, ...pairFixtures, ...integrationFixtures, ...layerFixtures, ...layerTreeFixtures, ...delayFixtures, ...negotiateFixtures, ...singleFixtures, ...guardFixtures, ...relaxFixtures, ...showcaseFixtures, ...phase4Fixtures, ...dualRowFixtures, ...taperFixtures, ...teeFixtures, ...farViasFixtures, ...autoPathFixtures, ...bigPadFixtures, ...cornerFixtures]
