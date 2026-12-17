@@ -1,0 +1,64 @@
+# Flow
+
+## The board design flow
+
+Guided lanes is one stage of a tscircuit board. The flow, in order:
+
+1. **Mark the buses** a designer would bundle: `<bus>` / `<GuidedBus>`, `<differentialpair>` / `<GuidedPair>`, a single `trace`.
+2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009).
+3. **No room to connect directly:** a `<breakout>` stage before our phase (dogbone for BGAs, tscircuit's fanout, or our own algorithm through `autorouter={{ algorithmFn }}`). Also a deliberate choice, not only a fallback.
+4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back.
+5. **The guided-lanes phase** routes each bus along its guide, or refuses it with a structured fix. One bus that can't be routed doesn't blank the phase (D-005).
+6. **Fix loop:** the agent applies mechanical fixes and asks the user about design fixes. When clean, the routes are saved.
+7. **The default autorouter** routes the rest.
+
+## The agent loop
+
+```
+board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits guides──▶ board.tsx (guides) ──check──▶ …
+                                        │
+                                        └── routes + key ──▶ guidedLanes({ bundles, saved }) replays clean buses
+```
+
+1. Run `guided-lanes check board.tsx` (src/cli.ts). It renders the board and writes `board.lanes.json`.
+2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user.
+3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop).
+4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
+
+## The contract
+
+Everything an agent reads and writes is JSON, in the same shape going in and coming out (D-002).
+
+### The lanes file (`<board>.lanes.json`, src/lanes-file.ts, schema/lanes-file.schema.json)
+
+Top level: `version` (1), `buses` (by name), and `phase` (issues about a phase as a whole, such as connections in no bundle).
+
+Each entry in `buses`:
+
+| Field | What it is |
+| --- | --- |
+| `status` | `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it) |
+| `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
+| `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
+| `issues` | Its errors, warnings and notes, each with fixes (below) |
+| `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
+| `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
+| `routes` | Routed buses: its routes in tscircuit's saved-path shape `{ connection: port selector, route }` (D-007) |
+
+### Issues (src/issues.ts)
+
+`{ id, severity, code, bus, at?, what, fixes[] }`. `id` is `BUS-n`. Severity is `error` (not routed), `warning` (routed with a compromise worth a look) or `info` (routed, nothing to do). A fix is either:
+
+- **mechanical**: `{ kind, why, guide }`, the bus's whole replacement guide; swap it in and route again. Nothing is marked "verified": the next run checks it (D-004).
+- **design**: `{ kind, question, options[] }`, for the user; some options carry a guide or a snippet.
+
+Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v1 BUS-n CODE]` (D-006).
+
+Error codes: `UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `ROWS_TOO_CLOSE`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `UNKNOWN_LAYER`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TREE_NO_ROUTE`, `TAP_OFF_PATH`, `LENGTH_OUT_OF_BOUNDS`, `BUNDLE_DOES_NOT_FIT`, `INVALID_STACKUP`, `FANOUT_EXITS_CROSS`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`, `TUNE_ZONE_UNSUPPORTED`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `CONFIG_CONFLICT`.
+
+Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED`, `RELAX_KEPT_STAGE1`, `PLANE_GAP`, `CROSSTALK`, `NOTE`, `SAVED_STALE`, `SAVED_CLASH`.
+
+### In the config and the report
+
+- In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`.
+- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements.
