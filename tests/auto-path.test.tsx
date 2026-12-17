@@ -49,7 +49,7 @@ describe('planned guides (path: "auto", examples/auto-path.tsx)', () => {
 
   test('path: "auto" refuses a taps bundle', async () => {
     const r = await renderWithLanes(autoPathBoard, autoPathBundles({ path: "auto", entry: "taps" }))
-    expect(r.errors[0]?.message ?? "").toMatch(/^CONFIG_INVALID .*path: "auto" plans direct-entry bundles only/)
+    expect(r.errors[0]?.message ?? "").toMatch(/^CONFIG_INVALID .*path: "auto" plans direct- and fanout-entry bundles only/)
   })
 })
 

@@ -2,6 +2,7 @@ import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLef
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
 import { type Crowd, padCrowd, padExitDirection } from "./router"
 import { cornerLeads, leadEnd } from "./corner"
+import { keepoutHeading } from "./chip-fanout"
 import { GuidedLanesError } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
@@ -483,7 +484,10 @@ function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | 
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
   const crowd = padCrowd(srj)
-  return [group(A, cA, cB, rb, crowd, exits?.[0], fitStubs), group(B, cB, cA, rb, crowd, exits?.[1], fitStubs)]
+  // Fanout exits (no pad to face): leave square off the keepout edge they sit on.
+  const eA = exits?.[0] ?? (A.every((q) => !q.shape) ? keepoutHeading(srj, A.map((q) => q.pos)) : undefined)
+  const eB = exits?.[1] ?? (B.every((q) => !q.shape) ? keepoutHeading(srj, B.map((q) => q.pos)) : undefined)
+  return [group(A, cA, cB, rb, crowd, eA, fitStubs), group(B, cB, cA, rb, crowd, eB, fitStubs)]
 }
 
 /**
