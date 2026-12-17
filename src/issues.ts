@@ -122,7 +122,10 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (spot?.shift !== undefined && path && spot.line === "path") {
         const k = straightOf(path, spot.from, spot.to)
         const moved = k !== undefined ? shiftStraights(path, new Map([[k, spot.shift]])) : undefined
-        if (moved)
+        // A straight that ends at both pads (a two-point guide) can't move: shiftStraights keeps the ends, so the
+        // "fix" would be the same guide. A mechanical fix must change something.
+        const same = moved?.every((q, i) => Math.hypot(q.x - path[i]!.x, q.y - path[i]!.y) < 1e-6)
+        if (moved && !same)
           fixes.push({ kind: "mechanical", why: `move the guide's straight ${k} by ${spot.shift.toFixed(2)} mm (+ is left, looking along the guide), where the lanes fit`, guide: { ...guide, path: moved } })
       }
       if (guide.around === false) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })

@@ -625,6 +625,8 @@ export interface GuidedLanesConfig {
    * phase is routed, and every failure is in `report.issues`. The phase fails only when nothing routes.
    */
   strict?: boolean
+  /** The phase's name, for the lanes file (`guided-lanes check`): set it when a board has more than one guided phase. */
+  name?: string
   /** Called with the measured report after a successful route. */
   onReport?: (report: GuidedLanesReport) => void
   /**

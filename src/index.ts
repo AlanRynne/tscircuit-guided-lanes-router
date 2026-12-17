@@ -1,11 +1,11 @@
 import { GuidedLanesSolver, phaseOptions } from "./solver"
 import { withTiming } from "./perf"
-import type { GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
-import { bundleFromInput } from "./bundle"
+import type { BundleConfig, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
+import { bundleFromInput, bundleLabel } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
-import { CAPTURE, type CaptureHook } from "./capture"
+import { CAPTURE, REPORT, type CaptureHook, type ReportHook } from "./capture"
 import { guideOf } from "./guide"
-import { issueTag, type LaneIssue } from "./issues"
+import { errorIssue, issueTag, type LaneIssue } from "./issues"
 import { GuidedLanesError } from "./errors"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
@@ -125,6 +125,7 @@ export function solveGuidedLanes(
   if (solver.failed) {
     const err = solver.routingError ?? new Error(solver.error ?? "guided-lanes failed")
     tagError(err, solver)
+    reportHook(failureReport(solver, declared, err), config)
     if (config.circuit) err.message = nameTraces(err.message, circuitJsonOf(config.circuit))
     throw err
   }
@@ -161,8 +162,34 @@ export function solveGuidedLanes(
   }
   if (timing) report.timing = timing
   reportFailures(report, config)
+  reportHook(report, config)
   config.onReport?.(report)
   return { traces, report, solver }
+}
+
+/** Hand the report to `guided-lanes check`, when it is rendering this board (src/capture.ts). */
+function reportHook(report: GuidedLanesReport, config: GuidedLanesConfig) {
+  const hook = (globalThis as { [REPORT]?: ReportHook })[REPORT]
+  hook?.(report, config)
+}
+
+/**
+ * A failed phase's report, for `guided-lanes check`: nothing routed, every bundle's guide as written, and the
+ * phase's issues, the error it failed with among them.
+ */
+function failureReport(solver: GuidedLanesSolver, declared: BundleConfig[], err: Error): GuidedLanesReport {
+  let issues: LaneIssue[] = []
+  try {
+    issues = solver.issues(declared.map((b) => guideOf(b)))
+  } catch {
+    // An error before any bundle was set up: only the error itself.
+  }
+  const tag = err.message.match(/\[guided-lanes:v1 (\S+) ([A-Z_]+)\]$/)
+  if (tag && !issues.some((i) => i.id === tag[1])) {
+    const bus = err instanceof GuidedLanesError ? err.bundle : "(phase)"
+    issues.push({ ...errorIssue(err, bus, declared.map((b) => guideOf(b))[declared.findIndex((b, i) => bundleLabel(b, i) === bus)]), id: tag[1]! })
+  }
+  return { bundles: [], guides: declared.map((b) => guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))] }
 }
 
 /**
