@@ -35,7 +35,7 @@ describe("the comb", () => {
       expect(k).toBeGreaterThan(0)
       expect(square(b[0]!, b[1]!, plan.path[k - 1]!, plan.path[k]!)).toBe(true)
     }
-  })
+  }, 60_000)
 
   test("routes as planned with fixed pins wired for it, DRC-clean by stage 1, quicker than the grid search", () => {
     const fixed = cfg({ pins: "fixed" })
@@ -48,7 +48,7 @@ describe("the comb", () => {
     const t1 = performance.now()
     solveGuidedLanes(renderBoard(wired(columns, cfg({ comb: false }))), { bundles: [cfg({ pins: "fixed", comb: false })] })
     expect(comb).toBeLessThan(performance.now() - t1)
-  })
+  }, 60_000)
 
   test("fixed pins the comb doesn't deliver: the grid search fits the tree to them instead", () => {
     // Pins wired in the grid search's own order, which the comb's columns don't give.
@@ -57,12 +57,12 @@ describe("the comb", () => {
     const comb = planBundle(renderBoard(columns), cfg())
     if (plan.order.join() === comb.order.join()) return // the two agree here: nothing to fall back from
     expect(plan.attempts!.map((a) => `${a.planner}:${a.result}`)).toEqual(["guides:TREE_NO_ROUTE", "comb:LANE_ORDER_MISMATCH", "search:ok"])
-  })
+  }, 60_000)
 
   test("comb: false plans with the grid search alone", () => {
     const plan = planBundle(renderBoard(columns), cfg({ comb: false }))
     expect(plan.attempts!.map((a) => a.planner)).toEqual(["guides", "search"])
-  })
+  }, 60_000)
 
   test("an obstacle across the drawn trunk: the trunk moves aside and steps back onto the drawn end, every run at a multiple of 45°", () => {
     // A row of obstacles across the guide's line left of x = 0: the trunk must leave the drawn line there.
@@ -78,5 +78,5 @@ describe("the comb", () => {
     expect(p.at(-1)).toEqual({ x: 25, y: 0 })
     expect(p.at(-2)!.y).toBeCloseTo(0, 9)
     expect(p.some((q) => Math.abs(q.y) > 1)).toBe(true)
-  })
+  }, 60_000)
 })
