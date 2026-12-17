@@ -125,8 +125,9 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   return cfg.savedMiss ? { ...routed, report: { ...report, savedMiss: cfg.savedMiss } } : routed
 }
 
-/** At most this many plans per bundle, and no new one after this long (ms). */
+/** At most this many plans per bundle leaving outward, and this many leaving inward; no new one after this long (ms). */
 const MAX_TRIES = 6
+const INWARD_TRIES = 4
 const TRY_BUDGET_MS = 15_000
 
 /**
@@ -149,11 +150,15 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   // After a refusal, the next plan leaves the other way (outward/inward) when it can: stage 1 refuses the two for
   // different reasons, and the tries shouldn't all go to one.
   let mode: boolean | undefined
-  const canLeave = (inward: boolean) => ([0, 1] as const).every((k) => variants[k].some((v) => v.inward === inward && !banned.has(v.id)))
-  while (tries.length < MAX_TRIES && (tries.length === 0 || performance.now() - t0 < TRY_BUDGET_MS)) {
+  const lastMessage = new Map<boolean, string>()
+  // Each way of leaving has its own budget of plans, so one that stage 1 keeps refusing can't starve the other.
+  const plans = new Map<boolean, number>([[false, 0], [true, 0]])
+  const budget = (inward: boolean) => (inward ? INWARD_TRIES : MAX_TRIES)
+  const canLeave = (inward: boolean) => plans.get(inward)! < budget(inward) && ([0, 1] as const).every((k) => variants[k].some((v) => v.inward === inward && !banned.has(v.id)))
+  while ((canLeave(false) || canLeave(true)) && (tries.length === 0 || performance.now() - t0 < TRY_BUDGET_MS)) {
     let planned: AutoPathResult
     try {
-      const m = mode !== undefined && canLeave(mode) ? mode : undefined
+      const m = mode !== undefined && canLeave(mode) ? mode : !canLeave(false) ? true : !canLeave(true) ? false : undefined
       planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned, cache, quality: opts.quality, mode: m }))
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
@@ -161,6 +166,7 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       break
     }
     const key = `${planned.variants[0]} / ${planned.variants[1]}`
+    plans.set(planned.inward, plans.get(planned.inward)! + 1)
     try {
       const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}), ...(planned.inward ? { inwardExits: true } : {}) }
       const routed = routeAndRelax(ctx, used, index, relax, opts)
@@ -170,10 +176,24 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e
       tries.push(`${key}: ${e.code}`)
-      // Ban what the refusal names: the far end's variant, the start's, or both.
-      const end = refusedEnd(e.message, variants[0][0]!.group.c, variants[1][0]!.group.c)
+      // Ban what the refusal names: the far end's variant, the start's, or both. When the same refusal comes back
+      // after a change at one end, that end wasn't the cause: ban the other end's too. When the named end has
+      // nothing left to try, try the other.
+      const named = refusedEnd(e.message, variants[0][0]!.group.c, variants[1][0]!.group.c)
+      const same = e.message === lastMessage.get(planned.inward)
+      lastMessage.set(planned.inward, e.message)
+      const ends: (0 | 1)[] = named === -1 || same ? [0, 1] : [named]
       const before = banned.size
-      for (const k of end === -1 ? [0, 1] : [end]) if (variants[k]!.some((v) => v.id !== planned.variants[k] && !banned.has(v.id))) banned.add(planned.variants[k]!)
+      // A stub that can't take the exit (AMBIGUOUS_PAD_EXIT) won't take it at another stand-off either: ban the
+      // direction at every stand-off. Other refusals ban just the variant tried.
+      const family = (id: string) => id.replace(/ \+\d+$/, "")
+      const ban = (k: 0 | 1) => {
+        const id = planned.variants[k]!
+        const hit = e.code === "AMBIGUOUS_PAD_EXIT" ? variants[k]!.filter((v) => family(v.id) === family(id)).map((v) => v.id) : [id]
+        if (variants[k]!.some((v) => !hit.includes(v.id) && !banned.has(v.id))) for (const b of hit) banned.add(b)
+      }
+      for (const k of ends) ban(k)
+      if (banned.size === before && ends.length === 1) ban(ends[0] === 0 ? 1 : 0)
       if (banned.size === before) break
       mode = !planned.inward
     }

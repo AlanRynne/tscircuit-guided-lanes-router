@@ -90,6 +90,8 @@ const TURN_COST = 0.6
 /** Extra cost per mm of guide in another pad's escape zone, and over a chip's body on its pads' layer (D-021 courtesy). */
 const COURTESY_ZONE = 1
 const COURTESY_BODY = 2
+/** Extra cost (mm) of a start whose lanes sit a sliver to the side of their pads (badJog in planOnce). */
+const JOG_COST = 5
 
 /** The two pad groups of a direct-entry bundle and the way each is left. */
 export interface EndGroup {
@@ -242,11 +244,6 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
       return [[{ id: "start", group: A, inward: !!opts.inward, extra: extra[0], penalty: 0 }], [{ id: "end", group: B, inward: !!opts.inward, extra: extra[1], penalty: 0 }]]
     })()
   const banned = opts.banned ?? new Set<string>()
-  // Lattice: fine enough to thread gaps, coarse enough that a corner length is a few steps.
-  const h = opts.step ?? defaultStep(c0)
-  const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
-  const halfK = Math.ceil(K / 2)
-
   // Each end: the guide starts `standoff` in front of the pads and runs straight out for a lead, the length the
   // outermost stub needs to reach its lane at 45° (pads wider than the bundle), before it may turn or change
   // layer. It may start off the pads' centre line by up to `maxOffset`, which costs `offsetCost` per mm and
@@ -255,9 +252,40 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const lead = (g: EndGroup) => Math.max(0, g.halfSpan - dMax) + lmin
   const maxOffset = (g: EndGroup) => Math.max(2, g.halfSpan)
   const offsetCost = 1
+  // A lane a sliver to the side of its pad needs a 45° jog shorter than stage 1's shortest segment (SEGMENT_TOO_SHORT).
+  // Lanes take the pads' order across the end (a row facing along n can't cross itself), so with the guide `off`
+  // to the side of the pads' centre, lane i sits off − dMax + i·p across from the i-th pad. Such a start costs more.
+  const badJog = (g: EndGroup, off: number) => {
+    if (g.pads.length !== rb.connections.length) return false
+    const lat = perpLeft(g.n)
+    const across = g.pads.map((q) => dot(sub(q.pos, g.c), lat)).sort((a, b) => a - b)
+    return across.some((a, i) => {
+      const d = Math.abs(off - dMax + i * p - a)
+      return d > 1e-3 && d * Math.SQRT2 < lmin - 1e-6
+    })
+  }
   const P0 = (v: EndVariant) => add(v.group.c, mul(v.group.n, v.group.front + standoff(v)))
-  const S0 = P0(variants[0][0]!)
-  const E0 = P0(variants[1][0]!)
+  // The lattice is anchored at the first start still allowed, so that start's lead lands on it exactly (a lead
+  // snapped sideways by part of a step leaves a jog too short for stage 1); each anchor has its own field.
+  const firstLive = (k: 0 | 1) => variants[k].find((v) => !opts.banned?.has(v.id)) ?? variants[k][0]!
+  // Slid along the start's own direction (which keeps its lead on the lattice), the anchor also puts the far
+  // end's lead on a lattice line when the two ends aren't parallel: otherwise its lanes start a fraction of a step
+  // off their pads and every stub needs a jog too short to route.
+  let S0 = P0(firstLive(0))
+  const E0 = P0(firstLive(1))
+  // Lattice: fine enough to thread gaps, coarse enough that a corner length is a few steps.
+  const h = opts.step ?? defaultStep(c0)
+  {
+    const nA = firstLive(0).group.n
+    const latB = perpLeft(firstLive(1).group.n)
+    const hB = Math.abs(latB.x) > 1e-6 && Math.abs(latB.y) > 1e-6 ? h / Math.SQRT2 : h
+    const proj = dot(sub(E0, S0), latB)
+    const r = proj - Math.round(proj / hB) * hB
+    const denom = dot(nA, latB)
+    if (Math.abs(denom) > 0.3) S0 = add(S0, mul(nA, r / denom))
+  }
+  const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
+  const halfK = Math.ceil(K / 2)
 
   const box = searchBox(rb, S0, E0, halfBundle)
   const ix0 = Math.floor((box.minX - S0.x) / h)
@@ -339,6 +367,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
       // The end point: back from the lattice cell along the pads' direction, by the lead.
       const along = dot(sub(q, add(Pv, mul(lat, off))), g.n)
       const pt = sub(q, mul(g.n, along))
+      const jog = badJog(g, dot(sub(pt, g.c), lat)) ? JOG_COST : 0
       // The lead must be clear on its layer, all the way from the end point to the cell.
       const steps = Math.ceil(along / (h / 2))
       for (const l of okLayers) {
@@ -350,7 +379,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
         if (!clear) continue
         // Keyed by cell, the heading the guide runs in there (out of the start, into the far end) and the exit mode.
         const key = endKey(cell, into === goalsRef ? (octant(g.n) + 4) % 8 : octant(g.n), v.inward)
-        const e = { v, pt, cell, cost: along + Math.abs(off) * offsetCost + v.penalty, lead: along }
+        const e = { v, pt, cell, cost: along + Math.abs(off) * offsetCost + v.penalty + jog, lead: along }
         const was = into[l]!.get(key)
         if (!was || was.cost > e.cost) into[l]!.set(key, e)
       }
@@ -367,7 +396,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     for (const v of live(0)) endsOf(v, startLayers, room, starts)
     for (const v of live(1)) endsOf(v, [...endLayers], room, goals)
   }
-  const key = `${h}`
+  const key = `${h}|${S0.x.toFixed(4)},${S0.y.toFixed(4)}`
   let rooms = opts.cache?.get(key)
   if (!rooms) {
     // The cells the ends' leads cross (every lead clear, so none is skipped), then their window's field.
