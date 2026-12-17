@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { fixesFor, issueTag } from "../src/issues"
+import { fixesFor, issueTag, shiftStraight } from "../src/issues"
 import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
 import { renderWithLanes } from "./fixtures/harness"
@@ -93,6 +93,24 @@ describe("issues: each with its fixes", () => {
     expect(d.options[2]!.guide).toEqual({ ...guide, entry: "fanout" })
   })
 
+  test("AMBIGUOUS_PAD_EXIT on a planned guide offers no fanout-entry guide: the planner plans direct entries only", () => {
+    const guide = { bus: "BUS", path: "auto" as const }
+    const fixes = fixesFor(new GuidedLanesError("AMBIGUOUS_PAD_EXIT", "BUS", "pad J1.pin1 faces two ways"), guide as any)
+    const d = fixes.find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    expect(d.options[2]!.label).toBe("Start from given points")
+    expect(d.options[2]!.guide).toBeUndefined()
+  })
+
+  test("AMBIGUOUS_PAD_EXIT at a BGA ball asks for a breakout first, and offers no sub-buses", () => {
+    const err = Object.assign(new GuidedLanesError("AMBIGUOUS_PAD_EXIT", "BUS", "square or round pads in a cluster with no clear row direction"), { roundPad: true })
+    const fixes = fixesFor(err, { bus: "BUS", path: "auto" } as any)
+    expect(fixes.some((f) => f.kind === "mechanical")).toBe(false)
+    const d = fixes.find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    expect(d.options.map((o) => o.label)).toEqual(["Fan out first (breakout)", "Reassign pins to the outer rows"])
+  })
+
   test("sub-buses are opt-in: a refusal they might fix offers around: \"split\", the guide otherwise unchanged", () => {
     const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     const split = (g: object, code: string) =>
@@ -143,5 +161,17 @@ describe("issues: each with its fixes", () => {
 
   test("RootCircuit has the db the left-out errors go into", () => {
     expect(typeof (new RootCircuit() as unknown as { db: { pcb_autorouting_error: { insert: unknown } } }).db.pcb_autorouting_error.insert).toBe("function")
+  })
+})
+
+describe("shiftStraight", () => {
+  test("an end straight moves with its end, so the next segment keeps its 45°", () => {
+    const path = [{ x: 0, y: 0 }, { x: 0, y: -8 }, { x: 3, y: -11 }, { x: 3, y: -20 }]
+    const out = shiftStraight(path, 0, 1.36)!
+    expect(out[0]!.x).toBeCloseTo(1.36)
+    expect(out[1]!.x).toBeCloseTo(1.36)
+    // Segment 1 still runs at 45°.
+    expect(Math.abs(out[2]!.x - out[1]!.x)).toBeCloseTo(Math.abs(out[2]!.y - out[1]!.y))
+    expect(out[3]).toEqual(path[3])
   })
 })

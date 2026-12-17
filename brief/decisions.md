@@ -35,7 +35,7 @@ Zero drift between the tscircuit board and our values: widths, clearances, via s
 Code: src/rules.ts.
 
 ### D-009 · 2026-12-17 · Pin assignment is the first fix offered · in force
-Where a bus can't leave its pads cleanly (`AMBIGUOUS_PAD_EXIT`), the first option is to put its pins on one side in lane order; then a `<breakout>`; then `entry: "fanout"`.
+Where a bus can't leave its pads cleanly (`AMBIGUOUS_PAD_EXIT`), the first option is to put its pins on one side in lane order; then a `<breakout>`; then `entry: "fanout"`. For BGA balls see D-020.
 Why: PCB-designer scope review. Code: src/issues.ts.
 
 ### D-010 · 2026-12-17 · Fanout belongs in the `<breakout>` seam · agreed
@@ -77,6 +77,10 @@ Code: src/guide.ts, src/issues.ts.
 Where a drawn guide fails on a small piece of its own geometry, the router works out the edit of the guide's points that clears that refusal and offers it as the first mechanical fix (src/local-fix.ts): move a via row's layer change along its straight to where every lane runs straight (else say it fits nowhere there, and how much room there is), lengthen an end straight the stubs join past, move a straight away from a pad by the shortfall, keep a snap shift that clears a short jog even when the guide then fails on something else. The edit is checked only for the refusal it was made for (D-004): the next run shows what comes after it. Errors name the part of a bus in parts and the end of a lane.
 Why: on srj12-007 a hand-drawn guide took 10 runs with an agent reading each error and editing the guide by hand. From run 4 of that loop, the agent loop alone (first mechanical fix each run) routes the bus in 6 runs with no hand edits (19/19, 0 vias, 480 mm). Approved with the plan [errors that steer the fix loop](https://claude.ai/artifact/E9WXnCWKzi9SvNrNxzgNAd).
 Code: src/local-fix.ts, src/via-rows.ts, src/router.ts, src/issues.ts.
+
+### D-020 · 2026-12-17 · A BGA ball asks for a breakout first · in force
+Where the pad a bus can't leave is a round pad that states no exit (a BGA ball), `AMBIGUOUS_PAD_EXIT` offers a `<breakout>` first, then pins on the outer rows, and no mechanical fix: sub-buses can't leave a ball either. This narrows D-009 for balls; D-009 stands for other pads. On a planned guide (`path: "auto"`) the "Start from given points" option carries no guide, since the planner plans direct entries only (it was refused as `CONFIG_INVALID`).
+Why: the fix loop on tscircuit's bus-lanes-solver benchmark (11 AM3352 + DDR3 cases) spent its runs on `around: "split"` and a self-contradictory option before reaching the breakout question. Code: src/router.ts, src/issues.ts.
 
 ## Retired
 

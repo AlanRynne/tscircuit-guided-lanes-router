@@ -33,7 +33,7 @@ The fixes on a refusal climb from the cheapest approach to the most involved, so
 2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix.
 3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
    A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
-4. A `<breakout>` or a pin change: design questions (D-009, D-010).
+4. A `<breakout>` or a pin change: design questions (D-009, D-010). At a BGA ball (a round pad with no stated exit) the breakout is the first option and nothing is mechanical: the loop stops at once (D-020).
 
 ## The contract
 
