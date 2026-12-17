@@ -72,6 +72,22 @@ describe("guide quality: grades", () => {
     expect(q.courtesy).toBeLessThan(1.6)
   })
 
+  test("copper over its own chip's body on the pads' layer counts, past the inward-stub edge, unless overChip is off", () => {
+    // A 12 x 12 mm ring of pads (4 sides x 10), the line's own pad on the left side; the line crosses the body on top.
+    const side = (k: number) => Array.from({ length: 10 }, (_, i) => {
+      const t = -4.5 + i
+      const [x, y, w, h] = k === 0 ? [-6, t, 1, 0.3] : k === 1 ? [6, t, 1, 0.3] : k === 2 ? [t, -6, 0.3, 1] : [t, 6, 0.3, 1]
+      return { type: "rect" as const, layers: ["top"], center: { x, y }, width: w, height: h, connectedTo: [k === 0 && i === 4 ? "a" : `n${k}${i}`] }
+    })
+    const srj = board([0, 1, 2, 3].flatMap(side) as SimpleRouteJsonInput["obstacles"])
+    const input = { report: report(["a"], 30), traces: [trace("a", [wire(-6, -0.5), wire(20, -0.5)])], guide: [{ x: -6, y: -0.5 }, { x: 20, y: -0.5 }] }
+    const on = measureQuality(srj, input)
+    const off = measureQuality(srj, input, { overChip: false })
+    // Body: pad centres span 12 mm less a 1 mm pad = 11 mm; 2 mm free each side leaves 7 mm counted.
+    expect(on.courtesy - off.courtesy).toBeGreaterThan(6.5)
+    expect(on.courtesy - off.courtesy).toBeLessThan(7.5)
+  })
+
   test("a planned bus reports its quality (srj12 sample 007)", () => {
     const srj = JSON.parse(readFileSync(new URL("./fixtures/srj12-sample007.json", import.meta.url), "utf8"))
     const { report } = solveGuidedLanes(srj, { bundles: [{ bus: srj.buses[0].busId, path: "auto", maxUncoupled: "15mm" }] })

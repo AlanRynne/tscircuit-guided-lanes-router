@@ -617,8 +617,20 @@ export type BundleInput = Omit<BundleConfig, "path" | "autoPath" | "vias"> & {
   vias?: BundleConfig["vias"] | Record<string, Pt>
 }
 
+/** How guide quality is graded (src/quality.ts, D-021). */
+export interface QualityOptions {
+  /**
+   * Count copper on a chip's pad layer over its own body (past 2 mm in from the body's edge) against `courtesy`:
+   * that is where the chip's other pins need room to escape. Default true. Running under the chip on the other
+   * layer is never counted here (`dip` grades it).
+   */
+  overChip?: boolean
+}
+
 export interface GuidedLanesConfig {
   bundles: BundleInput[]
+  /** How guide quality is graded (`report.bundles[i].quality`). */
+  quality?: QualityOptions
   /**
    * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
    * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
@@ -774,7 +786,7 @@ export interface BundleQuality {
   shortStraight?: number
   /** Degrees the guide swings round an end's own part before leaving it, worst end. */
   escape: number
-  /** Copper (mm of line) in other pads' escape zones or over other parts' bodies, on their layer. */
+  /** Copper (mm of line) in other pads' escape zones or over a part's body (own chip: past 2 mm from its edge), on their layer. */
   courtesy: number
   /** Via rows: the most vias on any one line. */
   vias: number

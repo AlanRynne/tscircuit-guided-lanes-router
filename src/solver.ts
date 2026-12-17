@@ -15,7 +15,7 @@ import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
-import type { BundleConfig, BundleInput, BundleQuality, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleInput, BundleQuality, BundleReport, CrosstalkConfig, QualityOptions, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 /** Everything the solver takes: the routing data, the bundles, and the phase's options. */
 export interface GuidedLanesSolverParams {
@@ -32,6 +32,8 @@ export interface GuidedLanesSolverParams {
   strict?: boolean
   /** Saved routes by bus name (src/saved.ts). */
   saved?: Record<string, SavedBus>
+  /** How guide quality is graded (D-021). */
+  quality?: QualityOptions
 }
 
 /** The phase options of a guidedLanes() config, as the solver takes them. */
@@ -45,6 +47,7 @@ export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup, selec
   maxParallel: config.maxParallel,
   strict: config.strict,
   saved: config.saved,
+  quality: config.quality,
 })
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
@@ -613,7 +616,7 @@ export class GuidedLanesSolver extends BaseSolver {
     const used = r.used?.path
     const guide = Array.isArray(used) && used.length >= 2 ? used : r.report.autoPath?.path ?? r.centerline
     if (!guide || guide.length < 2 || !report.lanes.length) return undefined
-    return measureQuality(this.srj, { report, traces: r.traces, guide })
+    return measureQuality(this.srj, { report, traces: r.traces, guide }, this.params.quality)
   }
 
   getReport(): GuidedLanesReport {

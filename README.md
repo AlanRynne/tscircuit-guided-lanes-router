@@ -196,7 +196,7 @@ Every routed bundle is graded on how a designer would judge the guide it was rou
 | `copper` | copper / the sum of each line's straight pad-to-pad distance | reported | |
 | `bends` | guide turning in 45° steps per 100 mm (a shorter guide counts as 100 mm) | ≤ 4 | > 12, or a straight between two corners shorter than the corner length (`shortStraight`) |
 | `escape` | degrees the guide swings round an end's own part before leaving it, worst end | < 90 | ≥ 180 (a wrap round the chip) |
-| `courtesy` | mm of line in other pads' escape zones (one pad length in front of each pad, on its layer) or over another part's body on its pads' layer | ≤ 1 | > 10 |
+| `courtesy` | mm of line in other pads' escape zones (one pad length in front of each pad, on its layer) or over a part's body on its pads' layer (its own chip's body from 2 mm inside the edge: inward stubs to a via row are free; `quality: { overChip: false }` on the phase stops counting it) | ≤ 1 | > 10 |
 | `vias` | via rows: the most vias on one line (`viaCount` is all of them) | ≤ 1 | > 2 |
 | `dip` | longest stretch a line runs on another layer before coming back (mm). Under a chip is fine, but the grade falls the longer the dip | ≤ 5 | > 50 |
 | `margin` | the fit check's least spare room (`fit.slack`), when it ran | reported | |

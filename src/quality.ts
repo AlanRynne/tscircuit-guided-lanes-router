@@ -1,6 +1,6 @@
 import { obstacleShape } from "./bundle"
 import { type Pt, type RectShape, dir, dist, pointInShape, polylineLength, rotate, turnDeg } from "./geometry"
-import type { BundleQuality, BundleReport, SimpleRouteJsonInput, SrjObstacle, SrjTrace } from "./types"
+import type { BundleQuality, BundleReport, QualityOptions, SimpleRouteJsonInput, SrjObstacle, SrjTrace } from "./types"
 
 /**
  * Guide quality (brief D-021): what a designer would call a good guide, measured on a routed bundle. Measure only:
@@ -21,7 +21,9 @@ import type { BundleQuality, BundleReport, SimpleRouteJsonInput, SrjObstacle, Sr
  *             reach, worst end. Stretches inside the part's pad area (diving under the chip) don't count. good < 90°, gate ≥ 180° (a wrap round the chip).
  *   courtesy  copper (mm of line) laid in other pads' escape zones (in front of each pad, one pad length deep, on the
  *             pad's layer) or over another part's body on its pads' layer. The bundle's own pads' zones don't
- *             count, nor its own parts' bodies (leaving inward to dive under the chip is allowed). good ≤ 1, gate > 10.
+ *             count. Over its own part's body on the pads' layer counts too, except within OWN_BODY_EDGE of the
+ *             body's edge, where an inward stub runs to the via row that dives under the chip (under the chip on
+ *             the other layer is fine: see dip). good ≤ 1, gate > 10.
  *   vias      via rows (the most vias on any one line). good ≤ 1, gate > 2.
  *   dip       the longest stretch a line spends on another layer before coming back to the layer it left (mm).
  *             Under a chip is allowed, but the grade falls the longer the dip runs. good ≤ 5, gate > 50.
@@ -39,6 +41,9 @@ export const QUALITY_BOUNDS = {
 
 type Term = keyof typeof QUALITY_BOUNDS
 
+/** How far into its own chip's body (mm, from the edge) a bundle's copper on the pads' layer is free: room for inward stubs and a via row. */
+export const OWN_BODY_EDGE = 2
+
 const wiresOf = (t: SrjTrace) => t.route.filter((r) => r.route_type === "wire") as { x: number; y: number; layer: string; width: number }[]
 
 const octile = (a: Pt, b: Pt) => {
@@ -52,7 +57,7 @@ const isPad = (o: SrjObstacle) => !o.isCopperPour && !o.isNonPlatedHole && !o.is
 
 /**
  * Pads grouped into parts: by part name when tscircuit sends it, else by chains of pads closer than a pad's own
- * size plus 1 mm (a chip's pad rows join at its corners; a lone two-pad part stays its own).
+ * size plus 1.5 mm (a chip's pad rows join at its corners; a lone two-pad part stays its own).
  */
 export function padParts(srj: SimpleRouteJsonInput): SrjObstacle[][] {
   const pads = srj.obstacles.filter(isPad)
@@ -71,7 +76,7 @@ export function padParts(srj: SimpleRouteJsonInput): SrjObstacle[][] {
     const p = rest[order[a]!]!
     for (let b = a + 1; b < order.length; b++) {
       const q = rest[order[b]!]!
-      const r = Math.min(reachOf(p), reachOf(q)) + 1
+      const r = Math.max(reachOf(p), reachOf(q)) + 1.5
       if (q.center.x - p.center.x > r + 6) break
       if (dist(p.center, q.center) <= r) parent[find(order[a]!)] = find(order[b]!)
     }
@@ -272,7 +277,7 @@ export interface QualityInput {
 }
 
 /** Measure one routed bundle's guide quality. */
-export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput): BundleQuality {
+export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts: QualityOptions = {}): BundleQuality {
   const { report, traces, guide } = b
   const nets = new Set(report.lanes.map((l) => l.connection))
   const own = (o: SrjObstacle) => o.connectedTo.some((c) => nets.has(c))
@@ -319,7 +324,16 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput): Bund
     return w.slice(1).flatMap((q, i) => (w[i]!.layer === q.layer ? [{ a: w[i]!, b: q as Pt, layer: q.layer, width: q.width }] : []))
   })
   const zones = parts.flatMap((p) => p.zones.filter((z) => !own(z.pad)))
-  const bodies = parts.flatMap((p) => (p.body && !p.pads.some(own) ? [p.body] : []))
+  const bodies = parts.flatMap((p) => {
+    if (!p.body) return []
+    if (!p.pads.some(own)) return [p.body]
+    if (opts.overChip === false) return []
+    // Its own chip: only the middle, past where an inward stub reaches its via row.
+    const { center, width, height } = p.body.shape
+    const w = width - 2 * OWN_BODY_EDGE
+    const h = height - 2 * OWN_BODY_EDGE
+    return w > 0 && h > 0 ? [{ shape: { center, width: w, height: h }, layers: p.body.layers }] : []
+  })
   const courtesy = lengthIn(wires, zones) + lengthIn(wires, bodies)
 
   const vias = Math.max(0, ...report.lanes.map((l) => l.vias?.length ?? 0))
