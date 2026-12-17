@@ -220,8 +220,17 @@ function staircase(I: CombInput, A: Pt, E: Pt, need: number, corner: number): Pt
     else zones.push([a, a])
   }
   const margin = Math.max(3, corner + 2 * I.lmin)
+  // On the end side a column's branch joins after its pads (the side it prefers): the trunk stays straight
+  // past that foot by a corner either way, so the branch is never pushed round to the far side of its column.
+  const pad = Math.max(...I.starts.map((st) => st.half(u)))
+  const after = ([a, b]: [number, number]) => {
+    const n = along.filter((x) => x >= a - 1e-9 && x <= b + 1e-9).length
+    const half = ((Math.max(1, n) - 1) * p) / 2 + I.width / 2
+    return Math.max(margin, pad + I.lmin + I.jog + half + 0.25 + I.cornerFor(n) + I.lmin + corner)
+  }
+  const ends = zones.map(after)
   const inZone = new Uint8Array(slices + 1)
-  for (let i = 0; i <= slices; i++) inZone[i] = zones.some(([a, b]) => i * dx >= a - margin && i * dx <= b + margin) ? 1 : 0
+  for (let i = 0; i <= slices; i++) inZone[i] = zones.some(([a, b], z) => i * dx >= a - margin && i * dx <= b + ends[z]!) ? 1 : 0
   const turnCost = 6
   const offCost = 0.15
   const S = nOff * 3 * (K + 1)

@@ -15,6 +15,7 @@ import {
   len,
   lineIntersection,
   pointSegDist,
+  cross,
   mul,
   perpLeft,
   pointInShape,
@@ -393,7 +394,8 @@ function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" 
   try {
     const plan = run()
     req.attempts.push(a)
-    return plan
+    // The search leaves runs of collinear guide points: merge them (the same lines, simpler guides).
+    return what.planner === "search" ? tidyPlan(plan) : plan
   } catch (e) {
     if (e instanceof GuidedLanesError) req.attempts.push({ ...a, result: e.code })
     throw e
@@ -422,6 +424,62 @@ function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, 
   }
 }
 
+/** Combs whose trunk left the drawn line (src/comb.ts): the search gets a say against them. */
+const movedCombs = new WeakSet<TreePlan>()
+/** The search's tree replaces a moved comb only when its estimated copper is below this share of the comb's. */
+const SEARCH_OVER_MOVED_COMB = 0.9
+
+/**
+ * Copper a tree asks for, estimated alike for every planner: each line square from its pad to its tap, then
+ * along its branch (and the branch it joins) and the trunk to the bundle's end.
+ */
+export function treeWire(plan: TreePlan, rb: ResolvedBundle): number {
+  const lines: Pt[][] = [plan.path, ...plan.branches]
+  const toEnd = (p: Pt, skip: Set<number>, depth: number): number => {
+    let best = { d: Infinity, li: 0, k: 0 }
+    lines.forEach((L, li) => {
+      if (skip.has(li)) return
+      for (let k = 0; k + 1 < L.length; k++) {
+        const d = pointSegDist(p, L[k]!, L[k + 1]!)
+        if (d < best.d - 1e-9) best = { d, li, k }
+      }
+    })
+    if (best.d === Infinity) return 0
+    const L = lines[best.li]!
+    let len = dist(p, L[best.k + 1]!)
+    for (let k = best.k + 1; k + 1 < L.length; k++) len += dist(L[k]!, L[k + 1]!)
+    if (best.li === 0 || depth > 8) return len
+    return len + toEnd(L[L.length - 1]!, new Set([...skip, best.li]), depth + 1)
+  }
+  const end = plan.path[plan.path.length - 1]!
+  let total = 0
+  for (const conn of rb.connections) {
+    const tap = plan.tapPoints[conn.name]
+    if (!tap) continue
+    const pad = conn.pointsToConnect.reduce((m, q) => (dist(q, end) > dist(m, end) ? q : m))
+    total += Math.abs(pad.x - tap.x) + Math.abs(pad.y - tap.y) + toEnd(tap, new Set(), 0)
+  }
+  return total
+}
+
+/** The same tree with repeated and collinear guide points merged: the search leaves runs of them. */
+function tidyPlan(plan: TreePlan): TreePlan {
+  const tidy = <P extends Pt>(L: P[]): P[] => {
+    const out: P[] = []
+    for (const q of L) {
+      const last = out[out.length - 1]
+      if (last && dist(q, last) < 1e-6 && (q as GuidedPt).layer === (last as GuidedPt).layer) continue
+      const prev = out[out.length - 2]
+      if (prev && last && (q as GuidedPt).layer === (last as GuidedPt).layer && Math.abs(cross(sub(last, prev), sub(q, last))) < 1e-6 && dot(sub(last, prev), sub(q, last)) > 0) out.pop()
+      out.push(q)
+    }
+    return out
+  }
+  // Layered guides keep every vertex: a layer change, or a via row's place, is a vertex.
+  if ([plan.path, ...plan.branches].some((L) => L.some((q) => (q as GuidedPt).layer !== undefined))) return plan
+  return { ...plan, path: tidy(plan.path), branches: plan.branches.map(tidy) }
+}
+
 function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, req: PlanRequest): TreePlan {
   const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
   const swapPlan = req.swaps === "checked"
@@ -429,12 +487,27 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
   const combOK = cfg.vias !== "auto" && !(typeof cfg.tree === "object" && (cfg.tree.comb === false || cfg.tree.mergeNets || cfg.tree.layers))
   const viaComb = <T,>(search: () => T): T | TreePlan => {
     if (!combOK) return search()
+    let plan: TreePlan
     try {
-      return attempt(req, cfg, { planner: "comb" }, () => planForWith(ctx, cfg, rb, entry, index, "comb", swapPlan))
+      plan = attempt(req, cfg, { planner: "comb" }, () => planForWith(ctx, cfg, rb, entry, index, "comb", swapPlan))
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       return search()
     }
+    // A comb that had to move the trunk off the drawn line lengthens every lane. The search may find a tree
+    // that keeps the trunk through the pad groups: take it, tidied, when it is clearly shorter.
+    // Only with free pins: fitting the search's tree to fixed pins costs seconds (STAGGER-AUTO: 17 s), and pins
+    // wired for the comb's tree rarely suit the search's anyway.
+    const free = typeof cfg.tree === "object" && cfg.tree.pins === "free"
+    if (!movedCombs.has(plan) || !free) return plan
+    let other: TreePlan
+    try {
+      other = search() as TreePlan
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return plan
+    }
+    return treeWire(other, rb) < SEARCH_OVER_MOVED_COMB * treeWire(plan, rb) ? other : plan
   }
   if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
     const planner = explicit ?? "search"
@@ -719,6 +792,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         // Fixed pins: a comb whose order isn't the pins' would only fail at routing; the search fits trees to pins.
         if (opts.pins !== "free" && plan.order.join("|") !== slots.join("|"))
           fail("LANE_ORDER_MISMATCH", rb, `the comb delivers the lanes as ${plan.order.join(", ")}, the end pads are wired ${slots.join(", ")}`)
+        if (set.trunk !== guide) movedCombs.add(plan)
         return plan
       } catch (e) {
         // The comb is only a first try: any refusal hands over to the next candidate, then the search.
@@ -1189,7 +1263,7 @@ export function routePlan(ctx: RouteContext, cfg: BundleConfig, plan: StagePlan,
   const joinCopper: CopperSeg[] = joinSegs.flatMap(({ name, l }) => l.slice(0, -1).map((a, i) => ({ a, b: l[i + 1]!, width: rb.width, layer: rb.layer, connection: name, bundle: rb.label, role: "extra" as const })))
   const inner = routeBundle({ ...ctx, srj: withTaps(srj, plan.netPoints ?? {}), routed: [...ctx.routed, ...joinCopper] }, tweak(stageConfig({ ...cfg, ...(cfg.maxUncoupled === undefined && plan.maxUncoupledUsed !== undefined && rb.kind === "bus" ? { maxUncoupled: plan.maxUncoupledUsed } : {}) }, plan)), index)
   const routed = { ...inner, traces: [...inner.traces, ...joinSegs.map(({ name, l }, k) => toTrace(`${name}_guided_join_${k}`, name, l, rb.width, rb.layer))], copper: [...inner.copper, ...joinCopper] }
-  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: plan.path, branches: plan.branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed, ...(plan.attempts ? { attempts: plan.attempts } : {}) } } }
+  return { ...routed, tree: plan, report: { ...routed.report, tree: { path: tidyPlan(plan).path, branches: tidyPlan(plan).branches, tapPoints: plan.tapPoints, cost: plan.cost, rounds: plan.rounds, maxUncoupledUsed: plan.maxUncoupledUsed, ...(plan.attempts ? { attempts: plan.attempts } : {}) } } }
 }
 
 /**

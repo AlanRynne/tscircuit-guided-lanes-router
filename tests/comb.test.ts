@@ -64,20 +64,19 @@ describe("the comb", () => {
     expect(plan.attempts!.map((a) => a.planner)).toEqual(["guides", "search"])
   }, 60_000)
 
-  test("an obstacle across the drawn trunk: the trunk moves aside and steps back onto the drawn end, every run at a multiple of 45°", () => {
-    // A row of obstacles across the guide's line left of x = 0: the trunk must leave the drawn line there.
+  test("an obstacle across the drawn trunk: the comb moves the trunk aside, and the search's tree, clearly shorter, wins", () => {
+    // A row of obstacles across the guide's line left of x = 0: the comb's trunk must leave the drawn line there,
+    // past every column, which lengthens every lane. The search keeps its trunk among the columns.
     const s: Spec = { ...columns, obstacles: [{ at: [-12, 0], w: 30, h: 2 }] }
     const plan = planBundle(renderBoard(s), cfg())
-    expect(plan.attempts!.at(-1)).toEqual({ planner: "comb", pins: "free", result: "ok" })
-    const p = plan.path
-    // Every trunk straight at a multiple of 45°, the last one the drawn end's.
-    for (let i = 1; i < p.length; i++) {
-      const deg = (Math.atan2(p[i]!.y - p[i - 1]!.y, p[i]!.x - p[i - 1]!.x) * 180) / Math.PI
-      expect(Math.abs(deg / 45 - Math.round(deg / 45))).toBeLessThan(1e-6)
-    }
-    expect(p.at(-1)).toEqual({ x: 25, y: 0 })
-    expect(p.at(-2)!.y).toBeCloseTo(0, 9)
-    expect(p.some((q) => Math.abs(q.y) > 1)).toBe(true)
+    expect(plan.attempts!.map((a) => `${a.planner}:${a.result}`)).toEqual(["guides:TREE_NO_ROUTE", "comb:ok", "search:ok"])
+    expect(plan.path.at(-1)).toEqual({ x: 25, y: 0 })
+    // Tidied: no guide keeps a point on the straight line through its neighbours.
+    for (const L of [plan.path, ...plan.branches])
+      for (let i = 1; i + 1 < L.length; i++) {
+        const [a, b, c] = [L[i - 1]!, L[i]!, L[i + 1]!]
+        expect(Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x))).toBeGreaterThan(1e-6)
+      }
   }, 60_000)
 
   test("keys right beside the drawn trunk only tap it: the trunk stays where it was drawn", () => {
