@@ -116,6 +116,9 @@
           "description": "Set from the circuit when `guardLanes.net` is a net name: its id in the routing data. Not for direct use.",
           "type": "string"
         },
+        "inwardExits": {
+          "type": "boolean"
+        },
         "layer": {
           "type": "string"
         },
