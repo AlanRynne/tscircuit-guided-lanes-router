@@ -201,6 +201,13 @@ export interface BundleConfig {
    * 3 sub-buses of neighbouring lanes. What it did is in the report (`around`). `false`: refuse as drawn.
    */
   around?: boolean
+  /**
+   * A bus routed as parts (a fork or split round an obstacle, src/around.ts), as `report.guides` gives it back:
+   * each part carries its connections (in lane order) and its own guide, and is routed as its own bundle with no
+   * `around` of its own. The bus stays one entry, so it stays one match group. Not with `path: "auto"`, a tree or
+   * `layers`; `path` and `layer` on the bus itself are ignored.
+   */
+  parts?: BundlePart[]
   /** @internal A part of a bus (src/around.ts): only these of the bus's connections. */
   lines?: string[]
   /** @internal A part's name, after the bus's in its label (`H/1`). */
@@ -572,8 +579,25 @@ export interface TreeOptions {
   layers?: "all" | string[]
 }
 
+/** One part of a bus routed in parts (`BundleConfig.parts`). */
+export interface BundlePart {
+  /** The part's connections, by name, in lane order. */
+  lines: string[]
+  /** The part's guide. */
+  path: GuidedPt[]
+  /** The part's layer, when it isn't the bus's. */
+  layer?: string
+}
+
 /** A bundle as a config gives it: `path` may be `"auto"` (plan the guide, src/autopath.ts). */
-export type BundleInput = Omit<BundleConfig, "path" | "autoPath"> & { path?: GuidedPt[] | "auto" }
+export type BundleInput = Omit<BundleConfig, "path" | "autoPath" | "vias"> & {
+  path?: GuidedPt[] | "auto"
+  /**
+   * As BundleConfig.vias, or by connection name: the via each tap line starts from (how `report.guides` gives a
+   * planned tree's vias back).
+   */
+  vias?: BundleConfig["vias"] | Record<string, Pt>
+}
 
 export interface GuidedLanesConfig {
   bundles: BundleInput[]
@@ -702,6 +726,15 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
+  /**
+   * The guide this bundle was actually routed on, as a config entry: pass it back in `bundles` (with `relax:
+   * false`) and the same copper comes out. It is the entry as written, with everything the router decided about
+   * the geometry put in: the relaxed, snapped or shoved path, the planned tree (`path`, `branches`, `tapPoints`,
+   * `approach`, `vias` by connection, no `tree`), a planned `path: "auto"`, and a bus routed in parts (`parts`).
+   * It never holds rules read from the board (widths, pitch, clearances). A bus routed in parts gives the whole
+   * bus's guide on each of its parts. See src/guide.ts.
+   */
+  guide?: BundleInput
   /**
    * Set when the bus was routed differently from its guide because it didn't fit or route as drawn (`around`):
    * "detour" (the whole bus jogs round), "fork" (part of the lanes each side, joining again), "split" (sub-buses).
@@ -938,6 +971,11 @@ export interface BundleRules {
 
 export interface GuidedLanesReport {
   bundles: BundleReport[]
+  /**
+   * Every configured bundle's guide (see BundleReport.guide), in config order: pass the list back as `bundles`
+   * (with `relax: false`) to route the same copper without planning or relaxing again.
+   */
+  guides?: BundleInput[]
   /** The stackup the phase was routed with: tscircuit's, else the config's. Absent when neither has one. */
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */

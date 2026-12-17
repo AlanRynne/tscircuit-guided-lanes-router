@@ -45,6 +45,8 @@ export interface FarRowExpansion {
   srj: SimpleRouteJsonInput
   bundles: BundleConfig[]
   expanded: Expanded[]
+  /** For each bundle in `bundles`, the index of the configured bundle it came from. */
+  origin: number[]
 }
 
 const fail = (code: GuidedLanesErrorCode, label: string, detail: string, at?: string): never => {
@@ -63,18 +65,20 @@ const otherOuter = (layer: string) => (layer === "bottom" ? "top" : "bottom")
 
 /** Expand every `farRow` bundle into its near and far buses. Bundles without one pass through unchanged. */
 export function expandFarRows(srj: SimpleRouteJsonInput, bundles: BundleConfig[]): FarRowExpansion {
-  if (!bundles.some((b) => b.farRow)) return { srj, bundles, expanded: [] }
+  if (!bundles.some((b) => b.farRow)) return { srj, bundles, expanded: [], origin: bundles.map((_, i) => i) }
   let cur: SimpleRouteJsonInput = srj
   const out: BundleConfig[] = []
   const expanded: Expanded[] = []
+  const origin: number[] = []
   bundles.forEach((cfg, index) => {
-    if (!cfg.farRow) return void out.push(cfg)
+    if (!cfg.farRow) return void (out.push(cfg), origin.push(index))
     const r = expandOne(cur, cfg, index)
     cur = r.srj
     out.push(...r.bundles)
+    origin.push(...r.bundles.map(() => index))
     expanded.push(r.expanded)
   })
-  return { srj: cur, bundles: out, expanded }
+  return { srj: cur, bundles: out, expanded, origin }
 }
 
 function expandOne(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number) {

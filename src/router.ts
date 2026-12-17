@@ -1281,7 +1281,14 @@ const TAPER_DROP_TRIES = 2
 /** Taps per jog when a tap bundle doesn't set `taper`. */
 export const DEFAULT_TAPER = 3
 
-function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: { taperGroup: number; tees: TeeEnd[]; taperDrop?: { n: number; why: string } }, taperState: { jogs: number; tees: number }): RoutedBundle {
+type Stage1Opts = { taperGroup: number; tees: TeeEnd[]; taperDrop?: { n: number; why: string } }
+
+/** Stage 1 on one guide; the route keeps the config it was routed from (`used`, what `report.guide` is read from). */
+function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: Stage1Opts, taperState: { jogs: number; tees: number }): RoutedBundle {
+  return { ...routeStage1Once(ctx, cfg, index, opts, taperState), used: cfg }
+}
+
+function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, opts: Stage1Opts, taperState: { jogs: number; tees: number }): RoutedBundle {
   const { taperGroup } = opts
   const { srj } = ctx
   const rb = resolveBundle(srj, cfg, index)

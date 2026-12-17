@@ -72,6 +72,8 @@ export interface RoutedBundle {
   report: BundleReport
   /** Centerline after cleanup and corner cuts, for debug drawing. */
   centerline: Pt[]
+  /** The config stage 1 routed this from (after planning, relaxing, snapping, shoving): what `report.guide` is read from. */
+  used?: BundleConfig
 }
 
 export interface ResolvedBundle {
@@ -743,7 +745,13 @@ export function netMatcher(srj: SimpleRouteJsonInput) {
 
 /** A config's bundle as the router takes it: `path: "auto"` becomes `autoPath`. */
 export function bundleFromInput(b: BundleInput | BundleConfig): BundleConfig {
-  if (b.path !== "auto") return b as BundleConfig
-  const { path: _auto, ...rest } = b
-  return { ...rest, autoPath: true }
+  let out = b as BundleInput
+  // Vias by connection name (as report.guides gives a planned tree's back): each line's planned via.
+  if (out.vias && typeof out.vias === "object" && !Array.isArray(out.vias)) {
+    const { vias, ...rest } = out
+    out = { ...rest, vias: [], plannedVias: { ...(vias as Record<string, Pt>), ...(rest.plannedVias ?? {}) } }
+  }
+  if (out.path !== "auto") return out as BundleConfig
+  const { path: _auto, ...rest } = out
+  return { ...(rest as BundleConfig), autoPath: true }
 }

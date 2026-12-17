@@ -5,13 +5,14 @@ import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
 import { aroundPlans, aroundReport, type AroundPlan } from "./around"
+import { guideOf, partsGuideOf, partsOf } from "./guide"
 import { routedLengths } from "./measure"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
-import type { BundleConfig, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleInput, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 /** Everything the solver takes: the routing data, the bundles, and the phase's options. */
 export interface GuidedLanesSolverParams {
@@ -80,7 +81,7 @@ export class GuidedLanesSolver extends BaseSolver {
    * Each configured bundle and how it is routed (src/around.ts): as drawn (`at` -1), or by its plans[at].
    * `plans` is undefined until needed. `active` is what is routed, `activeGroup[i]` the bundle it comes from.
    */
-  private groups: { cfg: BundleConfig; index: number; plans?: AroundPlan[]; at: number }[] = []
+  private groups: { cfg: BundleConfig; index: number; plans?: AroundPlan[]; at: number; given?: boolean }[] = []
   active: BundleConfig[] = []
   private activeGroup: number[] = []
   /** How many times a plan's failing part was moved to the front (see nextPlan). */
@@ -123,9 +124,29 @@ export class GuidedLanesSolver extends BaseSolver {
           `${left.length} connection(s) in this phase belong to no bundle: ${left.map((c) => c.name).join(", ")}`,
         )
       this.bundles.forEach((b, i) => relaxOptions(b.relax, this.relax, bundleLabel(b, i)))
+      // A bus given in parts (as report.guides gives a fork or split back): each part routes as its own bundle.
+      this.bundles.forEach((b, i) => {
+        if (!b.parts) return
+        const label = bundleLabel(b, i)
+        if (b.autoPath || b.tree || b.layers || b.lock !== undefined)
+          throw new GuidedLanesError("CONFIG_INVALID", label, 'parts don\'t combine with path: "auto", a tree, layers or lock')
+        const all = resolveBundle(this.srj, { ...b, parts: undefined }, i).connections.map((c) => c.name)
+        const given = b.parts.flatMap((p) => p.lines ?? [])
+        const unknown = given.filter((n) => !all.includes(n))
+        const missing = all.filter((n) => !given.includes(n))
+        const twice = given.filter((n, k) => given.indexOf(n) !== k)
+        if (unknown.length || missing.length || twice.length || b.parts.some((p) => !p.lines?.length || !Array.isArray(p.path) || p.path.length < 2))
+          throw new GuidedLanesError(
+            "CONFIG_INVALID",
+            label,
+            `parts must split the bus's connections, each part with its lines and a path of 2 or more points${unknown.length ? `; not in the bus: ${unknown.join(", ")}` : ""}${missing.length ? `; in no part: ${missing.join(", ")}` : ""}${twice.length ? `; in two parts: ${twice.join(", ")}` : ""}`,
+          )
+        this.groups[i] = { cfg: b, index: i, plans: [{ kind: "fork", parts: partsOf(b), cost: 0, why: "given in parts" }], at: 0, given: true }
+      })
       // Fail fast, before any bundle is routed: every bundle must fit its drawn guide.
       if (this.checkFit)
         this.bundles.forEach((b, i) => {
+          if (this.groups[i]) return
           const fit = stage("fit", () => checkFit(this.srj, b, i))
           this.groups[i] = { cfg: b, index: i, at: -1 }
           this.fits[i] = fit
@@ -151,7 +172,7 @@ export class GuidedLanesSolver extends BaseSolver {
     for (const [gi, g] of this.groups.entries()) {
       const plan = g.at >= 0 ? g.plans![g.at]! : undefined
       const parts = plan ? plan.parts : [g.cfg]
-      const notes = plan ? aroundReport(plan, g.cfg, g.index) : []
+      const notes = plan && !g.given ? aroundReport(plan, g.cfg, g.index) : []
       parts.forEach((p, k) => {
         this.active.push(p)
         this.activeGroup.push(gi)
@@ -339,18 +360,39 @@ export class GuidedLanesSolver extends BaseSolver {
     return this.routed.flatMap((r) => r.traces)
   }
 
+  /** For each routed bundle (report order), the index of the solver bundle it routes. */
+  activeOrigin(): number[] {
+    return this.activeGroup.map((g) => this.groups[g]!.index)
+  }
+
+  /** Each configured bundle's guide (src/guide.ts), in config order; undefined until the phase is routed. */
+  guides(): BundleInput[] {
+    return this.groups.map((g, gi) => {
+      const plan = g.at >= 0 ? g.plans![g.at]! : undefined
+      const mine = this.routed.map((r, i) => ({ r, i })).filter(({ i }) => this.activeGroup[i] === gi)
+      if (!plan) return guideOf(g.cfg, mine[0]?.r.used)
+      return partsGuideOf(
+        g.cfg,
+        mine.map(({ r, i }) => ({ lines: this.active[i]!.lines ?? r.report.lanes.map((l) => l.connection), used: r.used, cfg: this.active[i]! })),
+      )
+    })
+  }
+
   getReport(): GuidedLanesReport {
+    const guides = this.routed.length === this.active.length ? this.guides() : undefined
     const report: GuidedLanesReport = {
       bundles: this.routed.map((r, i) => {
         const neg = this.negotiation[i]
         const around = this.aroundOf[i]
-        const base = { ...r.report, ...(neg ? { negotiation: neg } : {}), ...(around ? { around } : {}) }
+        const guide = guides?.[this.activeGroup[i]!]
+        const base = { ...r.report, ...(guide ? { guide } : {}), ...(neg ? { negotiation: neg } : {}), ...(around ? { around } : {}) }
         const f = this.fits[i]
         if (!f) return base
         const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }
         return { ...base, fit }
       }),
     }
+    if (guides) report.guides = guides
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
     if (this.crosstalk) report.crosstalk = this.crosstalk
     const groups = matchGroups(this.srj, report.bundles)
