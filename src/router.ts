@@ -39,6 +39,7 @@ import { parseLength } from "./units"
 import { LayerIndex, obstacleIndex, segBox, traceIndex, type Box, type TraceSeg } from "./spatial"
 import { edgeClearance, outlineBox } from "./rules"
 import { countBends, detourCell, freePathLength, groupedShare } from "./metrics"
+import { SLIDE_DEPTH, SLIDE_TRIES, slideable, slideTrunk, type SlidePad } from "./slide"
 import { along, laneLayers, locateTap, nodeOrders, splitChains, treeParents } from "./order"
 import { defaultViaRow, type ViaRowFn } from "./split"
 import { diagnoseNoRoute } from "./diagnose"
@@ -94,6 +95,7 @@ import {
   netMatcher,
   obstacleShape,
   padHalfExtent,
+  padRayExit,
   padsOf,
   pinLabel,
   resolveBundle,
@@ -731,7 +733,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     let result: TreePlan
     for (;;) {
       try {
-        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, tapClosed, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
+        result = guidesPlan(rb, guides, starts, obstacles.map(obstacleShape), { cornerFor, lmin, jog, N, slots, skewLimit: rb.kind === "bus" ? rb.skewLimit : undefined, straightLayers, tapClosed, endOnTrunk: cfg.slide !== false && !planLayers, viaCost: parseLength(opts.viaCost ?? 3, "viaCost") + (ctx.stackup && planLayers ? Math.max(0, ...planLayers.filter((l) => l !== rb.layer).map((l) => viaBarrelLength(ctx.stackup!, rb.layer, l))) : 0) }, validate)
         break
       } catch (err) {
         // A merged net whose tap pad no straight can take: tap at its next pad.
@@ -985,6 +987,11 @@ function guidesPlan(
     tapClosed?: (node: number, i: number) => boolean
     /** A tap onto a straight on another layer than its pad's: what its via costs, in mm. */
     viaCost?: number
+    /**
+     * Pads too close to the trunk for a square exit may still tap it: stage 1 slides the trunk so their lane
+     * runs through the pad (an end-on join, see slide.ts). Off with `slide: false`.
+     */
+    endOnTrunk?: boolean
   },
   validate?: (plan: TreePlan) => { names: string[]; message: string; error?: GuidedLanesError } | undefined,
   fixed: { key: string; a: Pt; b: Pt }[] = [],
@@ -1070,7 +1077,8 @@ function guidesPlan(
         const cost = Math.abs(lat) + Math.abs(a) + (a ? bendCost : 0) + via + skewCost(node, F, Math.abs(lat) + Math.abs(a))
         if (t < lo || t > hi || (best && cost >= best.cost) || banned.has(spotOf(s.key, node, i, t))) continue
         if (!a) {
-          if (Math.abs(lat) < s.half(e) + band || !clearOf(s, s.pos, F, st)) continue
+          const close = Math.abs(lat) < s.half(e) + band
+          if ((close && !(k.endOnTrunk && node === 0 && Math.abs(lat) > 1e-6)) || !clearOf(s, s.pos, F, st)) continue
           best = { node, i, F, lat, cost }
           continue
         }
@@ -1310,8 +1318,47 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
   } catch (err) {
     const snapped = snapAndRetry(ctx, cfg, index, err)
     if (snapped) return snapped
+    const slid = slideAndRetry(ctx, cfg, index, err)
+    if (slid) return slid
     throw err
   }
+}
+
+/**
+ * A tap tree's lanes refused beside pads that sit inside the band: slide the trunk off them and route again
+ * (see slide.ts), a few times at most, each time from the last try's refusals. The report says by how much (`slid`).
+ */
+function slideAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
+  if (!(first instanceof GuidedLanesError) || !slideable(first)) return undefined
+  if (cfg.tree || cfg.entry !== "taps" || !cfg.path || cfg.path.length < 2 || cfg.slide === false) return undefined
+  const rb = resolveBundle(ctx.srj, cfg, index)
+  const pads = new Map<string, SlidePad>()
+  for (const o of ctx.srj.obstacles) {
+    const port = o.circuitJsonMetadata?.pcb_port_id
+    if (port !== undefined && o.type === "rect" && o.layers.includes(rb.layer)) pads.set(String(port), { center: o.center, width: o.width, height: o.height })
+  }
+  // Breadth-first over slides, smallest first at each depth (each try is one more route of the bundle).
+  type At = { path: GuidedPt[]; branches?: GuidedPt[][]; tapPoints?: Record<string, Pt> }
+  let queue: { at: At; err: GuidedLanesError; by: number }[] = [{ at: { path: cfg.path, branches: cfg.branches, tapPoints: cfg.tapPoints }, err: first, by: 0 }]
+  let tries = 0
+  for (let depth = 0; depth < SLIDE_DEPTH && queue.length; depth++) {
+    const next: typeof queue = []
+    for (const { at, err, by } of queue)
+      for (const moved of slideTrunk(err, { ...at, width: rb.width, clearance: rb.clearance, lmin: minSegmentLength(rb.width), pad: (p) => pads.get(p) })) {
+        if (tries++ >= SLIDE_TRIES) return undefined
+        const to: At = { path: moved.path, branches: moved.branches, tapPoints: moved.tapPoints }
+        try {
+          const r = routeBundleOnce(ctx, { ...cfg, ...to }, index)
+          r.report.slid = { by: Math.round((by + moved.by) * 1e4) / 1e4, why: first.message, path: to.path, ...(to.branches?.length ? { branches: to.branches } : {}) }
+          return r
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+          if (slideable(e)) next.push({ at: to, err: e, by: by + moved.by })
+        }
+      }
+    queue = next
+  }
+  return undefined
 }
 
 function snapAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
@@ -2022,16 +2069,29 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
       const jog = taper?.nodes.has(tap.node) ? lmin : Math.max(lmin, p)
       const at = `start tap of ${name} (${lane.start.label})`
       const dLat = Math.abs(qLat)
-      if (qLat * Math.sign(tap.lat) <= 0) fail("SEGMENT_TOO_SHORT", rb, `the tap sits on the wrong side of its lane`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+      // End-on join: the lane's line runs through the pad (a slid trunk's outer lane, level with a key beside
+      // it), so the lane starts in the pad, on its own line, and leaves it straight along the lane.
+      const halfAcross = padHalfExtent(lane.start, n)
+      const endOn = !tap.vias.length && !tap.approach.length && !tap.autoVia && dLat <= halfAcross - w / 2 - 1e-9 && halfAcross < padHalfExtent(lane.start, u) + 1e-9
+      if (!endOn && qLat * Math.sign(tap.lat) <= 0)
+        fail("SEGMENT_TOO_SHORT", rb, `the tap sits on the wrong side of its lane`, at, {
+          refusal: { kind: "short-tap", pad: lane.start.label, ...(tap.node === 0 && !tap.vias.length && !tap.approach.length ? { inside: { at: tap.T, by: qLat } } : {}) },
+        })
       let st: Stub
-      if (dLat >= half + lmin + jog - 1e-9) st = buildStub(tap.T, e, S, u, dLat - jog, rb, at)
+      if (endOn) {
+        const Q = add(tap.T, mul(n, -qLat))
+        const J = add(Q, mul(u, padHalfExtent(lane.start, u) + lmin))
+        st = { pts: [Q, J], j: dot(sub(J, S), u) }
+      } else if (dLat >= half + lmin + jog - 1e-9) st = buildStub(tap.T, e, S, u, dLat - jog, rb, at)
       else {
         // Too close for a square exit and a jog (a big through-hole pad beside its lane): leave the pad at
         // 45° straight onto the lane, when what sticks out of the pad (or the tap's via) is still a segment.
         const g = norm(add(u, e))
-        const halfDiag = tap.vias.length ? tap.viaD / 2 : padHalfExtent(lane.start, g)
+        const halfDiag = tap.vias.length ? tap.viaD / 2 : padRayExit(lane.start, g)
         if (tap.approach.length || dLat * Math.SQRT2 < halfDiag + lmin - 1e-9)
-          fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${dLat.toFixed(2)} mm from its lane, too close for a square exit and a 45° jog, or a 45° exit`, at, { refusal: { kind: "short-tap", pad: lane.start.label } })
+          fail("SEGMENT_TOO_SHORT", rb, `the tap sits ${dLat.toFixed(2)} mm from its lane, too close for a square exit and a 45° jog, or a 45° exit`, at, {
+            refusal: { kind: "short-tap", pad: lane.start.label, ...(tap.node === 0 && !tap.vias.length && !tap.approach.length ? { inside: { at: tap.T, by: qLat } } : {}) },
+          })
         const J = add(tap.T, mul(g, dLat * Math.SQRT2))
         st = { pts: [tap.T, J], j: dot(sub(J, S), u) }
       }

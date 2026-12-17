@@ -146,6 +146,16 @@ export const padHalfExtent = (pad: Pad, e: Pt) => {
   return (Math.abs(l.x) * pad.shape.width) / 2 + (Math.abs(l.y) * pad.shape.height) / 2
 }
 
+/** How far a ray from the pad's centre along unit e runs inside the pad (the support extent overstates it off-axis). */
+export const padRayExit = (pad: Pad, e: Pt) => {
+  if (!pad.shape) return 0
+  if (pad.shape.circle) return Math.min(pad.shape.width, pad.shape.height) / 2
+  const l = rotate(e, -(pad.shape.rotation ?? 0))
+  const tx = Math.abs(l.x) > 1e-12 ? pad.shape.width / 2 / Math.abs(l.x) : Infinity
+  const ty = Math.abs(l.y) > 1e-12 ? pad.shape.height / 2 / Math.abs(l.y) : Infinity
+  return Math.min(tx, ty)
+}
+
 export const centroid = (pts: Pt[]): Pt => ({
   x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
   y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
