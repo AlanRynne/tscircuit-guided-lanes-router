@@ -6,7 +6,8 @@ import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
 import { aroundPlans, aroundReport, type AroundPlan } from "./around"
 import { guideOf, partsGuideOf, partsOf } from "./guide"
-import { errorIssue, IssueList, routedIssues, type LaneIssue } from "./issues"
+import { guideHash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
+import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
 import { routedLengths } from "./measure"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
@@ -28,18 +29,21 @@ export interface GuidedLanesSolverParams {
   maxParallel?: CrosstalkConfig
   /** All or nothing: the first bundle that can't be routed fails the phase (as before partial results). Default false. */
   strict?: boolean
+  /** Saved routes by bus name (src/saved.ts). */
+  saved?: Record<string, SavedBus>
 }
 
 /** The phase options of a guidedLanes() config, as the solver takes them. */
-export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup): Omit<GuidedLanesSolverParams, "srj" | "bundles"> => ({
+export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup, selectors?: Map<string, string>): Omit<GuidedLanesSolverParams, "srj" | "bundles"> => ({
   unguided: config.unguided,
   checkFit: config.checkFit,
   relax: config.relax,
-  pipeline: config.pipeline,
+  pipeline: selectors ? { ...config.pipeline, selectors } : config.pipeline,
   stackup,
   negotiate: config.negotiate,
   maxParallel: config.maxParallel,
   strict: config.strict,
+  saved: config.saved,
 })
 
 /** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/around.ts). */
@@ -133,6 +137,7 @@ export class GuidedLanesSolver extends BaseSolver {
           for (const c of resolveBundle(this.srj, b, i).connections) guided.add(c.name)
           relaxOptions(b.relax, this.relax, bundleLabel(b, i))
           if (b.parts) this.setupParts(b, i)
+          this.setupSaved(b, i)
         })
       })
       // Every connection in the phase must belong to a bundle (or, with unguided: "pass", is left for the default
@@ -151,7 +156,7 @@ export class GuidedLanesSolver extends BaseSolver {
       // Before any bundle is routed: every bundle must fit its drawn guide, or have a way round (src/around.ts).
       if (this.checkFit)
         this.bundles.forEach((b, i) => {
-          if (this.groups[i]!.plans || this.isFailed(i)) return
+          if (this.groups[i]!.plans || this.groups[i]!.cfg.replay || this.isFailed(i)) return
           this.guard(i, () => {
             const fit = stage("fit", () => checkFit(this.srj, b, i))
             this.fits[i] = fit
@@ -159,7 +164,7 @@ export class GuidedLanesSolver extends BaseSolver {
             const err = fitError(this.srj, b, i, fit)
             const plans = stage("around", () => aroundPlans(this.srj, b, i, "fit", `didn't fit its guide: ${err.message.replace(/^BUNDLE_DOES_NOT_FIT in bundle "[^"]*" at [^:]*: /, "")}`))
             if (!plans.length) throw err
-            this.groups[i] = { cfg: b, index: i, plans, at: 0 }
+            this.groups[i] = { cfg: this.groups[i]!.cfg, index: i, plans, at: 0 }
           })
         })
       this.buildActive()
@@ -168,10 +173,31 @@ export class GuidedLanesSolver extends BaseSolver {
     }
   }
 
+  /**
+   * A bus with saved routes (src/saved.ts): replayed as one bundle when its key matches; else routed from its guide,
+   * with a note saying what changed.
+   */
+  private setupSaved(b: BundleConfig, i: number) {
+    // A lanes file's failed buses have no routes: nothing to replay.
+    const saved = this.params.saved?.[bundleLabel(b, i)]
+    if (!saved?.routes) return
+    let miss = savedMatch(saved, this.srj, guideOf(b), b, i)
+    // The board around it may have changed: saved copper that no longer fits is routed again from its guide (with
+    // the fit check and its ways round). Checked here against the board; against the phase's other buses as routed.
+    if (!miss)
+      try {
+        replaySaved({ srj: this.srj, routed: [] }, b, i, saved, this.pipeline.selectors)
+      } catch (err) {
+        if (!(err instanceof GuidedLanesError)) throw err
+        miss = { code: "SAVED_CLASH", why: err.message.replace(/ \[guided-lanes:[^\]]*\]$/, "") }
+      }
+    this.groups[i] = miss ? { ...this.groups[i]!, cfg: { ...this.groups[i]!.cfg, savedMiss: miss } } : { cfg: { ...b, replay: saved }, index: i, at: -1 }
+  }
+
   /** A bus given in parts (as report.guides gives a fork or split back): each part routes as its own bundle. */
   private setupParts(b: BundleConfig, i: number) {
     const label = bundleLabel(b, i)
-    if (b.autoPath || b.tree || b.layers || b.lock !== undefined) throw new GuidedLanesError("CONFIG_INVALID", label, 'parts don\'t combine with path: "auto", a tree, layers or lock')
+    if (b.autoPath || b.tree || b.layers) throw new GuidedLanesError("CONFIG_INVALID", label, 'parts don\'t combine with path: "auto", a tree or layers')
     const all = resolveBundle(this.srj, { ...b, parts: undefined }, i).connections.map((c) => c.name)
     const given = b.parts!.flatMap((p) => p.lines ?? [])
     const unknown = given.filter((n) => !all.includes(n))
@@ -472,8 +498,12 @@ export class GuidedLanesSolver extends BaseSolver {
       const failed = this.failures.find((f) => f.group === gi)
       if (failed) {
         list.add(errorIssue(failed.error, bus, guideOf(g.cfg)))
+        if (g.cfg.savedMiss) list.add({ severity: "info", code: g.cfg.savedMiss.code, bus, what: `${WARNING_CODES[g.cfg.savedMiss.code]}: ${g.cfg.savedMiss.why}`, fixes: [] })
         continue
       }
+      const mine = this.routed.filter((_, i) => this.activeGroup[i] === gi)
+      // Saved routes that didn't match: the note is the bus's, once (a bus in parts doesn't carry it on its parts).
+      if (g.cfg.savedMiss && !mine.some((r) => r.report.savedMiss)) for (const issue of routedIssues({ ...mine[0]!.report, savedMiss: g.cfg.savedMiss, warnings: [], around: undefined, snapped: undefined, relax: undefined }, bus, guides[gi])) list.add(issue)
       this.routed.forEach((r, i) => {
         if (this.activeGroup[i] !== gi) return
         for (const issue of routedIssues({ ...r.report, ...(this.aroundOf[i] ? { around: this.aroundOf[i] } : {}) }, bus, guides[gi])) list.add(issue)
@@ -516,6 +546,25 @@ export class GuidedLanesSolver extends BaseSolver {
     })
   }
 
+  /** Each routed bus's saved routes and key (src/saved.ts), by bus name. */
+  saved(guides: BundleInput[]): Record<string, SavedBus> {
+    const out: Record<string, SavedBus> = {}
+    for (const [gi, g] of this.groups.entries()) {
+      if (this.isFailed(gi)) continue
+      const mine = this.routed.filter((_, i) => this.activeGroup[i] === gi)
+      if (!mine.length) continue
+      const bus = bundleLabel(g.cfg, g.index)
+      if (g.cfg.replay && mine.every((r) => r.report.replayed)) {
+        out[bus] = g.cfg.replay
+        continue
+      }
+      const key = savedKey(this.srj, guides[gi]!, g.cfg, g.index)
+      const written = guideHash(guideOf(g.cfg))
+      out[bus] = { key, ...(written !== key.split(".")[0] ? { written } : {}), routes: routesOf(this.srj, mine.flatMap((r) => r.traces), this.pipeline.selectors) }
+    }
+    return out
+  }
+
   getReport(): GuidedLanesReport {
     const guides = this.routed.length === this.active.length && this.groups.length === this.bundles.length ? this.guides() : undefined
     const report: GuidedLanesReport = {
@@ -535,6 +584,7 @@ export class GuidedLanesSolver extends BaseSolver {
       report.issues = this.issues(guides)
       const failed = this.failures.flatMap((f) => (f.group !== undefined ? [f.bus] : []))
       if (failed.length) report.failed = failed
+      report.saved = this.saved(guides)
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
     if (this.crosstalk) report.crosstalk = this.crosstalk

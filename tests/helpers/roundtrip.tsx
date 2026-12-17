@@ -86,6 +86,14 @@ export function roundTripSuite(part: number, parts: number, only?: string[]) {
           expect(diff.slice(0, 5), `${diff.length} difference(s)`).toEqual([])
           // The guide routed on is the guide given: a second round trip gives it back unchanged.
           expect(again.report!.guides).toEqual(guides)
+          // Saved routes (src/saved.ts): passed back with the same guides, every bus is replayed, copper unchanged.
+          const saved = again.report!.saved!
+          const replay = await renderWithLanes(f.board, guides, { ...f.options, relax: false, saved }, f.withCircuit)
+          expect(replay.report, "the saved routes replay").toBeDefined()
+          expect(replay.report!.bundles.filter((b) => !b.replayed).map((b) => b.bundle), "every bus replayed").toEqual([])
+          const rdiff = copperDiff(first, replay)
+          expect(rdiff.slice(0, 5), `${rdiff.length} difference(s) after replay`).toEqual([])
+          expect(replay.report!.saved).toEqual(saved)
         },
         slow ? SLOW_FIXTURE_TIMEOUT : 120_000,
       )

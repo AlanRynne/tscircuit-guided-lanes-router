@@ -20,7 +20,7 @@ const bytes = (r: RenderResult) =>
  * work by file, and as one file this suite was the longest by far and held up the run.
  *
  * Stable output (Phase 4 S): the same board and config give byte-identical traces and reports, render after
- * render. No Map-order or float drift: a locked route (`lock`) relies on it, and so does a reviewable diff.
+ * render. No Map-order or float drift: saved routes (`saved`) rely on it, and so does a reviewable diff.
  */
 export function determinismSuite(part: number, parts: number) {
   describe(`determinism: every fixture renders byte-identically twice (part ${part} of ${parts})`, () => {

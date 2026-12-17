@@ -168,13 +168,10 @@ export interface BundleConfig {
    * Not with `bus` or `pair`.
    */
   trace?: string
-  /**
-   * Replay a stored route unchanged (Phase 4 S): the `locked` object a report gave for this bundle
-   * (`report.bundles[i].locked`), or its JSON text. The bundle skips planning, relaxing and tuning and keeps
-   * those traces byte for byte, as long as the pads it was routed between haven't moved (else
-   * LOCK_PAD_MOVED, naming the pad); its copper is rechecked against the board, as stage 1's is.
-   */
-  lock?: LockedBundle | string
+  /** Internal: the bus's saved routes, replayed because its key matched (see src/saved.ts and `saved` in the config). */
+  replay?: import("./saved").SavedBus
+  /** Internal: why the bus's saved routes weren't replayed. */
+  savedMiss?: import("./saved").SavedMiss
   /** Bus to guide, matched against the bus ID (its JSX `name`). Defaults to the only bus in the phase. */
   bus?: string
   /**
@@ -188,7 +185,7 @@ export interface BundleConfig {
    * may carry `layer` to change the bundle's layer there, through a via row (see GuidedPt).
    *
    * In a config (`BundleInput`), `"auto"` plans the guide instead (src/autopath.ts): direct entry at both
-   * ends, no tree. The planned guide is in the report (`autoPath`), ready to edit or lock.
+   * ends, no tree. The planned guide is in the report (`autoPath`), ready to edit.
    */
   path?: GuidedPt[]
   /** @internal Set for `path: "auto"`: the guide is planned when the bundle is routed. */
@@ -625,6 +622,13 @@ export interface GuidedLanesConfig {
    * phase is routed, and every failure is in `report.issues`. The phase fails only when nothing routes.
    */
   strict?: boolean
+  /**
+   * Saved routes, by bus name: what a report gave as `report.saved` (or a lanes file's `buses`, whose entries
+   * carry `key` and `routes`). A bus whose key still matches (its guide, pads and rules: src/saved.ts) is replayed
+   * unchanged; one that changed is routed again from its guide, with a note (SAVED_STALE, or SAVED_CLASH when the
+   * saved copper no longer fits the board).
+   */
+  saved?: Record<string, import("./saved").SavedBus>
   /** The phase's name, for the lanes file (`guided-lanes check`): set it when a board has more than one guided phase. */
   name?: string
   /** Called with the measured report after a successful route. */
@@ -864,13 +868,10 @@ export interface BundleReport {
   referencePlane?: { checked: boolean; reason?: string; planes?: string[]; gaps: { connection: string; from: Pt; to: Pt; length: number; plane: string }[] }
   /** With an impedance target: the target and the width (and a pair's gap) on each layer. `width` is the widest. */
   impedance?: BundleImpedanceReport
-  /**
-   * The route as stored for replay: pass it back as the bundle's `lock` (as is, or as JSON text) and the next
-   * render keeps these traces unchanged while the pads stay put.
-   */
-  locked?: LockedBundle
-  /** True when this route is a replayed `lock` (no planning, relaxing or tuning ran). */
-  fromLock?: boolean
+  /** True when this route is the bus's saved routes, replayed (no planning, relaxing or tuning ran): the report is measured from them. */
+  replayed?: boolean
+  /** Why the bus's saved routes weren't replayed (it was routed again from its guide). */
+  savedMiss?: import("./saved").SavedMiss
 }
 
 /** One swap block: where it starts, which line of the tree it sorts, and what it costs. */
@@ -906,32 +907,6 @@ export interface SwapReport {
   lanes: string[]
 }
 
-/** A pad a locked route ends on or touches, as it was when the route was stored. */
-export interface LockedPad {
-  /** pcb_port_id (else the pad's own id). */
-  id: string
-  center: Pt
-  width: number
-  height: number
-  rotation?: number
-  layers: string[]
-  part?: string
-  port?: string
-}
-
-/** A routed bundle, stored to replay unchanged (`BundleConfig.lock`). Plain JSON; treat it as opaque. */
-export interface LockedBundle {
-  version: 1
-  bundle: string
-  /** The points each connection joins, as routed. */
-  connections: { name: string; points: { x: number; y: number; layer: string }[] }[]
-  /** Every pad the route touches on its own nets. */
-  pads: LockedPad[]
-  traces: SrjTrace[]
-  copper: import("./router").CopperSeg[]
-  centerline: Pt[]
-  report: Omit<BundleReport, "locked" | "relax" | "fit">
-}
 
 export interface NegotiationReport {
   shoves: number
@@ -991,6 +966,11 @@ export interface GuidedLanesReport {
   issues?: import("./issues").LaneIssue[]
   /** Bundles that couldn't be routed (the rest of the phase was; see `strict`). Their errors are in `issues`. */
   failed?: string[]
+  /**
+   * Each routed bus's routes, in tscircuit's saved-path shape (`{ connection: port selector, route }`), and the
+   * key they replay under: pass this back as the config's `saved` (src/saved.ts). By bus name.
+   */
+  saved?: Record<string, import("./saved").SavedBus>
   /** The stackup the phase was routed with: tscircuit's, else the config's. Absent when neither has one. */
   stackup?: Stackup
   /** With `unguided: "pass"`: the connections that belonged to no bundle, and how tscircuit's default autorouter did with them. */

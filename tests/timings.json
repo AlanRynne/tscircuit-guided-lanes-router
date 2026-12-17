@@ -12,7 +12,6 @@
     "tests/zone.test.tsx": 10706,
     "tests/search-planner.test.tsx": 10415,
     "tests/pipeline.test.tsx": 9089,
-    "tests/lock.test.tsx": 8663,
     "tests/srj.test.ts": 8590,
     "tests/layers-planner.test.ts": 7060,
     "tests/phase4.test.tsx": 6472,
