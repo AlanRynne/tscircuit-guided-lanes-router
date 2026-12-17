@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { fixesFor, issueTag } from "../src/issues"
+import { fixesFor, issueTag, shiftStraight } from "../src/issues"
 import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
 import { renderWithLanes } from "./fixtures/harness"
@@ -161,5 +161,17 @@ describe("issues: each with its fixes", () => {
 
   test("RootCircuit has the db the left-out errors go into", () => {
     expect(typeof (new RootCircuit() as unknown as { db: { pcb_autorouting_error: { insert: unknown } } }).db.pcb_autorouting_error.insert).toBe("function")
+  })
+})
+
+describe("shiftStraight", () => {
+  test("an end straight moves with its end, so the next segment keeps its 45°", () => {
+    const path = [{ x: 0, y: 0 }, { x: 0, y: -8 }, { x: 3, y: -11 }, { x: 3, y: -20 }]
+    const out = shiftStraight(path, 0, 1.36)!
+    expect(out[0]!.x).toBeCloseTo(1.36)
+    expect(out[1]!.x).toBeCloseTo(1.36)
+    // Segment 1 still runs at 45°.
+    expect(Math.abs(out[2]!.x - out[1]!.x)).toBeCloseTo(Math.abs(out[2]!.y - out[1]!.y))
+    expect(out[3]).toEqual(path[3])
   })
 })

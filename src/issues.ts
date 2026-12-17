@@ -116,6 +116,22 @@ function straightOf(path: Pt[], from: Pt, to: Pt): number | undefined {
   return best?.k
 }
 
+/**
+ * Move straight `k` of a drawn path sideways by `s` (+ is left), every segment keeping its angle. shiftStraights
+ * keeps the path's ends where they are, so a first or last straight would turn about its end: here its end
+ * moves with it (the lanes start or end where they fit; snap still lands them on their pads).
+ */
+export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[] | undefined {
+  const moved = shiftStraights(path, new Map([[k, s]]))
+  if (!moved) return undefined
+  const u = dir(path[k]!, path[k + 1]!)
+  const n = { x: -u.y, y: u.x }
+  const out = [...moved]
+  for (const i of [k === 0 ? 0 : -1, k + 1 === path.length - 1 ? path.length - 1 : -1]) if (i >= 0) out[i] = { ...path[i]!, x: path[i]!.x + n.x * s, y: path[i]!.y + n.y * s }
+  const keeps = out.every((q, i) => i === 0 || (dist(out[i - 1]!, q) > 1e-3 && dot(dir(path[i - 1]!, path[i]!), dir(out[i - 1]!, q)) > 1 - 1e-9))
+  return keeps ? out : undefined
+}
+
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
   const fixes: IssueFix[] = []
@@ -128,7 +144,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       const spot = err.fit
       if (spot?.shift !== undefined && path && spot.line === "path") {
         const k = straightOf(path, spot.from, spot.to)
-        const moved = k !== undefined ? shiftStraights(path, new Map([[k, spot.shift]])) : undefined
+        const moved = k !== undefined ? shiftStraight(path, k, spot.shift) : undefined
         // A straight that ends at both pads (a two-point guide) can't move: shiftStraights keeps the ends, so the
         // "fix" would be the same guide. A mechanical fix must change something.
         const same = moved?.every((q, i) => Math.hypot(q.x - path[i]!.x, q.y - path[i]!.y) < 1e-6)
