@@ -74,7 +74,7 @@ function trunkAt(T: Pt[], k: number, s: number, acc: number[]) {
  * the guide and jogs 45° only in the gaps between pad columns, then the trunk shifted to each side with a
  * jog back onto the drawn end. Each trunk gets its candidate branch sets (one straight branch per column).
  */
-export function combPlans(I: CombInput, maxTrunks = 3): { trunk: Pt[]; branches: Pt[][] }[] {
+export function combPlans(I: CombInput, maxTrunks = 4): { trunk: Pt[]; branches: Pt[][] }[] {
   const out: { trunk: Pt[]; branches: Pt[][] }[] = []
   const trunks = I.fixedTrunk ? [I.trunk] : trunkCandidates(I, maxTrunks)
   for (const trunk of trunks) for (const branches of combBranches({ ...I, trunk })) out.push({ trunk, branches })
@@ -82,8 +82,8 @@ export function combPlans(I: CombInput, maxTrunks = 3): { trunk: Pt[]; branches:
 }
 
 /**
- * The trunks to try: the drawn one if its band is clear, else (for a straight guide) the nearest clear
- * parallel line on each side. A moved trunk runs past every pad, then steps back onto the drawn end: one
+ * The trunks to try: the drawn one first, then (for a straight guide whose band runs into pads) a staircase
+ * and the nearest clear parallel line on each side. A moved trunk runs past every pad, then steps back onto the drawn end: one
  * 45° jog where it fits beyond the pads, else a square step.
  */
 function trunkCandidates(I: CombInput, max: number): Pt[][] {
@@ -100,9 +100,10 @@ function trunkCandidates(I: CombInput, max: number): Pt[][] {
         I.shapes.every((sh) => segShapeDist(P[i]!, b, sh) >= need - 1e-9) &&
         I.starts.every((st) => pointSegDist(st.pos, P[i]!, b) - padReach(st) >= need + tapRoom - 1e-9),
     )
-  const out: Pt[][] = []
-  if (clearPoly(T)) out.push(T)
-  if (T.length !== 2) return out.length ? out : [T]
+  // The drawn trunk always comes first: pads of the bus that sit in its band only need to tap it, which stage 1
+  // checks. A moved trunk is a fallback, never preferred, since it lengthens every lane.
+  const out: Pt[][] = [T]
+  if (clearPoly(T) || T.length !== 2) return out
   const [A, E] = [T[0]!, T[1]!]
   const u = norm(sub(E, A))
   const nrm = perpLeft(u)

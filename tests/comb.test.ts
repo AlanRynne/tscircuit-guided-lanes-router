@@ -79,4 +79,18 @@ describe("the comb", () => {
     expect(p.at(-2)!.y).toBeCloseTo(0, 9)
     expect(p.some((q) => Math.abs(q.y) > 1)).toBe(true)
   }, 60_000)
+
+  test("keys right beside the drawn trunk only tap it: the trunk stays where it was drawn", () => {
+    // One column straddles the trunk (a key 1.6 mm below it, one 2.9 mm above): a hand-drawn tree runs straight past.
+    const s: Spec = {
+      starts: [
+        ...[2.9, -1.6, -7].map((y, r) => ({ name: `a${r}`, at: [-22, y] as [number, number] })),
+        ...[12.4, 7.3].map((y, r) => ({ name: `b${r}`, at: [-16, y] as [number, number] })),
+        ...[-5.5, -10.5, -15.5].map((y, r) => ({ name: `c${r}`, at: [-10, y] as [number, number] })),
+      ],
+    }
+    const plan = planBundle(renderBoard(s), cfg({}, { maxUncoupled: "10mm" }))
+    expect(plan.attempts!.at(-1)!.planner).toBe("comb")
+    expect(plan.path).toEqual(trunk)
+  }, 60_000)
 })
