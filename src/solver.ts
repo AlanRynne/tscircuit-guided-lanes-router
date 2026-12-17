@@ -9,12 +9,13 @@ import { guideOf, partsGuideOf, partsOf } from "./guide"
 import { guideHash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
 import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
 import { routedLengths } from "./measure"
+import { measureQuality } from "./quality"
 import { withFanoutExits } from "./fanout"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
-import type { BundleConfig, BundleInput, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleInput, BundleQuality, BundleReport, CrosstalkConfig, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 /** Everything the solver takes: the routing data, the bundles, and the phase's options. */
 export interface GuidedLanesSolverParams {
@@ -607,6 +608,14 @@ export class GuidedLanesSolver extends BaseSolver {
     return out
   }
 
+  /** Guide quality of one routed bundle (src/quality.ts); absent when there is no guide line to grade. */
+  private qualityOf(r: RoutedBundle, report: BundleReport): BundleQuality | undefined {
+    const used = r.used?.path
+    const guide = Array.isArray(used) && used.length >= 2 ? used : r.report.autoPath?.path ?? r.centerline
+    if (!guide || guide.length < 2 || !report.lanes.length) return undefined
+    return measureQuality(this.srj, { report, traces: r.traces, guide })
+  }
+
   getReport(): GuidedLanesReport {
     const guides = this.routed.length === this.active.length && this.groups.length === this.bundles.length ? this.guides() : undefined
     const report: GuidedLanesReport = {
@@ -616,9 +625,10 @@ export class GuidedLanesSolver extends BaseSolver {
         const guide = guides?.[this.activeGroup[i]!]
         const base = { ...r.report, ...(guide ? { guide } : {}), ...(neg ? { negotiation: neg } : {}), ...(around ? { around } : {}) }
         const f = this.fits[i]
-        if (!f) return base
-        const fit = f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }
-        return { ...base, fit }
+        const fit = f ? (f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }) : undefined
+        const withFit = fit ? { ...base, fit } : base
+        const quality = this.qualityOf(r, withFit)
+        return quality ? { ...withFit, quality } : withFit
       }),
     }
     if (guides) {

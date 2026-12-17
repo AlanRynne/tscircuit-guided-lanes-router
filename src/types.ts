@@ -757,6 +757,37 @@ export interface ViaRowReport {
   rowPitch: number
 }
 
+/**
+ * Guide quality (brief D-021), measured on the routed bundle; see src/quality.ts for each term's bounds. Grade A: every
+ * term good. C: a term past its gate (listed in `flags`). B: the rest. `score` 0..100 ranks within a grade.
+ */
+export interface BundleQuality {
+  grade: "A" | "B" | "C"
+  score: number
+  /** Guide length / the straight 45° distance between its ends. */
+  detour: number
+  /** Copper / the sum of each line's straight pad-to-pad distance. */
+  copper: number
+  /** Guide turning in 45° steps per 100 mm (a guide under 100 mm counts as 100 mm). */
+  bends: number
+  /** Shortest guide straight between two corners (mm). */
+  shortStraight?: number
+  /** Degrees the guide swings round an end's own part before leaving it, worst end. */
+  escape: number
+  /** Copper (mm of line) in other pads' escape zones or over other parts' bodies, on their layer. */
+  courtesy: number
+  /** Via rows: the most vias on any one line. */
+  vias: number
+  /** Vias over all lines. */
+  viaCount: number
+  /** Longest stretch a line runs on another layer before returning (mm). */
+  dip: number
+  /** The fit check's least spare room on the guide's straights (mm), when it ran. */
+  margin?: number
+  /** Terms past their gate. */
+  flags?: string[]
+}
+
 export interface BundleReport {
   bundle: string
   /**
@@ -858,6 +889,8 @@ export interface BundleReport {
    * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
    */
   fit?: { slack?: number; at?: string; skipped?: string }
+  /** Guide quality (src/quality.ts, brief D-021): how a designer would grade the guide this bundle was routed on. */
+  quality?: BundleQuality
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
   /**

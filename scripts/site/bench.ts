@@ -88,8 +88,17 @@ export interface BenchRow {
   matchGroups?: MatchGroupRow[]
   /** Phase 4 O: every lane with an impedance target, its copper per layer and O's solve. Absent without targets. */
   impedance?: ImpedanceRow[]
+  /** D-021: each bundle's guide grade and score, and its copper (mm). Absent on renders from before grades. */
+  quality?: QualityRow[]
   /** Measure → target met. Absent when the measure doesn't apply (the default router didn't finish). */
   checks: Record<"completion" | "drc" | "lengthRatio" | "detour" | "bends" | "runtime", boolean | undefined>
+}
+
+export interface QualityRow {
+  bundle: string
+  grade: "A" | "B" | "C"
+  score: number
+  length: number
 }
 
 export interface MatchGroupRow {
@@ -180,6 +189,7 @@ function row(r: Result): BenchRow | undefined {
     impedance: g.report?.impedance,
     detourMax: r2(g.report?.detourMax),
     detourMean: r2(g.report?.detourMean),
+    quality: g.report?.quality?.map((q: QualityRow) => ({ ...q, length: r2(q.length)! })),
     default: dFinished
       ? { finished: true, routed: d.routed, length: r2(d.length), bends: d.bends, vias: d.vias, drc: d.drc, ms: d.ms }
       : { finished: false, routed: d?.routed, outcome: d?.fatal ?? (d ? `${d.routed}/${d.total} routed` : "no result") },
@@ -237,7 +247,25 @@ export function gate4Failures(x: BenchRow, g: any): string[] {
 }
 
 /** The benchmark, from the site's renders. */
-export function benchmark(results: Result[]): Bench {
+/**
+ * Guide quality against a baseline (D-021): a bundle that loses a grade or gets more than 10% longer. Bundles the
+ * baseline has no grade for are skipped, so a baseline from before grades gates nothing.
+ */
+export function qualityRegressions(boards: BenchRow[], baseline?: Pick<Bench, "boards">): string[] {
+  const out: string[] = []
+  for (const b of boards) {
+    const was = baseline?.boards.find((x) => x.board === b.board)?.quality
+    for (const q of b.quality ?? []) {
+      const w = was?.find((x) => x.bundle === q.bundle)
+      if (!w) continue
+      if (q.grade > w.grade) out.push(`${b.board} ${q.bundle}: grade ${w.grade} -> ${q.grade} (score ${w.score} -> ${q.score})`)
+      if (q.length > w.length * 1.1) out.push(`${b.board} ${q.bundle}: ${Math.round(w.length)} -> ${Math.round(q.length)} mm (+${Math.round((q.length / w.length - 1) * 100)}%)`)
+    }
+  }
+  return out
+}
+
+export function benchmark(results: Result[], baseline?: Pick<Bench, "boards">): Bench {
   const byKey = new Map(results.map((r) => [r.entry.key, r]))
   const boards = BENCH_BOARDS.flatMap((k) => {
     const r = byKey.get(k)
@@ -300,6 +328,8 @@ export function benchmark(results: Result[]): Bench {
     g4.push(...gate4Failures(x, r?.guided?.data))
   }
 
+  const gq = qualityRegressions(boards, baseline)
+
   return {
     measuredAt: new Date().toISOString(),
     commit: commit(),
@@ -310,6 +340,7 @@ export function benchmark(results: Result[]): Bench {
       { phase: 2, name: "Length within 10% of the default router; detour at most 1.3 per line", pass: g2.length === 0, failures: g2 },
       { phase: 3, name: "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change", pass: g3.length === 0, failures: g3 },
       { phase: 4, name: "Memory-bus and USB/Ethernet boards complete with DRC 0; every match group in tolerance; every impedance target's width and gap from the stackup", pass: g4.length === 0, failures: g4 },
+      { phase: 5, name: "Guide quality (D-021): no bundle loses a grade or gets over 10% longer than in bench/baseline.json", pass: gq.length === 0, failures: gq },
     ],
   }
 }
@@ -317,7 +348,7 @@ export function benchmark(results: Result[]): Bench {
 /** A plain-text table for the terminal. */
 export function benchText(b: Bench): string {
   const yes = (v: boolean | undefined) => (v === undefined ? "–" : v ? "ok" : "MISS")
-  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "ms", "route ms", "len≤1.1", "det≤1.3", "bends", "time"]
+  const head = ["board", "lines", "routed", "drc", "len", "def len", "ratio", "detour", "bends", "def bends", "vias", "rows", "grade", "ms", "route ms", "len≤1.1", "det≤1.3", "bends", "time"]
   const rows = b.boards.map((r) => [
     r.board,
     r.lines,
@@ -331,6 +362,7 @@ export function benchText(b: Bench): string {
     r.default.bends ?? "–",
     r.vias,
     r.layerChanges || r.viaRows ? `${r.viaRows}/${r.layerChanges}` : "–",
+    r.quality?.length ? r.quality.map((q) => q.grade).sort().join("") : "–",
     r.ms,
     r.routerMs ?? "–",
     yes(r.checks.lengthRatio),
