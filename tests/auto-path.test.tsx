@@ -133,4 +133,15 @@ describe("splitting a bundle's pads into its two ends", () => {
     expect(A.every((q) => q.pos.x === 0)).toBe(true)
     expect(B.every((q) => q.pos.y === 1)).toBe(true)
   })
+
+  // A chip's 0.5 mm pin column beside a 2.54 mm header column (srj05 breakout): both ends run the same way, so a
+  // 2-means split cut across them and put half chip, half header at each end.
+  test("a fine-pitch column beside a long header column: each end is one column", () => {
+    const side = Array.from({ length: 17 }, (_, k) => [pad(0, -4 + 0.5 * k), pad(6, -20.32 + 2.54 * k)])
+    const listed = side.map((p, k) => (k % 3 ? p : [p[1], p[0]]))
+    const [A, B] = splitEnds(listed)
+    expect(A.map((q) => q.pos.x)).toEqual(Array(17).fill(A[0]!.pos.x))
+    expect(B.map((q) => q.pos.x)).toEqual(Array(17).fill(B[0]!.pos.x))
+    expect(A[0]).toBe(listed[0]![0])
+  })
 })
