@@ -582,9 +582,11 @@ describe("taps: edge cases", () => {
       const attempts = planBundle(wired("dbaec"), cfg[0]!).attempts!
       expect(attempts).toEqual([
         { planner: "guides", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
+        // The comb (src/comb.ts) comes before the grid search; with these pins it delivers the wrong order.
+        { planner: "comb", result: "LANE_ORDER_MISMATCH" },
         { planner: "search", result: "LANE_ORDER_MISMATCH" },
         { planner: "guides", pins: "free", swaps: "checked", maxUncoupled: 10, result: "TREE_NO_ROUTE" },
-        { planner: "search", pins: "free", swaps: "checked", result: "ok" },
+        { planner: "comb", pins: "free", swaps: "checked", result: "ok" },
       ])
     }, 20000)
 
