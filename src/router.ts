@@ -1,3 +1,4 @@
+import { combPlans } from "./comb"
 import { count } from "./perf"
 import { joinNet, type JoinGoal, type JoinWorld } from "./joins"
 import {
@@ -342,7 +343,7 @@ interface PlanRequest {
 }
 
 /** Run one planner and log it: what was tried, and how it ended (a refusal's code, then rethrown). */
-function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" | "guides"; maxUncoupled?: number }, run: () => TreePlan): TreePlan {
+function attempt(req: PlanRequest, cfg: BundleConfig, what: { planner: "search" | "guides" | "comb"; maxUncoupled?: number }, run: () => TreePlan): TreePlan {
   const pins = typeof cfg.tree === "object" ? cfg.tree.pins : undefined
   const a: PlanAttempt = { planner: what.planner, ...(pins === "free" ? { pins } : {}), ...(req.swaps ? { swaps: req.swaps } : {}), ...(what.maxUncoupled !== undefined ? { maxUncoupled: what.maxUncoupled } : {}), result: "ok" }
   try {
@@ -380,9 +381,20 @@ function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, 
 function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, req: PlanRequest): TreePlan {
   const explicit = typeof cfg.tree === "object" ? cfg.tree.planner : undefined
   const swapPlan = req.swaps === "checked"
+  // The comb (a clean hand-style tree, src/comb.ts) comes before any grid search, unless asked off.
+  const combOK = cfg.vias !== "auto" && !(typeof cfg.tree === "object" && (cfg.tree.comb === false || cfg.tree.mergeNets || cfg.tree.layers))
+  const viaComb = <T,>(search: () => T): T | TreePlan => {
+    if (!combOK) return search()
+    try {
+      return attempt(req, cfg, { planner: "comb" }, () => planForWith(ctx, cfg, rb, entry, index, "comb", swapPlan))
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return search()
+    }
+  }
   if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
     const planner = explicit ?? "search"
-    return attempt(req, cfg, { planner }, () => planForWith(ctx, cfg, rb, entry, index, planner, swapPlan))
+    return viaComb(() => attempt(req, cfg, { planner }, () => planForWith(ctx, cfg, rb, entry, index, planner, swapPlan))) as TreePlan
   }
   const guides = (c: BundleConfig, r: ResolvedBundle): TreePlan =>
     attempt(req, c, { planner: "guides", maxUncoupled: r.maxUncoupled }, () => ({ ...planForWith(ctx, c, r, entry, index, "guides", swapPlan), maxUncoupledUsed: r.maxUncoupled }))
@@ -402,7 +414,7 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
           }
     // Same-net joins are the guides planner's: a power net never falls back to a search tree that would drop them.
     if (explicit || (typeof cfg.tree === "object" && cfg.tree.mergeNets)) throw e
-    return attempt(req, cfg, { planner: "search" }, () => planForWith(ctx, cfg, rb, entry, index, "search", swapPlan))
+    return viaComb(() => attempt(req, cfg, { planner: "search" }, () => planForWith(ctx, cfg, rb, entry, index, "search", swapPlan))) as TreePlan
   }
 }
 
@@ -425,8 +437,11 @@ function detourMemo(srj: SimpleRouteJsonInput, key: string, solve: () => number 
 /** True while diagnoseNoRoute re-plans, so the re-plans don't diagnose in turn. */
 let diagnosing = false
 
-function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, planner: "search" | "guides", swapPlan = false): TreePlan {
+function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, entry: string, index: number, asked: "search" | "guides" | "comb", swapPlan = false): TreePlan {
   const { srj } = ctx
+  // The comb is the guides planner on the drawn guides plus branches drawn for the pad groups (src/comb.ts).
+  const comb = asked === "comb"
+  const planner = comb ? "guides" : asked
   if (entry !== "taps") fail("CONFIG_INVALID", rb, 'tree: "auto" needs entry: "taps"')
   if (cfg.approach && (Array.isArray(cfg.approach) ? cfg.approach.length : Object.keys(cfg.approach).length))
     fail("CONFIG_INVALID", rb, 'tree: "auto" doesn\'t take approach waypoints: the planner chooses where each line leaves its pad (or its via), so drop `approach`')
@@ -595,6 +610,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
         return { names: hit.length ? hit : [rb.connections[0]!.name], message: err.message, error: err }
       }
     }
+    const planOn = (guides: GuidedPt[][]): TreePlan => {
     let result: TreePlan
     for (;;) {
       try {
@@ -632,6 +648,40 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
     const joins = accepted ? joinExtras(ctx, rb, accepted.copper, merged, w, lmin) : {}
     const planned: StagePlan = { ...result, joins: Object.keys(joins).length ? joins : undefined, netPoints: points }
     return planned
+    }
+    if (!comb) return planOn(guides)
+    // The comb: branches for the pad groups the trunk can't reach, each candidate set checked by the
+    // guides planner and stage 1; the first that routes is the tree.
+    if (straightLayers || merged.size) fail("TREE_NO_ROUTE", rb, "the comb plans single-layer trees of single-pad lines only")
+    const sets = combPlans({
+      trunk: guide,
+      // Drawn branches end on the drawn trunk: keep it where they are.
+      fixedTrunk: (cfg.branches?.length ?? 0) > 0,
+      starts,
+      shapes: obstacles.map(obstacleShape),
+      width: w,
+      pitch: p,
+      clearance: rb.clearance,
+      maxUncoupled: rb.maxUncoupled,
+      lmin,
+      jog,
+      cornerFor,
+    })
+    if (!sets.length) fail("TREE_NO_ROUTE", rb, "no comb fits: every pad group's branch is blocked or out of reach")
+    let last: unknown
+    for (const set of sets)
+      try {
+        const plan = planOn([set.trunk, ...guides.slice(1), ...set.branches])
+        // Fixed pins: a comb whose order isn't the pins' would only fail at routing; the search fits trees to pins.
+        if (opts.pins !== "free" && plan.order.join("|") !== slots.join("|"))
+          fail("LANE_ORDER_MISMATCH", rb, `the comb delivers the lanes as ${plan.order.join(", ")}, the end pads are wired ${slots.join(", ")}`)
+        return plan
+      } catch (e) {
+        // The comb is only a first try: any refusal hands over to the next candidate, then the search.
+        if (!(e instanceof GuidedLanesError)) throw e
+        last = e
+      }
+    throw last
   }
   try {
     const problem: Parameters<typeof planTree>[0] = {

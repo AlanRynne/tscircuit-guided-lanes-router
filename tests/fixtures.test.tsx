@@ -605,7 +605,7 @@ slowDescribe("MATRIX-AUTO: the planner places the column vias", () => {
 })
 
 describe("ground pour", () => {
-  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO", "STAGGER-AUTO", "STAGGER-SQUARE"]
+  const KEYBOARDS = ["MATRIX", "MATRIX-TR", "MATRIX-GAP", "DIRECT-GAP", "DIRECT-TREE", "DIRECT-AUTO", "DIRECT-AUTO-SUGGESTED", "DIRECT-SKETCH", "MATRIX-SKETCH", "MATRIX-AUTO", "STAGGER-AUTO", "STAGGER-45", "STAGGER-SQUARE"]
   for (const id of KEYBOARDS)
     testFor(id)(`${id}: ground is one bottom-layer pour on GND, with no ground traces, and the DRC finds it connected`, async () => {
       const r = await render(id)

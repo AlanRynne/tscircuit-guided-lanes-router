@@ -119,8 +119,8 @@ guidedLanes({ bundles: [{ bus: "DATA", path, tune: { at: "auto" } }] })`,
   },
   {
     id: "tree-auto",
-    title: 'tree: "auto": the search planner',
-    text: `With <code>tree: "auto"</code> the drawn path and branches are only guides. The planner searches a grid for the cheapest tree: runs that merge are cheaper than runs apart (<code>merge</code>), runs along a guide cost <code>guideWeight</code>, each bend costs <code>bendCost</code>. It invents routes, so it needs fewer guides, and it is slower (minutes on a 32-line board).`,
+    title: 'tree: "auto": the comb, then the search planner',
+    text: `With <code>tree: "auto"</code> the drawn path and branches are only guides. The planner first tries the comb, the tree you would draw by hand: the guide as the trunk and one straight branch per column of pads, square to it. If no comb routes, it searches a grid for the cheapest tree: runs that merge are cheaper than runs apart (<code>merge</code>), runs along a guide cost <code>guideWeight</code>, each bend costs <code>bendCost</code>. The search invents routes, so it needs fewer guides, and it is slower (minutes on a 32-line board).`,
     snippet: `{
   bus: "KEYS", entry: "taps",
   tree: "auto",             // or { merge: 0.5, guideWeight: 0.5, bendCost: "2mm", rounds: 4 }
@@ -134,15 +134,15 @@ guidedLanes({ bundles: [{ bus: "DATA", path, tune: { at: "auto" } }] })`,
   {
     id: "runs-45",
     title: '45° runs for staggered layouts',
-    text: `With <code>tree: { runs: "45" }</code> the search planner may also run diagonally: turns of 45° and 90°, merges at 45° or square, pad exits and taps still square. Square runs climb a staggered layout in steps; diagonal runs cut across it. Below, one half of a column-staggered split keyboard (each column ¼ key above the last), planned square (<a href="examples.html#STAGGER-SQUARE">STAGGER-SQUARE</a>) and with 45° runs (<a href="examples.html#STAGGER-AUTO">STAGGER-AUTO</a>): less copper, fewer bends, shorter worst detour.`,
+    text: `With <code>tree: { runs: "45" }</code> the search planner may also run diagonally: turns of 45° and 90°, merges at 45° or square, pad exits and taps still square. Square runs climb a staggered layout in steps; diagonal runs cut across it. Below, one half of a column-staggered split keyboard (each column ¼ key above the last), planned square (<a href="examples.html#STAGGER-SQUARE">STAGGER-SQUARE</a>) and with 45° runs (<a href="examples.html#STAGGER-45">STAGGER-45</a>), both by the grid search alone (<code>comb: false</code>): less copper, fewer bends, shorter worst detour. With the comb on (<a href="examples.html#STAGGER-AUTO">STAGGER-AUTO</a>) the board gets one straight branch per column instead.`,
     snippet: `{
   bus: "KEYS", entry: "taps", maxUncoupled: "10mm",
-  tree: { planner: "search", runs: "45" },   // default runs: "square"
+  tree: { planner: "search", runs: "45", comb: false },   // default runs: "square"
   path: [{ x: -85, y: 0.5 }, { x: 25, y: 0.5 }],
 }`,
-    shots: [["STAGGER-SQUARE", ["guided"]], ["STAGGER-AUTO", ["guided"]]],
+    shots: [["STAGGER-SQUARE", ["guided"]], ["STAGGER-45", ["guided"]]],
     docs: [["tree-auto-the-router-finds-the-tree", 'tree: "auto"'], ["tree-options", "tree options"]],
-    extra: (s) => reportLine(s, "STAGGER-SQUARE") + reportLine(s, "STAGGER-AUTO"),
+    extra: (s) => reportLine(s, "STAGGER-SQUARE") + reportLine(s, "STAGGER-45"),
   },
   {
     id: "planner-guides",

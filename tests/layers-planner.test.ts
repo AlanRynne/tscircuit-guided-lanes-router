@@ -152,7 +152,8 @@ describe("planBundle with tree.layers", () => {
   })
 
   test("nothing in the way: the same tree as single-layer planning, every vertex on top", () => {
-    const plain = planBundle(srj, cfg({}))
+    // The comb doesn't plan layers: compare the grid search with and without them.
+    const plain = planBundle(srj, cfg({ comb: false }))
     const both = planBundle(srj, cfg({ layers: "all" }))
     expect(both.path.map((q) => q.layer)).toEqual(both.path.map(() => "top"))
     expect(strip(both.path)).toEqual(plain.path)
