@@ -122,8 +122,8 @@ describe("routing-data cases a board can't produce", () => {
     ]
     const board = srj({ lanes, buses: bus(lanes.map((l) => l.name)), traces })
     // The fit check sees it before routing; stage 1 refuses it too.
-    expect(codeOf(() => solve(board, [{ bus: "BUS", path }]))).toBe("BUNDLE_DOES_NOT_FIT")
-    expect(codeOf(() => solveGuidedLanes(board, { bundles: [{ bus: "BUS", path }], checkFit: false }))).toBe("OBSTACLE_COLLISION")
+    expect(codeOf(() => solve(board, [{ bus: "BUS", path, around: false }]))).toBe("BUNDLE_DOES_NOT_FIT")
+    expect(codeOf(() => solveGuidedLanes(board, { bundles: [{ bus: "BUS", path, around: false }], checkFit: false }))).toBe("OBSTACLE_COLLISION")
   })
 
   test("a lane pitch that leaves less than the clearance → PITCH_TOO_SMALL", () => {

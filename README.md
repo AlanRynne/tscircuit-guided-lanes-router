@@ -309,7 +309,7 @@ guidedLanes({
 
 Before routing anything, the router checks that every bundle fits its drawn guide, as Allegro's spatial feasibility analysis and SimplifyPLANR's what-if runs do. Along each straight of the guide it measures the copper the lanes need (lanes × pitch, plus a trace) against the room beside it: pads and holes on the bundle's layer, earlier phases' traces and vias (with `pcbSpacingToOtherSignals` when declared), and the board outline, each kept its own clearance from tscircuit's rules. A tap bundle's lanes count only from where they have surely joined, so a narrow stretch before the taps is fine.
 
-A bundle that doesn't fit fails with `BUNDLE_DOES_NOT_FIT`, before anything is routed:
+A bus that doesn't fit is taken round what's in its way (next section). With `around: false` on the bundle, or for anything `around` doesn't cover, it fails with `BUNDLE_DOES_NOT_FIT`, before anything is routed:
 
 ```
 BUNDLE_DOES_NOT_FIT in bundle "BUS" at path (-25.000, 0.000)–(25.000, 0.000): 8 lanes need 4.4 mm of copper
@@ -321,6 +321,21 @@ a pitch of 0.457 mm, or split the bundle across two layers
 When the room is there but off to one side, the message gives the shift instead: `they fit 2.2 mm to the left (looking along the guide): move this stretch of the guide 2.2 mm left`. The same numbers are on the error as `err.fit` (`needs`, `has`, `shift`, `maxLanes`, `maxPitch`, `near`, `blockers`), and `checkFit(srj, bundle)` returns them without routing. A bundle that fits reports its least room to spare as `report.bundles[i].fit.slack` (mm) and where (`fit.at`).
 
 The check is never stricter than routing itself (a fuzz test holds it to that): corners and pad stubs are left to stage 1, which still checks every piece of copper. Bundles with `tree` (the planner draws the tree) or no `path` are skipped, and the report says so. `guidedLanes({ checkFit: false })` turns it off.
+
+### Going round what's in the way (`around`)
+
+Guides stay one simple line: when a bus doesn't fit its guide (a mounting hole in its path, say), the router plans the ways round and routes the cheapest that works, by planned copper (each part's lanes × its guide's length):
+
+- **detour**: the whole bus jogs sideways round it, with 45° jogs, by the smallest shift that clears it;
+- **fork**: the lanes split in order and join again past it: 2 parts (the left one goes left, the right one right), or 3 (the middle one through a gap between two things in the way, kept between its neighbours). The parts run on the guide's offsets to their lanes' slots, so away from the obstacle they are one bus at its own pitch. Every split is tried (3-way up to 24 lanes); the cheapest wins.
+
+Along the guide, each cluster of things in the way gets its own jog, so a part comes back between them when there is room. A jog runs on through a layer change (its via row moves with it, kept 2 mm clear of the jog) but not round a bend: what's in the way too near a bend slides that whole stretch sideways instead, its ends moving along the stretches either side so every angle holds. The guide's first and last stretches never slide (their stubs fan in from the pads). A jog shorter than the outer lanes' corner cuts need is made larger, where the room allows.
+
+When the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. If nothing routes, the bus's first refusal is the error.
+
+A `path: "auto"` bus also takes this fallback on `AMBIGUOUS_PAD_EXIT`, `UNCOUPLED_TOO_LONG`, `SWAP_NO_ROOM`, `LAYER_MISMATCH` and `TAP_OFF_PATH`, and tries one split before the even ones: by the **pad groups** at its ends (pads chained within 2.5× the end's typical pitch whose long axes run the same way, so a row with a skipped pin stays one group and the two sides of a chip corner are two). Each pair of groups (start group, far group) becomes a sub-bus that plans its own guide; at most 8. When a sub-bus can't route beside its siblings' copper, it is routed first and the rest tried again (once per part) before the next plan. Each part's refusal names it as `B/1`, `B/2`, …. On the 64 multi-drop benchmark buses this takes `path: "auto"` from 0 to 5 passes.
+
+Each part is its own bundle in the report, labelled `<bus>/<part>`, with `around`: `kind`, `of`, `part`, `parts`, the `lines` it carries, the `path` it was routed on and `why`. It covers buses on a direct guide (drawn, or `path: "auto"`) without tree, taps, branches, `layers`, guard lanes, `farRow`, lane swaps or a fixed `order`. A part's skew is held to the bus's `maxLengthSkew` within the part only. `around: false` refuses as drawn. In examples/cross.tsx, CROSS-HOLE forks both buses of CROSS-2L round an M3 hole where they meet, CROSS-HOLE-EDGE takes one bus round a hole at its edge, CROSS-HOLES forks each bus round holes at different points, and CROSS-HOLE-PAIR forks bus H three ways round two holes across it.
 
 ## Splitting a bus across two layers
 

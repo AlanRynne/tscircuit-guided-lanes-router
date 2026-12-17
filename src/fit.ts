@@ -52,6 +52,8 @@ export interface FitSpot {
   maxPitch?: number
   /** What the lanes run into here (pads, holes, traces, the board edge). */
   blockers: string[]
+  /** How far along the stretch (mm from `from`) the lanes first and last run into them. */
+  along?: [number, number]
 }
 
 /** The fit check's result for one bundle. */
@@ -67,7 +69,7 @@ export interface FitResult {
 }
 
 /** What lane centres must keep clear of on one stretch, across it (+ left), with the margin already added. */
-interface Blocker {
+export interface Blocker {
   lo: number
   hi: number
   /** Along the stretch: the part of it the blocker sits beside. */
@@ -282,6 +284,7 @@ function checkStretch(ctx: Ctx, line: string, A: Pt, B: Pt, D: number[], layers?
       maxLanes: Math.min(maxLanes, n),
       ...(maxPitch !== undefined ? { maxPitch } : {}),
       blockers: hit,
+      along: [Math.min(...hitting.map((b) => b.s0)), Math.max(...hitting.map((b) => b.s1))],
     },
   }
 }
@@ -303,6 +306,18 @@ export function describeMisfit(spot: FitSpot, rb: { pitch: number; width: number
   if (rb.kind === "bus" && spot.maxPitch !== undefined) ways.push(`all ${spot.lanes} fit at a pitch of ${mm(Math.floor(spot.maxPitch * 1000) / 1000)}`)
   if (rb.kind === "bus" && layerCount >= 2 && spot.lanes > 1) ways.push("or split the bundle across two layers")
   return `${how}${into}; ${room}${ways.length ? `. ${ways.join(", ")}` : ""}`
+}
+
+/**
+ * What lane centres on the stretch A→B of a bundle's guide must keep clear of, on `layers` (default the bundle's):
+ * each blocker's extent across the stretch (+ left, widened by its clearance and half a trace) and along it. Pads
+ * and copper of `ownNets` (default the bundle's own connections) don't count.
+ */
+export function stretchBlockers(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, A: Pt, B: Pt, layers?: string[], ownNets?: string[]): Blocker[] {
+  const rb = resolveBundle(srj, cfg, index)
+  const sameNet = netMatcher(srj)
+  const names = ownNets ?? rb.connections.map((c) => c.name)
+  return blockersOn({ srj, rb, own: (net) => names.some((n) => sameNet(net, n)) }, A, B, layers)
 }
 
 /**

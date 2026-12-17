@@ -193,6 +193,18 @@ export interface BundleConfig {
   path?: GuidedPt[]
   /** @internal Set for `path: "auto"`: the guide is planned when the bundle is routed. */
   autoPath?: boolean
+  /**
+   * Buses with a direct guide: what to do when the bus doesn't fit its guide, or can't be routed. `true`
+   * (default): the router tries, cheapest first by planned copper, taking the whole bus round what is in the way
+   * (a jog in the guide where the fit check finds room) and forking it round it (the lanes split in order, part
+   * on each side, and join again past it); then, when the bus still can't be routed, splitting it into 2 and then
+   * 3 sub-buses of neighbouring lanes. What it did is in the report (`around`). `false`: refuse as drawn.
+   */
+  around?: boolean
+  /** @internal A part of a bus (src/around.ts): only these of the bus's connections. */
+  lines?: string[]
+  /** @internal A part's name, after the bus's in its label (`H/1`). */
+  part?: string
   layer?: string
   /**
    * Buses only (direct or fanout entry, no tree): route the bus on two layers along the one guide, half of
@@ -690,6 +702,13 @@ export interface ViaRowReport {
 
 export interface BundleReport {
   bundle: string
+  /**
+   * Set when the bus was routed differently from its guide because it didn't fit or route as drawn (`around`):
+   * "detour" (the whole bus jogs round), "fork" (part of the lanes each side, joining again), "split" (sub-buses).
+   * `part` is this bundle's number of `parts`, `of` the bus, `lines` the connections it carries, `path` the guide it
+   * was routed on (absent for a part planned with `path: "auto"`, whose guide is in `autoPath`).
+   */
+  around?: { kind: "detour" | "fork" | "split"; of: string; part: number; parts: number; lines: string[]; path?: GuidedPt[]; why: string }
   /**
    * `path: "auto"`: the guide the planner drew and the layer it starts on (pass both back as `path` and `layer` to
    * edit it), the lattice step (mm),
