@@ -413,12 +413,48 @@ function tidy(pts: GuidedPt[]): GuidedPt[] {
 }
 
 /**
- * Split the lanes' pad pairs into the bundle's two ends: one pad of each pair at each end. Start from the
- * order along the axis through the two pads farthest apart, then move each pair's pads to the end whose
- * centre is nearer (summed over both pads) until nothing changes. Nearest-to-the-first-lane's-pads put pads of
- * a long row at the wrong end when the two ends are close or side by side.
+ * Split the lanes' pad pairs into the bundle's two ends: one pad of each pair at each end. First by
+ * single-linkage (two chains of pads with a gap between them), else by a constrained 2-means. The first lane's
+ * first pad is always at the start. Nearest-to-the-first-lane's-pads put pads of a long row at the wrong end
+ * when the two ends are close or side by side.
  */
 export function splitEnds(pads: Pad[][]): [Pad[], Pad[]] {
+  const flip = linkageSplit(pads) ?? meansSplit(pads)
+  return [pads.map((ps, k) => ps[flip[k] ? 1 : 0]!), pads.map((ps, k) => ps[flip[k] ? 0 : 1]!)]
+}
+
+/**
+ * Single-linkage clustering of all the pads into two clusters (join the closest pads until two clusters are
+ * left). Two ends that sit side by side (a chip's pin column next to a header column) are two tight chains with
+ * a gap between them, which this finds where a 2-means split cuts across both. Undefined when some lane has
+ * both pads in one cluster (an end that is itself spread wider than the gap between the ends).
+ */
+function linkageSplit(pads: Pad[][]): boolean[] | undefined {
+  const pts = pads.flatMap(([a, b]) => [a!.pos, b!.pos])
+  const n = pts.length
+  const parent = pts.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)))
+  const edges: [number, number, number][] = []
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) edges.push([dist(pts[i]!, pts[j]!), i, j])
+  edges.sort((a, b) => a[0] - b[0])
+  let clusters = n
+  for (const [, i, j] of edges) {
+    if (clusters <= 2) break
+    const a = find(i)
+    const b = find(j)
+    if (a !== b) {
+      parent[a] = b
+      clusters--
+    }
+  }
+  if (pads.some((_, k) => find(2 * k) === find(2 * k + 1))) return undefined
+  // The first lane's first pad names the start.
+  const start = find(0)
+  return pads.map((_, k) => find(2 * k) !== start)
+}
+
+/** Constrained 2-means: each lane's pad pair goes to the nearer pair of centroids. */
+function meansSplit(pads: Pad[][]): boolean[] {
   const all = pads.flat()
   let P = all[0]!.pos
   let Q = all[1]!.pos
@@ -434,7 +470,7 @@ export function splitEnds(pads: Pad[][]): [Pad[], Pad[]] {
   }
   // The first lane's first pad names the start, as before.
   if (flip[0]) flip = flip.map((f) => !f)
-  return [pads.map((ps, k) => ps[flip[k] ? 1 : 0]!), pads.map((ps, k) => ps[flip[k] ? 0 : 1]!)]
+  return flip
 }
 
 /** Split the bundle's pads into its two ends and find how each is left. */
