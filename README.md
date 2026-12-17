@@ -820,13 +820,38 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 
 ```ts
 { id: "H-1", severity: "error", code: "BUNDLE_DOES_NOT_FIT", bus: "H", at: "path (-40, 0)–(40, 0)", what: "16 lanes need 9.2 mm …",
-  fixes: [{ kind: "mechanical", why: "move the guide's straight 0 by 1.40 mm …", guide: { bus: "H", path: [ … ] } },
+  fixes: [{ kind: "mechanical", why: "let the router go round what's in the way (around) …", guide: { bus: "H", around: true, path: [ … ] } },
           { kind: "design", question: "The lanes don't fit beside this stretch. How should the bus make room?", options: [ … ] }] }
 ```
 
 A **mechanical** fix is the bus's whole replacement guide: swap it in for the bus's entry and route again. A **design** fix is a question with options, for the user to decide. Some options carry a guide. Fixes aren't tried before they're offered: the next run checks them. A bus that went round something gets a warning whose mechanical fix is the guide it was routed on, so accepting it writes the way round into the source. `AMBIGUOUS_PAD_EXIT` asks about pin assignment first (pins on one side, in lane order), then a `<breakout>` before this phase, then `entry: "fanout"`.
 
 **In circuit JSON.** Only an error's message reaches circuit JSON, so every message ends with a short tag naming its issue: `[guided-lanes:v1 H-1 BUNDLE_DOES_NOT_FIT]`. When the phase routes with some bundles left out, it completes, so tscircuit records only the missing traces. With `circuit` in the config, each left-out bundle's error is also written as a `pcb_autorouting_error` with its tag. Warnings and notes stay in the report, because tscircuit has no way for a routing phase to return them (an upstream ask).
+
+## Checking a board: the lanes file
+
+```sh
+bunx guided-lanes check board.tsx            # writes board.lanes.json beside it
+bunx guided-lanes check board.tsx --json     # also prints the file
+```
+
+`check` renders the board (its default export: a component or an element) and writes one file with everything an agent needs after a run, one entry per bus, pair or trace:
+
+```json
+{ "version": 1,
+  "buses": {
+    "H": { "status": "failed", "guide": { "bus": "H", "around": false, "path": [ … ] },
+           "issues": [ { "id": "H-1", "severity": "error", "code": "BUNDLE_DOES_NOT_FIT", "fixes": [ … ] } ] },
+    "V": { "status": "routed", "guide": { … }, "issues": [] } } }
+```
+
+- `status`: `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it).
+- `guide`: the guide it was routed on (`report.guides`), or its entry as written when it failed. `guidesOf(file)` gives them back as a phase's `bundles`.
+- `issues`: as in the report, each with its fixes. Issues about the phase as a whole (connections in no bundle) are under `phase`.
+
+The exit code is 1 when any bus isn't routed. The file's JSON Schema is [schema/lanes-file.schema.json](schema/lanes-file.schema.json), generated from the types in src/lanes-file.ts (`bun run schema`; a test fails when it is out of date). A board with several guided-lanes phases names each with `name` in its config, and each entry carries its `phase`.
+
+**The fix loop.** An agent reads the file, swaps each failed bus's guide for a mechanical fix, routes again and repeats; a design fix goes to the user. tests/lanes-file.test.tsx runs that loop on CROSS-HOLE-EDGE: one round of mechanical fixes routes every bus.
 
 ## Errors
 
