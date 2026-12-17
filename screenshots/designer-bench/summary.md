@@ -1,21 +1,21 @@
 # Designer benchmark, 2026-12-17
 
-**25 of 34 buses kept intent as written; 0 more after the fix loop. 5 refusals: 0 fixed by the loop, 0 where the mechanical fix didn't work, 5 asking the user, 0 with no fix. For 0 of 5 refusals the whole phase (every bus on that board) answered in under 2 s.**
+**21 of 34 buses kept intent as written; 0 more after the fix loop. 11 refusals: 0 fixed by the loop, 0 where the mechanical fix didn't work, 11 asking the user, 0 with no fix. For 0 of 11 refusals the whole phase (every bus on that board) answered in under 2 s.**
 
-Run took 0.2 min. Intent kept = all lines routed, DRC 0, no crossings, at least 80% parallel, no more vias than the default router on the same bus.
+Run took 5.9 min. Intent kept = all lines routed, DRC 0, no crossings, at least 80% parallel, no more vias than the default router on the same bus.
 
 | Board | Bus | Lines | Verdict | Ours as written | After fix loop | Default router |
 | --- | --- | --- | --- | --- | --- | --- |
 | srj12-006 | BUS | 19 | intent kept | routed, 19/19, 0 vias, 423 mm |  | 19/19, 0 vias, 408 mm |
-| srj12-007 | BUS | 19 | intent kept | routed, 19/19, 0 vias, 487 mm |  | 19/19, 4 vias, 466 mm |
-| srj12-008 | BUS | 19 | intent kept | routed, 19/19, 6 vias, 659 mm |  | 19/19, 17 vias, 614 mm |
-| srj12-009 | BUS | 19 | intent broken | routed, 13 vias vs 8 |  | 19/19, 8 vias, 463 mm |
-| srj12-010 | BUS | 19 | intent kept | routed, 19/19, 9 vias, 647 mm |  | 19/19, 13 vias, 589 mm |
+| srj12-007 | BUS | 19 | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  | 19/19, 4 vias, 466 mm |
+| srj12-008 | BUS | 19 | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  | 19/19, 17 vias, 614 mm |
+| srj12-009 | BUS | 19 | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  | 19/19, 8 vias, 463 mm |
+| srj12-010 | BUS | 19 | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  | 19/19, 13 vias, 589 mm |
 | srj13-04 | J12_U3 | 6 | intent broken | routed, 6 vias vs 1 |  | 6/6, 1 vias, 279 mm |
 | srj13-04 | J7_U2 | 6 | intent kept | routed, 6/6, 10 vias, 311 mm |  | 6/6, 12 vias, 305 mm |
 | srj13-04 | J11_U2 | 8 | intent kept | routed, 8/8, 8 vias, 397 mm |  | 8/8, 17 vias, 334 mm |
 | srj13-04 | J9_U2 | 14 | asks the user | refused SWAP_NO_ROOM (design question) |  | 14/14, 36 vias, 557 mm |
-| srj13-04 | J4_U2 | 15 | intent kept | routed, 15/15, 44 vias, 786 mm |  | 15/15, 50 vias, 1135 mm |
+| srj13-04 | J4_U2 | 15 | asks the user | refused SEGMENT_TOO_SHORT (design question) |  | 15/15, 50 vias, 1135 mm |
 | srj13-20 | J8_U1 | 6 | intent kept | routed, 6/6, 6 vias, 324 mm |  | 6/6, 11 vias, 310 mm |
 | srj13-20 | J9_U2 | 10 | intent broken | routed, 10 vias vs 8 |  | 10/10, 8 vias, 331 mm |
 | srj13-20 | J5_U2 | 17 | asks the user | refused SEGMENT_TOO_SHORT (design question) |  | 17/17, 36 vias, 536 mm |
@@ -25,7 +25,7 @@ Run took 0.2 min. Intent kept = all lines routed, DRC 0, no crossings, at least 
 | srj13-24 | J9_U2 | 10 | intent kept | routed, 10/10, 10 vias, 617 mm |  | 10/10, 19 vias, 491 mm |
 | srj13-24 | J13_U3 | 6 | intent kept | routed, 6/6, 0 vias, 228 mm |  | 6/6, 1 vias, 211 mm |
 | srj13-24 | J12_U3 | 17 | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  | 17/17, 40 vias, 545 mm |
-| srj13-24 | J3_U1 | 14 | intent broken | routed, 54 vias vs 30 |  | 14/14, 30 vias, 593 mm |
+| srj13-24 | J3_U1 | 14 | asks the user | refused SEGMENT_TOO_SHORT (design question) |  | 14/14, 30 vias, 593 mm |
 | FANOUT-QFN | QBUS | 16 | intent kept | routed, 16/16, 16 vias, 670 mm |  | 16/16, 16 vias, 681 mm |
 | F1 | BUS | 8 | intent kept | routed, 8/8, 0 vias, 372 mm |  | 8/8, 0 vias, 380 mm |
 | F2 | BUS | 8 | intent kept | routed, 8/8, 8 vias, 370 mm |  | 8/8, 8 vias, 372 mm |
@@ -48,14 +48,14 @@ Run took 0.2 min. Intent kept = all lines routed, DRC 0, no crossings, at least 
 | Board | Bus | Mistake | Verdict | As seeded | After fix loop |
 | --- | --- | --- | --- | --- | --- |
 | srj12-006 | BUS | shift | asks the user | refused UNCOUPLED_TOO_LONG (design question) |  |
-| srj13-04 | J7_U2 | jog | asks the user | refused SEGMENT_TOO_SHORT (design question) |  |
+| srj13-04 | J7_U2 | jog | refused, fix fails | refused SEGMENT_TOO_SHORT (mechanical fix) | still refused SEGMENT_TOO_SHORT |
 | srj13-20 | J8_U1 | straight | asks the user | refused LAYER_MISMATCH (design question) |  |
-| srj13-24 | J1_U1 | shift | asks the user | refused BUNDLE_DOES_NOT_FIT (design question) |  |
+| srj13-24 | J1_U1 | shift | refused, fix fails | refused BUNDLE_DOES_NOT_FIT (mechanical fix) | still refused BUNDLE_DOES_NOT_FIT |
 | FANOUT-QFN | QBUS | jog | asks the user | refused SEGMENT_TOO_SHORT (design question) |  |
 | F1 | BUS | straight | intent kept | routed, 8/8, 0 vias, 372 mm |  |
 | F2 | BUS | shift | asks the user | refused UNCOUPLED_TOO_LONG (design question) |  |
-| MEM32 | DQ | jog | asks the user | refused SEGMENT_TOO_SHORT (design question) |  |
+| MEM32 | DQ | jog | refused, fix fails | refused SEGMENT_TOO_SHORT (mechanical fix) | still refused SEGMENT_TOO_SHORT |
 | USB-ETH-4L | USB | straight | asks the user | refused UNSUPPORTED_ANGLE (design question) |  |
 | MIXED-4L | QSPI | shift | intent kept | routed, 6/6, 0 vias, 257 mm |  |
-| srj13-04 | J11_U2 | jog | asks the user | refused SEGMENT_TOO_SHORT (design question) |  |
+| srj13-04 | J11_U2 | jog | refused, fix fails | refused SEGMENT_TOO_SHORT (mechanical fix) | still refused SEGMENT_TOO_SHORT |
 | srj13-24 | J9_U2 | straight | asks the user | refused LAYER_MISMATCH (design question) |  |
