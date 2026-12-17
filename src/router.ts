@@ -1305,6 +1305,14 @@ function routeStage1(ctx: RouteContext, cfg: BundleConfig, index: number, opts: 
     const pads = padsByConn.get(conn.name)!
     let startPads = pads.filter((x) => dist(x.pos, P0) <= dist(x.pos, Pn))
     let endPads = pads.filter((x) => dist(x.pos, P0) > dist(x.pos, Pn))
+    if (!taps && pads.length === 2 && (!startPads.length || !endPads.length)) {
+      // Both pads nearer the same end (ends close together or side by side): the one relatively nearer the
+      // start starts.
+      const rel = (x: Pad) => dist(x.pos, P0) - dist(x.pos, Pn)
+      const [s, e] = rel(pads[0]!) <= rel(pads[1]!) ? [pads[0]!, pads[1]!] : [pads[1]!, pads[0]!]
+      startPads = [s]
+      endPads = [e]
+    }
     if (taps) {
       // Taps sit anywhere along the path: the end pad is the one nearest the path end, the start is the other.
       const term = pads.reduce((m, x) => (dist(x.pos, Pn) < dist(m.pos, Pn) ? x : m))
