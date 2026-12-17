@@ -13,4 +13,4 @@ The way forward Alan accepted on 2026-12-17 ([plan doc](https://claude.ai/artifa
 
 Open: the two-ended tree's scope (D-013 recommends row-shaped ends only).
 
-Testing for this flow (D-015): a designer-shaped staged set (20-40 buses, guide plus breakout where needed), the fix-loop count (started in tests/lanes-file.test.tsx), a hand-off test (does the autorouter finish the board more easily after our phase). The 1,168-bus run stays a nightly regression.
+Testing for this flow (D-015, D-016): the designer benchmark, `bun run bench:designer` (bench/designer/run.ts): about 30 staged buses graded on intent kept, refusal quality through the fix loop, and the hand-off to the default router. The fix loop also runs as a test (tests/lanes-file.test.tsx). The 1,168-bus run on tscircuit-autorouter's datasets stays a regression check only.

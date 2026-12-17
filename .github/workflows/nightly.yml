@@ -3,9 +3,15 @@ on:
   schedule:
     - cron: "37 3 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run only this job (test-all, bench or designer-handoff); empty runs the scheduled set"
+        required: false
+        default: ""
 jobs:
   # Every test, the slow ones included (fuzz, the mixer board, the auto-planned keyboards), in two shards on two runners.
   test-all:
+    if: inputs.only == '' || inputs.only == 'test-all'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -26,6 +32,7 @@ jobs:
   # The plan's benchmark: every board against the default router. Fails if the Phase 1 gate regresses
   # (a fixture stops routing completely with DRC 0, or stops raising its named error).
   bench:
+    if: inputs.only == '' || inputs.only == 'bench'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -47,3 +54,28 @@ jobs:
         with:
           name: bench-latest
           path: bench/latest.json
+  # The designer benchmark's hand-off test (D-016): the default autorouter on a whole srj13 board, alone and after
+  # our phase. A board takes the default router about an hour or more, so this runs by hand only, one board a runner.
+  designer-handoff:
+    if: inputs.only == 'designer-handoff'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [srj13-04, srj13-20, srj13-24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun bench/designer/fetch.ts
+      - run: bun --no-install bench/designer/run.ts ${{ matrix.board }} --handoff --jobs 2 --handoff-timeout 19200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: designer-handoff-${{ matrix.board }}
+          path: |
+            .bench-data/designer-run/results.json
+            .bench-data/designer-run/summary.md
+            .bench-data/designer-run/png/
+            .bench-data/designer-run/runs/*/*.json

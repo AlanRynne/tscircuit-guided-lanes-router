@@ -58,9 +58,13 @@ Why: both scope reviews; paused until the agent contract landed.
 Relaxing smooths the guide after stage 1. To take a returned guide exactly, set `relax: false`.
 Code: src/pipeline.ts.
 
-### D-015 · 2026-12-17 · Benchmark by intent · agreed
-A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a nightly regression, not the goal. To add: a designer-shaped staged set, a fix-loop count, a hand-off test.
-Code: scripts/bench.ts.
+### D-015 · 2026-12-17 · Benchmark by intent · in force
+A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a regression check, not the goal. The designer benchmark (D-016) is the measure.
+Code: bench/designer/run.ts, scripts/bench.ts.
+
+### D-016 · 2026-12-17 · The designer benchmark: what it holds and grades · in force
+About 30 buses a designer would bundle, staged as a designer would: real boards first (tscircuit's srj12 and srj13 datasets, MIT, rendered through tscircuit itself with our phase and the board's own rules), then our own boards for what the datasets lack (a `<fanout>` stage, matched groups, pairs). Each bus has a guide as written: hand-drawn, or suggested by `path: "auto"` (a planner at design time, D-012). Three grades: **intent kept** (every line routed, DRC 0, no lanes crossing, at least 80% of the copper parallel, no more vias than the default router on the same bus); **refusal quality** (a code and a fix; the agent's fix loop, first mechanical fix per bus for at most 2 rounds, gets it routed with intent kept; a refusal with only design questions counts as asking the user); **hand-off** (the default router on the rest of the board after our phase, against the default on the whole board). Seeded mistakes (a shifted guide, a tiny jog, a straight line through parts) test the loop on buses that route. Results always come with side-by-side pictures, guides drawn.
+Why: Alan approved the plan 17 Dec ([plan doc](https://claude.ai/artifact/FjQXt1qyifpGrVMhyAnYfr)). Code: bench/designer/cases.ts, bench/designer/grade.ts.
 
 ## Retired
 

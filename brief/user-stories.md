@@ -6,7 +6,7 @@ Each story names how we check it holds today. "Planned" means it is on the [road
 
 | As a designer, I want to... | So that... | Checked by |
 | --- | --- | --- |
-| draw a path for a bus and get N lanes at an exact pitch along it | my critical buses run where I decided | the fixtures (`tests/fixtures.test.tsx`), DRC on every render |
+| draw a path for a bus and get N lanes at an exact pitch along it | my critical buses run where I decided | the fixtures (`tests/fixtures.test.tsx`), DRC on every render; on real boards, the designer benchmark (bench/designer/run.ts, D-016) |
 | have widths, clearances and length rules come from my board | I set them once, in tscircuit | `tests/rules.test.tsx`; D-008 |
 | be told exactly why a bus can't route and what would fix it | I change the design, not guess | `tests/issues.test.tsx` |
 | keep the buses that routed when one fails | one problem doesn't hide the rest | `tests/issues.test.tsx` (partial results) |
@@ -20,7 +20,7 @@ Each story names how we check it holds today. "Planned" means it is on the [road
 | --- | --- | --- |
 | run one command and get one JSON file for the board | I don't parse logs | `tests/lanes-file.test.tsx` (`check`, schema) |
 | get the guide each bus was actually routed on, in the shape I pass in | I edit it instead of re-deriving it | round-trip suite (`tests/roundtrip-*.test.tsx`) |
-| apply a mechanical fix by swapping one guide | I fix without understanding the geometry | fix-loop test in `tests/lanes-file.test.tsx` |
+| apply a mechanical fix by swapping one guide | I fix without understanding the geometry | fix-loop test in `tests/lanes-file.test.tsx`; the designer benchmark's refusal grade counts how often it works (D-016) |
 | put design questions to my user with ready options | the user decides, not me | `tests/issues.test.tsx` |
 | replay clean buses and reroute only what changed | runs are fast and stable | `tests/saved.test.tsx` |
 | validate the file against a published schema | I trust its shape | `schema/lanes-file.schema.json`, `tests/lanes-file.test.tsx` |

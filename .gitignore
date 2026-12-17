@@ -24,3 +24,4 @@ site/.cache/
 bench/latest.json
 bench/profiles/
 bench/perf-latest.json
+.bench-data/
