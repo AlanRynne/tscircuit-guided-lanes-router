@@ -75,7 +75,7 @@ export interface AutoPathOptions {
   copper?: { a: Pt; b: Pt; width: number; layer: string; connection: string; role?: string }[]
   /** The ways to leave each end the search chooses among (endVariants); without them, one per end from the options above. */
   variants?: [EndVariant[], EndVariant[]]
-  /** Variants (by id) not to use: ones stage 1 refused. */
+  /** Variants not to use (ones stage 1 refused), as `end:id` (end 0 the start, 1 the far end). */
   banned?: Set<string>
   /** The board field, kept between plans over the same variants. */
   cache?: PlanCache
@@ -267,7 +267,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const P0 = (v: EndVariant) => add(v.group.c, mul(v.group.n, v.group.front + standoff(v)))
   // The lattice is anchored at the first start still allowed, so that start's lead lands on it exactly (a lead
   // snapped sideways by part of a step leaves a jog too short for stage 1); each anchor has its own field.
-  const firstLive = (k: 0 | 1) => variants[k].find((v) => !opts.banned?.has(v.id)) ?? variants[k][0]!
+  const firstLive = (k: 0 | 1) => variants[k].find((v) => !opts.banned?.has(`${k}:${v.id}`) && (opts.mode === undefined || v.inward === opts.mode)) ?? variants[k][0]!
   // Slid along the start's own direction (which keeps its lead on the lattice), the anchor also puts the far
   // end's lead on a lattice line when the two ends aren't parallel: otherwise its lanes start a fraction of a step
   // off their pads and every stub needs a jog too short to route.
@@ -287,16 +287,20 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const K = Math.max(1, Math.ceil(c0 / h - 1e-9))
   const halfK = Math.ceil(K / 2)
 
-  const box = searchBox(rb, S0, E0, halfBundle)
-  const ix0 = Math.floor((box.minX - S0.x) / h)
-  const iy0 = Math.floor((box.minY - S0.y) / h)
-  const nx = Math.ceil((box.maxX - S0.x) / h) - ix0 + 1
-  const ny = Math.ceil((box.maxY - S0.y) / h) - iy0 + 1
+  // The window and the lattice's origin are fixed per bundle (from its first variants), so plans whose anchors differ
+  // by whole steps share one field in the cache (a stand-off change keeps both ends' sideways position).
+  const ref = P0(variants[0][0]!)
+  const box = searchBox(rb, ref, P0(variants[1][0]!), halfBundle)
+  const O = { x: S0.x - h * Math.round((S0.x - ref.x) / h), y: S0.y - h * Math.round((S0.y - ref.y) / h) }
+  const ix0 = Math.floor((box.minX - O.x) / h)
+  const iy0 = Math.floor((box.minY - O.y) / h)
+  const nx = Math.ceil((box.maxX - O.x) / h) - ix0 + 1
+  const ny = Math.ceil((box.maxY - O.y) / h) - iy0 + 1
   if (nx < 2 || ny < 2) fail("CONFIG_INVALID", rb, `path: "auto" can't lay a search grid over the board (${nx}×${ny} cells)`)
-  const at = (i: number, j: number): Pt => ({ x: S0.x + (i + ix0) * h, y: S0.y + (j + iy0) * h })
+  const at = (i: number, j: number): Pt => ({ x: O.x + (i + ix0) * h, y: O.y + (j + iy0) * h })
   const cellOf = (q: Pt) => {
-    const i = Math.round((q.x - S0.x) / h) - ix0
-    const j = Math.round((q.y - S0.y) / h) - iy0
+    const i = Math.round((q.x - O.x) / h) - ix0
+    const j = Math.round((q.y - O.y) / h) - iy0
     return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : j * nx + i
   }
 
@@ -385,7 +389,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
       }
     }
   }
-  const live = (k: 0 | 1) => variants[k].filter((v) => !banned.has(v.id))
+  const live = (k: 0 | 1) => variants[k].filter((v) => !banned.has(`${k}:${v.id}`))
   let starts: Map<number, End>[] = layers.map(() => new Map())
   let goals: Map<number, End>[] = layers.map(() => new Map())
   let goalsRef = goals
@@ -396,7 +400,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     for (const v of live(0)) endsOf(v, startLayers, room, starts)
     for (const v of live(1)) endsOf(v, [...endLayers], room, goals)
   }
-  const key = `${h}|${S0.x.toFixed(4)},${S0.y.toFixed(4)}`
+  const key = `${h}|${O.x.toFixed(4)},${O.y.toFixed(4)}`
   let rooms = opts.cache?.get(key)
   if (!rooms) {
     // The cells the ends' leads cross (every lead clear, so none is skipped), then their window's field.
@@ -436,10 +440,10 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   ] as const)
     for (const a of areas) {
       const r = Math.hypot(a.shape.width, a.shape.height) / 2
-      const i0 = Math.max(0, Math.floor((a.shape.center.x - r - S0.x) / h) - ix0)
-      const i1 = Math.min(nx - 1, Math.ceil((a.shape.center.x + r - S0.x) / h) - ix0)
-      const j0 = Math.max(0, Math.floor((a.shape.center.y - r - S0.y) / h) - iy0)
-      const j1 = Math.min(ny - 1, Math.ceil((a.shape.center.y + r - S0.y) / h) - iy0)
+      const i0 = Math.max(0, Math.floor((a.shape.center.x - r - O.x) / h) - ix0)
+      const i1 = Math.min(nx - 1, Math.ceil((a.shape.center.x + r - O.x) / h) - ix0)
+      const j0 = Math.max(0, Math.floor((a.shape.center.y - r - O.y) / h) - iy0)
+      const j1 = Math.min(ny - 1, Math.ceil((a.shape.center.y + r - O.y) / h) - iy0)
       for (const [l, name] of layers.entries()) {
         if (!a.layers.includes(name)) continue
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (inArea(at(i, j), a)) courtesy[l]![j * nx + i] = Math.max(courtesy[l]![j * nx + i]!, cost)

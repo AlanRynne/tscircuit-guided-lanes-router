@@ -9,7 +9,7 @@ import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
-import { type AutoPathResult, type PlanCache, endVariants, planDirectPath } from "./autopath"
+import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, planDirectPath } from "./autopath"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -154,7 +154,7 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   // Each way of leaving has its own budget of plans, so one that stage 1 keeps refusing can't starve the other.
   const plans = new Map<boolean, number>([[false, 0], [true, 0]])
   const budget = (inward: boolean) => (inward ? INWARD_TRIES : MAX_TRIES)
-  const canLeave = (inward: boolean) => plans.get(inward)! < budget(inward) && ([0, 1] as const).every((k) => variants[k].some((v) => v.inward === inward && !banned.has(v.id)))
+  const canLeave = (inward: boolean) => plans.get(inward)! < budget(inward) && ([0, 1] as const).every((k) => variants[k].some((v) => v.inward === inward && !banned.has(`${k}:${v.id}`)))
   while ((canLeave(false) || canLeave(true)) && (tries.length === 0 || performance.now() - t0 < TRY_BUDGET_MS)) {
     let planned: AutoPathResult
     try {
@@ -179,10 +179,12 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       // Ban what the refusal names: the far end's variant, the start's, or both. When the same refusal comes back
       // after a change at one end, that end wasn't the cause: ban the other end's too. When the named end has
       // nothing left to try, try the other.
-      const named = refusedEnd(e.message, variants[0][0]!.group.c, variants[1][0]!.group.c)
+      const named = refusedEnd(e.message, variants[0][0]!.group, variants[1][0]!.group)
       const same = e.message === lastMessage.get(planned.inward)
       lastMessage.set(planned.inward, e.message)
-      const ends: (0 | 1)[] = named === -1 || same ? [0, 1] : [named]
+      // (Not when the refusal names its end outright: a stub that can't leave the start is the start's problem.)
+      const explicit = /end stub|far end|start stub|start end/.test(e.message)
+      const ends: (0 | 1)[] = named === -1 || (same && !explicit) ? [0, 1] : [named]
       const before = banned.size
       // A stub that can't take the exit (AMBIGUOUS_PAD_EXIT) won't take it at another stand-off either: ban the
       // direction at every stand-off. Other refusals ban just the variant tried.
@@ -190,7 +192,7 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       const ban = (k: 0 | 1) => {
         const id = planned.variants[k]!
         const hit = e.code === "AMBIGUOUS_PAD_EXIT" ? variants[k]!.filter((v) => family(v.id) === family(id)).map((v) => v.id) : [id]
-        if (variants[k]!.some((v) => !hit.includes(v.id) && !banned.has(v.id))) for (const b of hit) banned.add(b)
+        if (variants[k]!.some((v) => !hit.includes(v.id) && !banned.has(`${k}:${v.id}`))) for (const b of hit) banned.add(`${k}:${b}`)
       }
       for (const k of ends) ban(k)
       if (banned.size === before && ends.length === 1) ban(ends[0] === 0 ? 1 : 0)
@@ -202,12 +204,17 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
 }
 
 /**
- * Which end a stage 1 refusal is about: the one it names, else the one nearer the point it gives (`near (x, y)`), else
- * -1 (both).
+ * Which end a stage 1 refusal is about: the one it names, else the one whose pad it names, else the one nearer the
+ * point it gives (`near (x, y)`), else -1 (both).
  */
-function refusedEnd(message: string, a: Pt, b: Pt): 0 | 1 | -1 {
+function refusedEnd(message: string, ga: EndGroup, gb: EndGroup): 0 | 1 | -1 {
   if (/end stub|far end/.test(message)) return 1
   if (/start stub|start end/.test(message)) return 0
+  const names = (g: EndGroup) => g.pads.some((q) => [q.label, q.point.pcb_port_id].some((n) => n && new RegExp(`\\b${n}\\b`).test(message)))
+  const na = names(ga)
+  const nb = names(gb)
+  if (na !== nb) return na ? 0 : 1
+  const [a, b] = [ga.c, gb.c]
   const m = /near \((-?[\d.]+), (-?[\d.]+)\)/.exec(message)
   if (!m) return -1
   const q = { x: Number(m[1]), y: Number(m[2]) }
