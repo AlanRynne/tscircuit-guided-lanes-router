@@ -228,13 +228,14 @@ describe("relax pipeline on every fixture", () => {
       const base = { bundles: f.bundles.map((b) => ({ ...b, relax: undefined })), circuit, unguided: "pass" as const }
       let off: GuidedLanesReport
       try {
-        off = solveGuidedLanes(srj, { ...base, relax: false }, declarations).report
+        // strict: a bus stage 1 refuses throws here (partial results would drop it from off.bundles).
+        off = solveGuidedLanes(srj, { ...base, relax: false, strict: true }, declarations).report
       } catch {
         return // a board stage 1 refuses on its own; relaxing doesn't change that
       }
       // relaxTree (the default) and the corner-cutting stand-in, which backs off more often.
       for (const pipeline of [{}, { relax: cornerCut(3) }]) {
-        const on = solveGuidedLanes(srj, { ...base, relax: true, pipeline }, declarations).report
+        const on = solveGuidedLanes(srj, { ...base, relax: true, strict: true, pipeline }, declarations).report
         if (process.env.RELAX_LOG) console.log(f.id, pipeline.relax ? "cut" : "tree", JSON.stringify(on.bundles.map((b, i) => [+off.bundles[i]!.totalLength.toFixed(2), +b.totalLength.toFixed(2), off.bundles[i]!.bends, b.bends, b.relax?.kept, b.relax?.rechecks, b.relax?.reason?.slice(0, 90)])))
         on.bundles.forEach((b, i) => {
           const was = off.bundles[i]!
