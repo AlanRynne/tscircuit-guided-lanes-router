@@ -22,8 +22,8 @@ import type { BundleQuality, BundleReport, QualityOptions, SimpleRouteJsonInput,
  *   courtesy  copper (mm of line) laid in other pads' escape zones (in front of each pad, one pad length deep, on the
  *             pad's layer) or over another part's body on its pads' layer. The bundle's own pads' zones don't
  *             count. Over its own part's body on the pads' layer counts too, except within OWN_BODY_EDGE of the
- *             body's edge, where an inward stub runs to the via row that dives under the chip (under the chip on
- *             the other layer is fine: see dip). good ≤ 1, gate > 10.
+ *             bundle's own pads, where an inward stub runs to the via row that dives under the chip (under the chip
+ *             on the other layer is fine: see dip). good ≤ 1, gate > 10.
  *   vias      via rows (the most vias on any one line). good ≤ 1, gate > 2.
  *   dip       the longest stretch a line spends on another layer before coming back to the layer it left (mm).
  *             Under a chip is allowed, but the grade falls the longer the dip runs. good ≤ 5, gate > 50.
@@ -41,7 +41,7 @@ export const QUALITY_BOUNDS = {
 
 type Term = keyof typeof QUALITY_BOUNDS
 
-/** How far into its own chip's body (mm, from the edge) a bundle's copper on the pads' layer is free: room for inward stubs and a via row. */
+/** How far from its own pads (mm, past the pad) a bundle's copper over its own chip's body on the pads' layer is free: room for inward stubs and a via row. */
 export const OWN_BODY_EDGE = 2
 
 const wiresOf = (t: SrjTrace) => t.route.filter((r) => r.route_type === "wire") as { x: number; y: number; layer: string; width: number }[]
@@ -201,7 +201,17 @@ export function likeness(a: Pt[], b: Pt[], step = 0.5): number {
 }
 
 /** Length (mm) of the given wires lying in any of `areas` on a shared layer, sampled every 0.05 mm. */
-function lengthIn(wires: { a: Pt; b: Pt; layer: string; width: number }[], areas: { shape: RectShape; layers: string[] }[]): number {
+/** Where courtesy is counted: a shape on some layers, less the disks round `free` points (a bundle's own pads). */
+export interface CourtesyArea {
+  shape: RectShape
+  layers: string[]
+  free?: { pts: Pt[]; r: number }
+}
+
+/** Whether a point lies in a courtesy area. */
+export const inArea = (q: Pt, z: CourtesyArea) => pointInShape(q, z.shape) && !z.free?.pts.some((f) => dist(f, q) <= z.free!.r)
+
+function lengthIn(wires: { a: Pt; b: Pt; layer: string; width: number }[], areas: CourtesyArea[]): number {
   if (!areas.length) return 0
   const boxes = areas.map((z) => {
     const r = Math.hypot(z.shape.width, z.shape.height) / 2
@@ -217,7 +227,7 @@ function lengthIn(wires: { a: Pt; b: Pt; layer: string; width: number }[], areas
     const n = Math.max(1, Math.ceil(L / 0.05))
     for (let k = 0; k < n; k++) {
       const p = { x: w.a.x + ((w.b.x - w.a.x) * (k + 0.5)) / n, y: w.a.y + ((w.b.y - w.a.y) * (k + 0.5)) / n }
-      if (hit.some((z) => pointInShape(p, z.shape))) total += L / n
+      if (hit.some((z) => inArea(p, z))) total += L / n
     }
   }
   return total
@@ -267,6 +277,26 @@ function longestDip(t: SrjTrace): number {
 const badness = (term: Term, v: number) => {
   const { good, gate } = QUALITY_BOUNDS[term]
   return Math.max(0, Math.min(1, (v - good) / (gate - good)))
+}
+
+/**
+ * Where copper costs courtesy (see `courtesy` above): other pads' escape zones, and chip bodies on their pads'
+ * layer (a bundle's own chip except within OWN_BODY_EDGE of its own pads, and not with `overChip: false`). The planner avoids the same
+ * areas (src/autopath.ts).
+ */
+export function courtesyAreas(srj: SimpleRouteJsonInput, own: (o: SrjObstacle) => boolean, opts: QualityOptions = {}): { zones: CourtesyArea[]; bodies: CourtesyArea[] } {
+  const parts = partsFor(srj)
+  const zones = parts.flatMap((p) => p.zones.filter((z) => !own(z.pad)))
+  const bodies = parts.flatMap((p) => {
+    if (!p.body) return []
+    if (!p.pads.some(own)) return [p.body]
+    if (opts.overChip === false) return []
+    // Its own chip: all of it but the room in front of its own pads, where an inward stub reaches its via row.
+    const mine = p.pads.filter(own)
+    const r = OWN_BODY_EDGE + Math.max(...mine.map((o) => Math.max(o.width, o.height) / 2))
+    return [{ ...p.body, free: { pts: mine.map((o) => o.center), r } }]
+  })
+  return { zones, bodies }
 }
 
 export interface QualityInput {
@@ -323,17 +353,7 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
     const w = wiresOf(t)
     return w.slice(1).flatMap((q, i) => (w[i]!.layer === q.layer ? [{ a: w[i]!, b: q as Pt, layer: q.layer, width: q.width }] : []))
   })
-  const zones = parts.flatMap((p) => p.zones.filter((z) => !own(z.pad)))
-  const bodies = parts.flatMap((p) => {
-    if (!p.body) return []
-    if (!p.pads.some(own)) return [p.body]
-    if (opts.overChip === false) return []
-    // Its own chip: only the middle, past where an inward stub reaches its via row.
-    const { center, width, height } = p.body.shape
-    const w = width - 2 * OWN_BODY_EDGE
-    const h = height - 2 * OWN_BODY_EDGE
-    return w > 0 && h > 0 ? [{ shape: { center, width: w, height: h }, layers: p.body.layers }] : []
-  })
+  const { zones, bodies } = courtesyAreas(srj, own, opts)
   const courtesy = lengthIn(wires, zones) + lengthIn(wires, bodies)
 
   const vias = Math.max(0, ...report.lanes.map((l) => l.vias?.length ?? 0))
