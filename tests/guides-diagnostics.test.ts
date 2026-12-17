@@ -50,7 +50,8 @@ describe("guides planner: diagnostics", () => {
   })
 
   test("a boxed-in pad: the nearest guide and an exit, but no maxUncoupled suggestion", () => {
-    const err = errorOf(board([{ name: "c", at: [5, -0.8] }]), cfg({ branches: [] }))
+    // slide: false: by default the trunk slides so the pad joins end-on (tests/slide.test.ts).
+    const err = errorOf(board([{ name: "c", at: [5, -0.8] }]), cfg({ branches: [], slide: false }))
     expect(err.hint?.suggestMaxUncoupled).toBeUndefined()
     expect(err.hint?.nearestGuide?.distance).toBeCloseTo(0.8, 2)
     expect(err.hint?.exit).toBeDefined()

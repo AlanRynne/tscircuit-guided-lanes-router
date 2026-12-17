@@ -119,7 +119,8 @@ describe("guides planner: TREE_NO_ROUTE says why and what to do", () => {
   })
 
   test("too near: the distance it has and the distance the exit and jog need", () => {
-    const err = fails([{ name: "c", at: [5, -0.8] }], cfg({ branches: [] }))
+    // slide: false: by default the trunk slides so the pad joins end-on (tests/slide.test.ts).
+    const err = fails([{ name: "c", at: [5, -0.8] }], cfg({ branches: [], slide: false }))
     expect(err.at).toBe("c")
     expect(err.message).toContain("is only 0.80 mm from the straight, which needs 1.20 mm for its exit and jog; draw the guide at least 1.3 mm from the pad")
   })

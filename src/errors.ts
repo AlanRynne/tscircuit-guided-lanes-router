@@ -41,7 +41,15 @@ export type GuidedLanesErrorCode = keyof typeof ERROR_CODES
 /** A stage-1 refusal that names a pad (`pad` is its pcb_port_id). */
 export type Refusal =
   | { kind: "near-pad"; pad: string; lane: [{ x: number; y: number }, { x: number; y: number }] }
-  | { kind: "short-tap"; pad: string }
+  | {
+      kind: "short-tap"
+      pad: string
+      /**
+       * A trunk tap on the wrong side of its own lane (its pad inside the band): where the pad is, and how far its
+       * lane would have to move sideways (+ left of the trunk) to run through the pad's centre.
+       */
+      inside?: { at: { x: number; y: number }; by: number }
+    }
 
 /** Every failure names the bundle and where it happened. The router never returns a partial route. */
 export class GuidedLanesError extends Error {

@@ -51,9 +51,10 @@ describe("suggestGuides", () => {
 
 describe("stage 1's refusals are data, not only text (what suggestGuides' nudge reads)", () => {
   const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
+  // slide: false, so these stay refusals (the default slides the trunk off such pads: tests/slide.test.ts).
   const plan = (s: Spec) => {
     try {
-      planBundle(renderBoard(s), { bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "guides" } })
+      planBundle(renderBoard(s), { bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "guides" }, slide: false })
     } catch (e) {
       return e as GuidedLanesError
     }
