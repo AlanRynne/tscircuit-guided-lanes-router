@@ -1,7 +1,8 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { laneOrder, offsetPath } from "../src/around"
+import { laneOrder, offsetPath, padGroups } from "../src/around"
+import { resolveBundle } from "../src/bundle"
 import { renderWithLanes } from "./fixtures/harness"
 
 setDefaultTimeout(60_000)
@@ -73,5 +74,17 @@ describe("around's geometry", () => {
     const pad = (name: string, y: number) => ({ name, pointsToConnect: [{ x: -10, y, layer: "top" }, { x: 10, y, layer: "top" }] })
     const srj: any = { layerCount: 2, minTraceWidth: 0.15, obstacles: [], bounds: { minX: -20, maxX: 20, minY: -20, maxY: 20 }, connections: [pad("a", -1), pad("b", 1), pad("c", 0)], buses: [{ busId: "B", connectionNames: ["a", "b", "c"], traceWidth: 0.2 }] }
     expect(laneOrder(srj, { bus: "B" }, 0, [{ x: -8, y: 0 }, { x: 8, y: 0 }])).toEqual(["b", "c", "a"])
+  })
+
+  test("a bus part carries its part in its label, so a failed part finds its plan", () => {
+    const pad = (name: string, y: number) => ({ name, pointsToConnect: [{ x: -10, y, layer: "top" }, { x: 10, y, layer: "top" }] })
+    const srj: any = { layerCount: 2, minTraceWidth: 0.15, obstacles: [], bounds: { minX: -20, maxX: 20, minY: -20, maxY: 20 }, connections: [pad("a", -1), pad("b", 1)], buses: [{ busId: "B", connectionNames: ["a", "b"], traceWidth: 0.2 }] }
+    expect(resolveBundle(srj, { bus: "B", lines: ["a"], part: "2" }, 0).label).toBe("B/2")
+    expect(resolveBundle(srj, { bus: "B" }, 0).label).toBe("B")
+  })
+
+  test("pad groups: two rows a long way apart are two groups; a row with a skipped pin stays one", () => {
+    const P = (x: number, y: number) => ({ pos: { x, y }, shape: { width: 0.3, height: 1.2 } }) as any
+    expect(padGroups([P(0, 0), P(0.5, 0), P(1.5, 0), P(2, 0), P(10, 0), P(10.5, 0)])).toEqual([0, 0, 0, 0, 1, 1])
   })
 })

@@ -1,5 +1,6 @@
 import { add, dir, dist, dot, lineIntersection, mul, perpLeft, polylineLength, sub, TAN_22_5, type Pt } from "./geometry"
-import { bundleLabel, defaultCornerLength, resolveBundle } from "./bundle"
+import { bundleLabel, defaultCornerLength, padsOf, resolveBundle, type Pad } from "./bundle"
+import { splitEnds } from "./autopath"
 import { checkFit, stretchBlockers, type Blocker } from "./fit"
 import type { BundleConfig, BundleReport, GuidedPt, SimpleRouteJsonInput } from "./types"
 
@@ -37,6 +38,8 @@ const VIA_ROW_ROOM = 2
 const MAX_JOGS = 6
 /** Three-way forks are tried for buses up to this many lanes (every pair of cut points). */
 const MAX_THREE_WAY = 24
+/** Most sub-buses a bus splits into by its ends' pad groups. */
+const MAX_GROUP_PARTS = 8
 
 /** Whether `around` applies to the bundle: a bus on a drawn (or planned) direct guide, nothing that pins its lanes. */
 export function aroundApplies(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): boolean {
@@ -312,6 +315,56 @@ function partsOn(cfg: BundleConfig, order: string[], groups: number[], pitch: nu
   return parts
 }
 
+/**
+ * An end's pads in groups: pads chained within 2.5× the end's typical pitch (so a row with skipped pins stays one
+ * group) whose long axes run the same way (pads on two sides of a chip's corner are two groups). Coincident pads
+ * (a line listed twice) share a group. Returns each pad's group number.
+ */
+export function padGroups(pads: Pad[]): number[] {
+  const n = pads.length
+  const axis = (q: Pad) => {
+    const s = q.shape
+    if (!s || s.circle || Math.max(s.width, s.height) / Math.max(1e-9, Math.min(s.width, s.height)) < 1.25) return -1
+    const deg = ((s.rotation ?? 0) + (s.width >= s.height ? 0 : 90)) % 180
+    return Math.round((deg < 0 ? deg + 180 : deg) / 45) % 4
+  }
+  const nn = pads
+    .map((q, i) => Math.min(...pads.map((r, j) => (j === i || dist(q.pos, r.pos) < 1e-6 ? Infinity : dist(q.pos, r.pos)))))
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b)
+  const pitch = nn.length ? nn[Math.floor(nn.length / 2)]! : 0
+  const parent = pads.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)))
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++) {
+      const d = dist(pads[i]!.pos, pads[j]!.pos)
+      if (d < 1e-6 || (d <= 2.5 * pitch + 1e-6 && axis(pads[i]!) === axis(pads[j]!))) parent[find(i)] = find(j)
+    }
+  const ids = new Map<number, number>()
+  return pads.map((_, i) => {
+    const r = find(i)
+    if (!ids.has(r)) ids.set(r, ids.size)
+    return ids.get(r)!
+  })
+}
+
+/** The bus's lines in parts by the pad groups they join at each end (start group, far group), in lane order. */
+export function groupParts(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, order: string[]): string[][] {
+  const rb = resolveBundle(srj, cfg, index)
+  const pads = rb.connections.map((c) => padsOf(srj, c, rb, "direct", false))
+  if (pads.some((ps) => ps.length !== 2)) return []
+  const [A, B] = splitEnds(pads)
+  const gA = padGroups(A)
+  const gB = padGroups(B)
+  const byKey = new Map<string, string[]>()
+  rb.connections.forEach((c, k) => {
+    const key = `${gA[k]}/${gB[k]}`
+    byKey.set(key, [...(byKey.get(key) ?? []), c.name])
+  })
+  const rank = new Map(order.map((n, i) => [n, i]))
+  return [...byKey.values()].map((ls) => ls.sort((a, b) => rank.get(a)! - rank.get(b)!)).sort((a, b) => rank.get(a[0]!)! - rank.get(b[0]!)!)
+}
+
 /** Lanes split as evenly as they go into `k` runs. */
 const evenGroups = (n: number, k: number) => Array.from({ length: k }, (_, g) => Math.floor(((g + 1) * n) / k) - Math.floor((g * n) / k))
 
@@ -351,6 +404,15 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
     if (N >= 3 && N <= MAX_THREE_WAY) for (let k1 = 1; k1 < N - 1; k1++) for (let k2 = 1; k1 + k2 < N; k2++) tryFork([k1, k2, N - k1 - k2])
     if (fork) plans.push(fork)
     plans.sort((a, b) => a.cost - b.cost)
+  }
+  // A planned guide whose ends are several groups of pads (rows on different parts, or on two sides of a chip):
+  // one sub-bus per pair of groups, each planning its own guide.
+  if (cfg.autoPath) {
+    const groups = groupParts(srj, cfg, index, order)
+    if (groups.length > 1 && groups.length <= MAX_GROUP_PARTS) {
+      const parts = groups.map((lines, g) => ({ ...cfg, path: undefined, lines, part: String(g + 1) }))
+      plans.push({ kind: "split", parts, cost: -1, why: `${reason}; split by the pad groups at its ends` })
+    }
   }
   for (const k of [2, 3]) {
     if (N < k) continue

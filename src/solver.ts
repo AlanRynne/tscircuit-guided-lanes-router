@@ -39,6 +39,8 @@ export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup): Omit
 
 /** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/around.ts). */
 const SPLIT_ON = new Set(["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT"])
+/** With `path: "auto"` also these: a sub-bus per pad group leaves its pads one way, and needs no swap. */
+const AUTO_SPLIT_ON = new Set([...SPLIT_ON, "AMBIGUOUS_PAD_EXIT", "UNCOUPLED_TOO_LONG", "SWAP_NO_ROOM", "LAYER_MISMATCH", "TAP_OFF_PATH"])
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
 
@@ -81,6 +83,8 @@ export class GuidedLanesSolver extends BaseSolver {
   private groups: { cfg: BundleConfig; index: number; plans?: AroundPlan[]; at: number }[] = []
   active: BundleConfig[] = []
   private activeGroup: number[] = []
+  /** How many times a plan's failing part was moved to the front (see nextPlan). */
+  private moved = new Map<AroundPlan, number>()
   private aroundOf: (BundleReport["around"] | undefined)[] = []
 
   constructor(params: GuidedLanesSolverParams) {
@@ -164,13 +168,28 @@ export class GuidedLanesSolver extends BaseSolver {
    * False when there is none.
    */
   private nextPlan(err: unknown): boolean {
-    if (!(err instanceof GuidedLanesError) || !SPLIT_ON.has(err.code)) return false
+    if (!(err instanceof GuidedLanesError)) return false
     const i = this.active.findIndex((b, k) => bundleLabel(b, this.groups[this.activeGroup[k]!]!.index) === err.bundle)
     if (i < 0) return false
     const g = this.groups[this.activeGroup[i]!]!
+    if (!(g.cfg.autoPath ? AUTO_SPLIT_ON : SPLIT_ON).has(err.code)) return false
     if (!g.plans) {
       g.plans = stage("around", () => aroundPlans(this.srj, g.cfg, g.index, "route", `couldn't be routed as drawn (${err.code})`))
       g.at = -1
+    }
+    // A sub-bus that can't route beside its siblings' copper goes first, once per part, before the next plan.
+    const plan = g.at >= 0 ? g.plans[g.at] : undefined
+    if (plan && plan.parts.length > 1) {
+      const k = plan.parts.findIndex((p) => bundleLabel(p, g.index) === err.bundle)
+      const moved = this.moved.get(plan) ?? 0
+      if (k > 0 && moved < plan.parts.length) {
+        const parts = [plan.parts[k]!, ...plan.parts.filter((_, j) => j !== k)]
+        const next = { ...plan, parts }
+        this.moved.set(next, moved + 1)
+        g.plans[g.at] = next
+        this.buildActive()
+        return true
+      }
     }
     if (g.at + 1 >= g.plans.length) return false
     g.at++

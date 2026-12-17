@@ -444,7 +444,7 @@ export function resolveBundle(srj: SimpleRouteJsonInput, cfg: BundleConfig, inde
       guards = { netId: g.netId, opts: guardOpts, names: g.connections.map((c) => c.name) }
     }
     return {
-      label: cfg.bus ?? bus.busId,
+      label: cfg.part !== undefined ? `${cfg.bus ?? bus.busId}/${cfg.part}` : (cfg.bus ?? bus.busId),
       kind: "bus",
       connections,
       ...(guards ? { guards } : {}),
