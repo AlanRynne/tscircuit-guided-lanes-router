@@ -412,17 +412,37 @@ function tidy(pts: GuidedPt[]): GuidedPt[] {
   return out
 }
 
+/**
+ * Split the lanes' pad pairs into the bundle's two ends: one pad of each pair at each end. Start from the
+ * order along the axis through the two pads farthest apart, then move each pair's pads to the end whose
+ * centre is nearer (summed over both pads) until nothing changes. Nearest-to-the-first-lane's-pads put pads of
+ * a long row at the wrong end when the two ends are close or side by side.
+ */
+export function splitEnds(pads: Pad[][]): [Pad[], Pad[]] {
+  const all = pads.flat()
+  let P = all[0]!.pos
+  let Q = all[1]!.pos
+  for (const x of all) for (const y of all) if (dist(x.pos, y.pos) > dist(P, Q)) [P, Q] = [x.pos, y.pos]
+  const axis = sub(Q, P)
+  let flip = pads.map(([a, b]) => dot(sub(a!.pos, P), axis) > dot(sub(b!.pos, P), axis))
+  for (let it = 0; it < 50; it++) {
+    const cA = centroid(pads.map((ps, k) => ps[flip[k] ? 1 : 0]!.pos))
+    const cB = centroid(pads.map((ps, k) => ps[flip[k] ? 0 : 1]!.pos))
+    const next = pads.map(([a, b]) => dist(b!.pos, cA) + dist(a!.pos, cB) < dist(a!.pos, cA) + dist(b!.pos, cB) - EPS)
+    if (next.every((f, k) => f === flip[k])) break
+    flip = next
+  }
+  // The first lane's first pad names the start, as before.
+  if (flip[0]) flip = flip.map((f) => !f)
+  return [pads.map((ps, k) => ps[flip[k] ? 1 : 0]!), pads.map((ps, k) => ps[flip[k] ? 0 : 1]!)]
+}
+
 /** Split the bundle's pads into its two ends and find how each is left. */
 function endGroups(srj: SimpleRouteJsonInput, rb: ResolvedBundle, exits?: [Pt | undefined, Pt | undefined], fitStubs = false): [EndGroup, EndGroup] {
   const pads = rb.connections.map((conn) => padsOf(srj, conn, rb, "direct", false))
   for (const [k, ps] of pads.entries())
     if (ps.length !== 2) fail("MULTI_DROP_NET", rb, `connection ${rb.connections[k]!.name} has ${ps.length} pad(s); path: "auto" needs one at each end`, rb.connections[k]!.name)
-  // As stage 1 splits them: the farthest pair of the first connection names the two ends.
-  const [a0, b0] = pads[0]!
-  const A: Pad[] = []
-  const B: Pad[] = []
-  for (const ps of pads) for (const pad of ps) (dist(pad.pos, a0!.pos) <= dist(pad.pos, b0!.pos) ? A : B).push(pad)
-  if (A.length !== B.length) fail("MULTI_DROP_NET", rb, "path: \"auto\" can't tell the bundle's two ends apart: each lane needs one pad at each")
+  const [A, B] = splitEnds(pads)
   const cA = centroid(A.map((q) => q.pos))
   const cB = centroid(B.map((q) => q.pos))
   return [group(A, cA, cB, rb, exits?.[0], fitStubs), group(B, cB, cA, rb, exits?.[1], fitStubs)]

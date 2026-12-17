@@ -5,6 +5,7 @@ import { renderWithLanes } from "./fixtures/harness"
 import { dir, isMultipleOf45, type Pt } from "../src/geometry"
 import { readFileSync } from "fs"
 import { formatGuides, solveGuidedLanes, suggestGuides } from "../src"
+import { splitEnds } from "../src/autopath"
 
 setDefaultTimeout(30_000)
 
@@ -120,3 +121,16 @@ function cornerSrj() {
   for (let k = 0; k < 6; k++) obstacles.push({ type: "rect", layers: ["top"], center: { x: 4, y: 2.0 - k * 0.5 }, width: 1.5, height: 0.3, connectedTo: [`nc_r${k}`] })
   return { layerCount: 2, minTraceWidth: 0.15, bounds: { minX: -10, maxX: 30, minY: -10, maxY: 30 }, obstacles, connections, buses: [{ busId: "B0", connectionNames: connections.map((c: any) => c.name) }] }
 }
+
+describe("splitting a bundle's pads into its two ends", () => {
+  // A long column (x = 0, y = 0..15) wired to a short row beside its bottom: the column's top pads are nearer the
+  // row's pads than the column's own first pad, which nearest-pad splitting got wrong.
+  const pad = (x: number, y: number) => ({ pos: { x, y } }) as any
+  const pairs = Array.from({ length: 6 }, (_, k) => [pad(0, 15 - 3 * k), pad(3 + 0.5 * k, 1)])
+  test("one pad of each lane at each end, whatever the order the pads are listed in", () => {
+    const listed = pairs.map((p, k) => (k % 2 ? [p[1], p[0]] : p))
+    const [A, B] = splitEnds(listed)
+    expect(A.every((q) => q.pos.x === 0)).toBe(true)
+    expect(B.every((q) => q.pos.y === 1)).toBe(true)
+  })
+})
