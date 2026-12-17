@@ -236,13 +236,16 @@ describe("relax pipeline on every fixture", () => {
       for (const pipeline of [{}, { relax: cornerCut(3) }]) {
         const on = solveGuidedLanes(srj, { ...base, relax: true, pipeline }, declarations).report
         if (process.env.RELAX_LOG) console.log(f.id, pipeline.relax ? "cut" : "tree", JSON.stringify(on.bundles.map((b, i) => [+off.bundles[i]!.totalLength.toFixed(2), +b.totalLength.toFixed(2), off.bundles[i]!.bends, b.bends, b.relax?.kept, b.relax?.rechecks, b.relax?.reason?.slice(0, 90)])))
-        on.bundles.forEach((b, i) => {
-          const was = off.bundles[i]!
+        for (const b of on.bundles) {
+          // With partial results (brief D-005) a bus stage 1 refuses with relax off is left out of `off`, not the
+          // whole phase: there is nothing to compare that bus against, as before when the phase threw.
+          const was = off.bundles.find((x) => x.bundle === b.bundle)
+          if (!was) continue
           expect(b.totalLength).toBeLessThanOrEqual(was.totalLength + 1e-6)
           expect(b.bends).toBeLessThanOrEqual(was.bends)
           expect(b.relax).toBeDefined()
           expect(b.relax!.lengthBefore).toBeCloseTo(was.totalLength, 9)
-        })
+        }
       }
     }, SLOW_FIXTURES.includes(f.id) ? SLOW_FIXTURE_TIMEOUT : undefined)
   }
