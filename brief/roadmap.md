@@ -6,7 +6,7 @@ The way forward Alan accepted on 2026-12-17 ([plan doc](https://claude.ai/artifa
 | --- | --- | --- |
 | 1 | **Agent contract**: returned guides, issues with fixes, the lanes file and `check`, saved routes (D-002 to D-007) | Built as stacked PRs 75-78, merging together into `dev` |
 | 2 | **Partial results** (D-005) | Built with step 1 (PR 76) |
-| 3 | **`around`**: sub-buses opt-in, forked matched buses stay matched (D-011) | Next |
+| 3 | **`around`**: sub-buses opt-in, forked matched buses stay matched (D-011) | Built, stacked on step 1 |
 | 4 | **Fanout in the `<breakout>` seam**: probe dogbone plus lanes on the BGA bench; PR 69 parked (D-010) | Not urgent |
 | 5 | **Swaps**: on matched buses and pairs, `LANE_ORDER_MISMATCH` with the suggested wiring before vias; return vias owed | Later |
 | 6 | **Planners at design time** (D-012) | Later |

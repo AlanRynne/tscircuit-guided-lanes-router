@@ -92,6 +92,22 @@ describe("issues: each with its fixes", () => {
     expect(d.options[2]!.guide).toEqual({ ...guide, entry: "fanout" })
   })
 
+  test("sub-buses are opt-in: a refusal they might fix offers around: \"split\", the guide otherwise unchanged", () => {
+    const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
+    const split = (g: object, code: string) =>
+      fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any).find((f) => f.kind === "mechanical" && f.guide.around === "split")
+    expect(split(guide, "SEGMENT_TOO_SHORT")).toMatchObject({ guide: { ...guide, around: "split" } })
+    expect(split(guide, "BUNDLE_DOES_NOT_FIT")).toBeDefined()
+    // Only "auto" guides split on a pad exit (one sub-bus per pad group).
+    expect(split(guide, "AMBIGUOUS_PAD_EXIT")).toBeUndefined()
+    expect(split({ ...guide, path: "auto" }, "AMBIGUOUS_PAD_EXIT")).toBeDefined()
+    // Not where the user turned around off, already allows splits, or around doesn't apply.
+    expect(split({ ...guide, around: false }, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, around: "split" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split({ ...guide, tree: "auto" }, "SEGMENT_TOO_SHORT")).toBeUndefined()
+    expect(split(guide, "SKEW_EXCEEDED")).toBeUndefined()
+  })
+
   test("every error has at least one fix", () => {
     for (const code of Object.keys(ERROR_CODES) as (keyof typeof ERROR_CODES)[])
       expect(fixesFor(new GuidedLanesError(code, "B", "x"), { bus: "B" }).length, code).toBeGreaterThan(0)
