@@ -10,12 +10,20 @@ const cfg = (tree: object): BundleConfig => ({ bus: "BUS", path: trunk, entry: "
 const wired = (s: Spec): Spec => ({ ...s, endOrder: { BUS: [...planBundle(renderBoard(s), cfg({ planner: "search", pins: "free" })).order].reverse() } })
 
 describe("planner attempts", () => {
-  test("an explicit planner runs once", () => {
-    expect(planBundle(renderBoard(wired(stair)), cfg({ planner: "search" })).attempts).toEqual([{ planner: "search", result: "ok" }])
+  test("an explicit planner runs once (the comb off)", () => {
+    expect(planBundle(renderBoard(wired(stair)), cfg({ planner: "search", comb: false })).attempts).toEqual([{ planner: "search", result: "ok" }])
   })
 
-  test("the default tries the guides planner first, then falls back to the search planner, with each refusal's code", () => {
+  test("the search planner tries the comb first: a column of pads gets one branch, no grid search", () => {
+    expect(planBundle(renderBoard(wired(stair)), cfg({ planner: "search" })).attempts).toEqual([{ planner: "comb", result: "ok" }])
+  })
+
+  test("the default tries the guides planner first, then the comb, then the search planner, with each refusal's code", () => {
     expect(planBundle(renderBoard(wired(stair)), cfg({})).attempts).toEqual([
+      { planner: "guides", maxUncoupled: 20, result: "TREE_NO_ROUTE" },
+      { planner: "comb", result: "ok" },
+    ])
+    expect(planBundle(renderBoard(wired(stair)), cfg({ comb: false })).attempts).toEqual([
       { planner: "guides", maxUncoupled: 20, result: "TREE_NO_ROUTE" },
       { planner: "search", result: "ok" },
     ])

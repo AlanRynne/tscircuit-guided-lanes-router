@@ -13,7 +13,7 @@ setDefaultTimeout(60_000)
  * (M4.3). Small boards in the quick suite; the staggered keyboard and the baselines with SLOW=1.
  */
 const trunk = [{ x: -24, y: 0 }, { x: 25, y: 0 }]
-const cfg = (tree: object = {}): BundleConfig => ({ bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "search", ...tree } as any })
+const cfg = (tree: object = {}): BundleConfig => ({ bus: "BUS", path: trunk, entry: "taps", maxUncoupled: "20mm", tree: { planner: "search", comb: false, ...tree } as any })
 /** Three pads in a row well below and left of the trunk: square runs climb, 45° runs cut across. */
 const stair: Spec = { starts: [{ name: "a", at: [-30, -26] }, { name: "b", at: [-24, -26] }, { name: "c", at: [-18, -26] }] }
 const wired = (s: Spec, c: BundleConfig): Spec => ({ ...s, endOrder: { BUS: [...planBundle(renderBoard(s), { ...c, tree: { ...(c.tree as object), pins: "free" } as any }).order].reverse() } })
@@ -112,14 +112,38 @@ slowDescribe("staggered keyboard and the search-planner baselines", () => {
     return r.report!.bundles[0]!
   }
 
-  test("STAGGER-AUTO: 45° runs give fewer bends and less copper than square runs, every angle a multiple of 45°", async () => {
-    const dg = await bundle("STAGGER-AUTO")
+  test("STAGGER-45: 45° runs give fewer bends and less copper than square runs, every angle a multiple of 45°", async () => {
+    const dg = await bundle("STAGGER-45")
     const sq = await bundle("STAGGER-SQUARE")
     expect(dg.bends).toBeLessThan(sq.bends)
     expect(dg.totalLength).toBeLessThan(sq.totalLength)
     expect(Math.max(...dg.lanes.map((l) => l.detour))).toBeLessThan(Math.max(...sq.lanes.map((l) => l.detour)))
-    const r = await render("STAGGER-AUTO")
+    const r = await render("STAGGER-45")
     expect(segments(r.traces.map((t: any) => t.route.filter((q: any) => q.route_type === "wire"))).every(angleOK)).toBe(true)
+  }, 240_000)
+
+  test("STAGGER-AUTO: a comb, as drawn by hand: a trunk of 45° steps, one straight branch per column side, square to the trunk", async () => {
+    const b = await bundle("STAGGER-AUTO")
+    const t = b.tree!
+    expect(t.attempts!.map((a) => a.planner)).toEqual(["comb"])
+    expect(segments([t.path]).every(angleOK)).toBe(true)
+    // Every branch is one straight, square to the trunk straight it ends on.
+    for (const br of t.branches) {
+      expect(br.length).toBe(2)
+      const end = br[1]!
+      const k = t.path.findIndex((c, i) => {
+        const a = t.path[i - 1]
+        return !!a && Math.abs((c.x - a.x) * (end.y - a.y) - (c.y - a.y) * (end.x - a.x)) < 1e-6 && Math.min(a.x, c.x) - 1e-6 <= end.x && end.x <= Math.max(a.x, c.x) + 1e-6
+      })
+      expect(k).toBeGreaterThan(0)
+      const a = t.path[k - 1]!
+      const c = t.path[k]!
+      expect(Math.abs((c.x - a.x) * (br[1]!.x - br[0]!.x) + (c.y - a.y) * (br[1]!.y - br[0]!.y))).toBeLessThan(1e-6)
+    }
+    // At most one branch per column and side (5 columns).
+    expect(t.branches.length).toBeLessThanOrEqual(10)
+    // No dearer than the grid search's 45° tree by more than a tenth.
+    expect(b.totalLength).toBeLessThan((await bundle("STAGGER-45")).totalLength * 1.1)
   }, 240_000)
 
   // Measured on main before this change (1c3c814): length and worst detour must not get worse.

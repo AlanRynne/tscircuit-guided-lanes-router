@@ -459,7 +459,8 @@ describe("taps: edge cases", () => {
     const p = tapProblem({ starts: [{ name: "a", at: [-14, -20] }, { name: "b", at: [-6, -20] }], endOrder: ["a", "b"] })
     const plan = (extra: Partial<BundleConfig>) => {
       // relax: false: the planned tree as planned (relaxing may pull the trunk off y = 10).
-      const r = solve(p, taps({ tree: "auto", maxUncoupled: "5mm", relax: false, ...extra }))
+      // comb: false: these are the grid search's merges (the comb would give each column a branch).
+      const r = solve(p, taps({ tree: "auto", maxUncoupled: "5mm", relax: false, ...extra, tree: { comb: false, ...(typeof extra.tree === "object" ? extra.tree : {}) } }))
       // Stage 1 routes the planned tree: lanes at exact pitch along the trunk.
       const ys = ["a", "b"].map((n) => yAt(route(r.traces, n), 10))
       expect(Math.abs(ys[0]! - ys[1]!)).toBeCloseTo(0.6, 9)

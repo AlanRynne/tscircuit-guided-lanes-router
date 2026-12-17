@@ -559,6 +559,13 @@ export interface TreeOptions {
    */
   planner?: "search" | "guides"
   /**
+   * Before searching a grid, try the comb: the drawn path as the trunk and one straight branch per group of
+   * pads it can't reach, square to the trunk and beside the group, the way a tree is drawn by hand. The
+   * first comb stage 1 accepts is the tree; otherwise the search runs as before. Not with `vias: "auto"`,
+   * `layers` or `mergeNets`. Default true; false for the grid search alone.
+   */
+  comb?: boolean
+  /**
    * Search planner: "45" lets runs go diagonally as well as horizontally and vertically (turns of 45°
    * and 90°, merges at 45° or square), which shortens the staircases staggered layouts otherwise get.
    * Pad exits and taps stay square. "square" (default): horizontal and vertical runs only. "45" plans
@@ -888,7 +895,8 @@ export interface BundleReport {
  * the search planner. With lane swaps, pins no tree delivers in order are planned again as free pins (`swaps`).
  */
 export interface PlanAttempt {
-  planner: "search" | "guides"
+  /** "comb": the guides planner on the drawn guides plus a branch per pad group (src/comb.ts). */
+  planner: "search" | "guides" | "comb"
   /** "free": planned without holding the lines to the end pads' order. */
   pins?: "free"
   /** A free-pins plan made for lane swaps: "checked" through stage 1, or "unchecked" (the last resort). */
