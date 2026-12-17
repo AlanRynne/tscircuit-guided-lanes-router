@@ -82,6 +82,11 @@ Code: src/local-fix.ts, src/via-rows.ts, src/router.ts, src/issues.ts.
 Where the pad a bus can't leave is a round pad that states no exit (a BGA ball), `AMBIGUOUS_PAD_EXIT` offers a `<breakout>` first, then pins on the outer rows, and no mechanical fix: sub-buses can't leave a ball either. This narrows D-009 for balls; D-009 stands for other pads. On a planned guide (`path: "auto"`) the "Start from given points" option carries no guide, since the planner plans direct entries only (it was refused as `CONFIG_INVALID`).
 Why: the fix loop on tscircuit's bus-lanes-solver benchmark (11 AM3352 + DDR3 cases) spent its runs on `around: "split"` and a self-contradictory option before reaching the breakout question. Code: src/router.ts, src/issues.ts.
 
+### D-021 · 2026-12-17 · Guide quality is defined, measured and graded · in force
+A good guide is one a designer would draw and stage 1 can route as drawn. Every routed bundle reports `quality`: detour, bends, escape, courtesy, vias, dip (time on another layer before coming back), margin, with a grade A/B/C and a score. Running under a chip on the other layer is allowed; the grade falls the longer the dip runs. Copper on a chip's pad layer over its own body counts against courtesy (past 2 mm in from the edge, where inward stubs reach their via row); `quality: { overChip: false }` turns that off. Guides stay exact (no tolerance band), to keep routing deterministic. The benchmark reports grades and their change per bus; later planner steps (C to E of the rethink) minimise these same terms, so the score that gates and the cost that plans are one thing.
+Why: the planner minimised corridor length and the benchmark counted passes and copper, so PR 68 made 52 passing buses over 10% longer without failing any gate. Alan accepted the terms, the under-chip rule and exact guides on 17 Dec 23:02, and counting copper over the chip's own body as a configurable penalty on 17 Dec 23:30, with the plan [Rethinking the guide planner](https://claude.ai/artifact/PCSsuZCmKM9WD2FuiyBkRt).
+Code: src/quality.ts, src/solver.ts (getReport).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
