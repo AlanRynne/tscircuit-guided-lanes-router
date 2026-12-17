@@ -168,6 +168,22 @@ const lanes = guidedLanes({ circuit, bundles: [{ trace: "CLK", path: [{ x: -27, 
 
 mergeNets needs the guides planner: with it the planner never falls back to the search planner (which has no joins), and `planner: "search"` or `vias: "auto"` beside it is refused. In a bus, a merged net's lane and joins take the bus's width; a wider lane inside a bus waits for mixed widths (Phase 4 O).
 
+## The guide that was used (`report.guides`)
+
+The router changes the guide you draw: relaxing pulls it taut, `path: "auto"` and `tree: "auto"` plan it, snapping shifts an end, negotiation shoves it off another bus, and `around` forks or splits a bus round an obstacle. The report gives back the guide each bundle was actually routed on, as a config entry:
+
+- `report.guides`: one entry per configured bundle, in config order. Pass the list back as `bundles` with `relax: false` and the same copper comes out, with no planning or relaxing (CI checks this on every fixture: `tests/roundtrip-*.test.tsx`).
+- `report.bundles[i].guide`: the same entry for the bus that bundle belongs to.
+
+A guide is the entry as you wrote it, with the geometry the router decided put in: `path` (with `layer` on its vertices), `layer`, `branches`, `tapPoints`, `approach`, tap `vias` by connection name, and `maxUncoupled` when a planner widened it. Planner switches that are done (`tree: "auto"`, `path: "auto"`) are left out. A `tree` with `mergeNets` is kept, as the guides planner, because it joins each net's other pads to the lane. A guide never holds a rule read from the board or a `<GuidedBus>` (width, pitch, clearance, stackup), so writing one back into your source adds no drift from tscircuit.
+
+A bus that `around` forked or split comes back in parts: `{ bus: "H", parts: [{ lines: [...], path: [...] }, ...] }`, each part with its connections in lane order and its own guide. Given in parts, a bus routes each part as drawn, and it stays one bus in the report's match groups.
+
+```ts
+// Plan once, write the guide into the source, then edit it as you like.
+const lanes = guidedLanes({ bundles: [{ bus: "DATA", path: "auto" }], onReport: (r) => writeFileSync("data.guide.json", JSON.stringify(r.guides, null, 2)) })
+```
+
 ## Locked routes and stable output
 
 **Stable output.** The same board and config give byte-identical traces and reports, render after render: no Map-order or float drift (`tests/determinism-*.test.tsx` render every fixture twice and compares the bytes).

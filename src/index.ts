@@ -4,6 +4,7 @@ import type { GuidedLanesConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 import { bundleFromInput } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
 import { CAPTURE, type CaptureHook } from "./capture"
+import { guideOf } from "./guide"
 import { DECLARATIONS, Declarations, type DeclaringPhase } from "./wrapper"
 import { applyDeclarations } from "./declared"
 import { handOffInput, loadDefaultAutorouter, type UnguidedRouter } from "./handoff"
@@ -125,6 +126,14 @@ export function solveGuidedLanes(
     throw err
   }
   const report = solver.getReport()
+  // A farRow bus routes as a near and a far bus: its guide is the bus as configured (src/dualrow.ts).
+  if (farRows.expanded.length && report.guides) {
+    const per = report.guides
+    const guides = declared.map((b, i) => (b.farRow ? guideOf(b) : per[farRows.origin.indexOf(i)]!))
+    report.guides = guides
+    const origin = solver.activeOrigin().map((k) => farRows.origin[k]!)
+    report.bundles.forEach((b, i) => (b.guide = guides[origin[i]!]))
+  }
   let traces = ownTraces(finishFarRows(solver.getOutput(), farRows, report), srj)
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
