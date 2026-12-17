@@ -81,7 +81,7 @@ describe("report.guides: the guide each bundle was routed on, ready to pass back
 
   test("parts must split the bus's connections exactly", async () => {
     const [h, v] = crossHoleFixture.bundles
-    const r = await renderWithLanes(crossHoleFixture.board, [{ ...h!, path: undefined, parts: [{ lines: ["nope"], path: h!.path as never }] }, v!])
+    const r = await renderWithLanes(crossHoleFixture.board, [{ ...h!, path: undefined, parts: [{ lines: ["nope"], path: h!.path as never }] }, v!], { strict: true })
     expect(r.errors.map((e) => e.message).some((m) => /^CONFIG_INVALID in bundle "H".*not in the bus: nope/.test(m))).toBe(true)
   })
 })

@@ -32,9 +32,11 @@ function srj(): SimpleRouteJsonInput {
 const bundles = [{ bus: "BUS", path: [{ x: -25, y: -0.635 }, { x: 25, y: -0.635 }] }]
 
 describe('unguided: "pass"', () => {
-  test("default: a connection in no bundle refuses the run", () => {
-    expect(() => solveGuidedLanes(srj(), { bundles })).toThrow(/UNGUIDED_CONNECTION/)
-    expect(() => solveGuidedLanes(srj(), { bundles, unguided: "error" })).toThrow(/UNGUIDED_CONNECTION/)
+  test("default: a connection in no bundle is an error issue; strict refuses the run", () => {
+    expect(() => solveGuidedLanes(srj(), { bundles, strict: true })).toThrow(/UNGUIDED_CONNECTION/)
+    const { report } = solveGuidedLanes(srj(), { bundles })
+    expect(report.issues!.filter((i) => i.severity === "error").map((i) => i.code)).toEqual(["UNGUIDED_CONNECTION"])
+    expect(() => solveGuidedLanes(srj(), { bundles, unguided: "error", strict: true })).toThrow(/UNGUIDED_CONNECTION/)
   })
 
   test("routes the bundles and lists the rest; with no autorouter given they stay unrouted", () => {

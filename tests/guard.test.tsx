@@ -202,7 +202,11 @@ describe("crosstalk budget (maxParallel)", () => {
 
   test("further apart than the spacing: passes, and strict refuses only an over-budget route", () => {
     expect(run({ length: "10mm", spacing: "1mm" }).report.crosstalk).toMatchObject({ pass: true, over: [] })
-    expect(() => run({ length: "10mm", spacing: "6mm", strict: true })).toThrow(/CROSSTALK_EXCEEDED/)
+    // strict refuses the route: without the phase's own strict, the worst pair's first bundle is left out.
+    const refused = run({ length: "10mm", spacing: "6mm", strict: true }).report
+    expect(refused.failed).toHaveLength(1)
+    expect(refused.issues!.find((i) => i.severity === "error")!.code).toBe("CROSSTALK_EXCEEDED")
+    expect(() => solveGuidedLanes(get("I2").srj!, { bundles: i2.bundles, maxParallel: { length: "10mm", spacing: "6mm", strict: true }, strict: true })).toThrow(/CROSSTALK_EXCEEDED/)
     expect(run({ length: "100mm", spacing: "6mm", strict: true }).report.crosstalk!.pass).toBe(true)
   })
 

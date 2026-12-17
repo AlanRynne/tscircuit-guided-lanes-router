@@ -808,6 +808,26 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
 - **What the router does with the region.** The region's keepout is shrunk so lanes can start on its edge while no centreline enters it (its pads and fanout traces keep their full clearance); a fanout trace counts as copper of the lane it leads into; exits that sit closer than the pitch jog in turn, each lengthening its straight exit until it clears its neighbours; and a jog at an exit may be shorter than the minimum segment, since tscircuit decides where the exit is. The pads at the bundle's other end keep their shapes: each lane leaves its pad along its long axis, as on any bundle.
 - **Length.** tscircuit's DRC measures a connection pin to pin, fanout trace included, so the router does too: a lane's `length` (and its `delay` under `match: "delay"`) includes the fanout trace from the pin to its exit, given on its own as `fanoutLength`. `maxLengthSkew`, the length bounds and length tuning all see that total (MIXED-4L's USB pair: the MCU's two fanout traces differ by 0.12 mm, which the pair's stub tuning takes up).
 
+## Partial results and issues
+
+**One bus that can't be routed doesn't blank the phase.** The other bundles are routed, the failed one is left out (tscircuit marks its traces missing), and `report.failed` names it. The phase fails only when nothing routes. `strict: true` in the config gives the old all-or-nothing behaviour: the first failure fails the phase.
+
+**Issues.** `report.issues` lists everything the phase has to say, in one shape for all three severities:
+
+- `error`: the bundle wasn't routed.
+- `warning`: it was routed, with a compromise worth a look: a detour, fork or split it wasn't asked for (`AROUND_*`), a reference-plane gap, crosstalk.
+- `info`: it was routed and something changed that needs no action: an end snapped onto its pads, relaxing kept the guide as routed.
+
+```ts
+{ id: "H-1", severity: "error", code: "BUNDLE_DOES_NOT_FIT", bus: "H", at: "path (-40, 0)–(40, 0)", what: "16 lanes need 9.2 mm …",
+  fixes: [{ kind: "mechanical", why: "move the guide's straight 0 by 1.40 mm …", guide: { bus: "H", path: [ … ] } },
+          { kind: "design", question: "The lanes don't fit beside this stretch. How should the bus make room?", options: [ … ] }] }
+```
+
+A **mechanical** fix is the bus's whole replacement guide: swap it in for the bus's entry and route again. A **design** fix is a question with options, for the user to decide. Some options carry a guide. Fixes aren't tried before they're offered: the next run checks them. A bus that went round something gets a warning whose mechanical fix is the guide it was routed on, so accepting it writes the way round into the source. `AMBIGUOUS_PAD_EXIT` asks about pin assignment first (pins on one side, in lane order), then a `<breakout>` before this phase, then `entry: "fanout"`.
+
+**In circuit JSON.** Only an error's message reaches circuit JSON, so every message ends with a short tag naming its issue: `[guided-lanes:v1 H-1 BUNDLE_DOES_NOT_FIT]`. When the phase routes with some bundles left out, it completes, so tscircuit records only the missing traces. With `circuit` in the config, each left-out bundle's error is also written as a `pcb_autorouting_error` with its tag. Warnings and notes stay in the report, because tscircuit has no way for a routing phase to return them (an upstream ask).
+
 ## Errors
 
 The router never returns a partial bundle. Each error names the bundle, where it failed, and a fix; tscircuit shows it as an autorouting error.
