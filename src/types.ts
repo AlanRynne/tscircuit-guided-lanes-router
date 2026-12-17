@@ -625,7 +625,7 @@ export type BundleInput = Omit<BundleConfig, "path" | "autoPath" | "vias"> & {
 /** How guide quality is graded (src/quality.ts, D-021). */
 export interface QualityOptions {
   /**
-   * Count copper on a chip's pad layer over its own body (past 2 mm in from the body's edge) against `courtesy`:
+   * Count copper on a chip's pad layer over its own body (beyond 2 mm of the bundle's own pads) against `courtesy`:
    * that is where the chip's other pins need room to escape. Default true. Running under the chip on the other
    * layer is never counted here (`dip` grades it).
    */
@@ -791,7 +791,7 @@ export interface BundleQuality {
   shortStraight?: number
   /** Degrees the guide swings round an end's own part before leaving it, worst end. */
   escape: number
-  /** Copper (mm of line) in other pads' escape zones or over a part's body (own chip: past 2 mm from its edge), on their layer. */
+  /** Copper (mm of line) in other pads' escape zones or over a part's body (own chip: beyond 2 mm of its own pads), on their layer. */
   courtesy: number
   /** Via rows: the most vias on any one line. */
   vias: number

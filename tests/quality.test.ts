@@ -72,7 +72,7 @@ describe("guide quality: grades", () => {
     expect(q.courtesy).toBeLessThan(1.6)
   })
 
-  test("copper over its own chip's body on the pads' layer counts, past the inward-stub edge, unless overChip is off", () => {
+  test("copper over its own chip's body on the pads' layer counts, except near its own pads, unless overChip is off", () => {
     // A 12 x 12 mm ring of pads (4 sides x 10), the line's own pad on the left side; the line crosses the body on top.
     const side = (k: number) => Array.from({ length: 10 }, (_, i) => {
       const t = -4.5 + i
@@ -83,9 +83,9 @@ describe("guide quality: grades", () => {
     const input = { report: report(["a"], 30), traces: [trace("a", [wire(-6, -0.5), wire(20, -0.5)])], guide: [{ x: -6, y: -0.5 }, { x: 20, y: -0.5 }] }
     const on = measureQuality(srj, input)
     const off = measureQuality(srj, input, { overChip: false })
-    // Body: pad centres span 12 mm less a 1 mm pad = 11 mm; 2 mm free each side leaves 7 mm counted.
-    expect(on.courtesy - off.courtesy).toBeGreaterThan(6.5)
-    expect(on.courtesy - off.courtesy).toBeLessThan(7.5)
+    // Body: x from -5.5 to 5.5; free within 2 mm + half a pad (2.5 mm) of its own pad at (-6, -0.5): 9 mm counted.
+    expect(on.courtesy - off.courtesy).toBeGreaterThan(8.5)
+    expect(on.courtesy - off.courtesy).toBeLessThan(9.5)
   })
 
   test("a planned bus reports its quality (srj12 sample 007)", () => {
