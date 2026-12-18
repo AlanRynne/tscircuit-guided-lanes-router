@@ -7,6 +7,7 @@
  * Variants:
  *   guided         our phase on the staged buses, every other net left unrouted
  *   default        the default autorouter on the same buses (a phase with no algorithmFn), the rest unrouted
+ *   buslanes       tscircuit's own bus-lanes solver on the same buses (a phase with autorouter="bus-lanes"), the rest unrouted
  *   whole-default  the default autorouter on the whole board (hand-off baseline)
  *   whole-guided   our phase first, then the default autorouter on the rest (hand-off)
  *
@@ -80,7 +81,7 @@ if (ours) // GL_OPTIONS: extra guidedLanes options as JSON, e.g. {"unguided":"pa
     ...(process.env.GL_SAVED ? { saved: JSON.parse(readFileSync(process.env.GL_SAVED, "utf8")) } : {}),
     bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
 const phase: ReactElement | undefined =
-  variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} /> : <autoroutingphase name="lanes" phaseIndex={1} />
+  variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} /> : variant === "buslanes" ? <autoroutingphase name="lanes" phaseIndex={1} autorouter="bus-lanes" /> : <autoroutingphase name="lanes" phaseIndex={1} />
 const routeRest = variant.startsWith("whole")
 
 async function boardOf(b: BoardCase): Promise<ReactElement> {
@@ -96,7 +97,10 @@ async function boardOf(b: BoardCase): Promise<ReactElement> {
   // NEAR_BUS=<bus>: the hand-off on one bus's neighbourhood (that bus staged, the rest of its two parts' traces
   // for the default router), so a whole-* run takes minutes, not hours.
   const near = process.env.NEAR_BUS
-  if (s.kind === "srj13") return srj13Board(s.id, near ? s.buses.filter((b) => b.name === near) : s.buses, phase, routeRest && near ? "near" : routeRest, guided)
+  // BUSES=A,B: stage only these buses (e.g. one bus per bus-lanes run, which is slow on many).
+  const only = process.env.BUSES?.split(",")
+  if (s.kind === "srj13")
+    return srj13Board(s.id, s.buses.filter((b) => (!near || b.name === near) && (!only || only.includes(b.name))), phase, routeRest && near ? "near" : routeRest, guided)
   const mod = await import(join(DATA, "srj12/circuits", s.sample, `${s.sample}.circuit.tsx`))
   const el = mod.default() as ReactElement
   return stageBoard(el, [{ name: "BUS", lines: tracesOf(el), pcbTraceSpacing: s.pcbTraceSpacing }], phase, routeRest, guided)
