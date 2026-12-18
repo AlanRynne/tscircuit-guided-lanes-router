@@ -236,6 +236,12 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned, cache, quality: opts.quality, mode: m }))
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
+      // No corridor for the whole bus at all: a guide through the small things in its way, for the lanes to fork
+      // round (src/around.ts, D-042). Only before any plan was routed: stage 1's refusals aren't about room.
+      if (!first && e.code === "BUNDLE_DOES_NOT_FIT" && cfg.around !== false && !cfg.layers && rb.kind === "bus" && !rb.single) {
+        const spine = forkSpine(ctx, rb, variants, opts)
+        if (spine) e.spine = spine
+      }
       first ??= e
       break
     }
@@ -314,6 +320,23 @@ export interface Blocker {
    * the refused bus routed once every blocker's copper was left out.
    */
   stretch?: { layer: string; from: Pt; to: Pt }
+}
+
+/**
+ * A fork's spine (D-042): the planner's guide when it may run through small islands in the bus's way, at the default
+ * lattice step only (the fine retry already ran for the plain plan). Undefined when it finds none, or runs through
+ * no island (a corridor the plain plan missed is not a fork).
+ */
+function forkSpine(ctx: RouteContext, rb: ResolvedBundle, variants: ReturnType<typeof endVariants>, opts: PipelineOptions): GuidedLanesError["spine"] {
+  try {
+    const N = rb.connections.length
+    const step = Math.min(0.5, Math.max(0.2, defaultCornerLength(((N - 1) * rb.pitch) / 2, rb.width) / 3))
+    const p = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, quality: opts.quality, fork: true, step, maxExpand: 12_000_000 }))
+    return p.forks?.length ? { path: p.path, layer: p.layer, inward: p.inward, forks: p.forks } : undefined
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+    return undefined
+  }
 }
 
 /**

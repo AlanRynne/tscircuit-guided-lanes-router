@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
+import { crossBundles, crossHoleAutoFixture, crossHoleEdgeFixture, crossWallFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { aroundPlans, aroundReport, laneOrder, offsetPath, padGroups } from "../src/around"
 import { resolveBundle } from "../src/bundle"
@@ -43,6 +43,34 @@ describe("around: a bus that doesn't fit its guide goes round what's in the way"
     const h = r.report!.bundles.filter((b) => b.around?.of === "H")
     expect(h.map((b) => b.around!.kind)).toEqual(["fork", "fork", "fork"])
     expect(h.reduce((s, b) => s + b.around!.lines.length, 0)).toBe(16)
+  })
+
+  test("path: \"auto\" with no corridor: the planner runs the guide through the screw hole and forks the lanes round it (D-042)", async () => {
+    const r = await renderWithLanes(crossHoleAutoFixture.board, crossHoleAutoFixture.bundles)
+    expect(r.errors.filter((e) => !/not connected/.test(e.message))).toEqual([])
+    expect(r.drc).toEqual([])
+    expect(new Set(r.traces.map((t) => t.source_trace_id)).size).toBe(16)
+    const around = r.report!.bundles.map((b) => b.around!)
+    expect(around.map((a) => `${a.kind} ${a.of} ${a.part}/${a.parts} ${a.lines.length}`)).toEqual(["fork H 1/2 8", "fork H 2/2 8"])
+    expect(around[0]!.why).toMatch(/no corridor 9\.20 mm wide.*planned through a hole 3\.2 mm across, at \(0\.00, 0\.00\)/)
+    // Loud, as round a drawn guide (D-011): the warning's fix is the forked guide, each part on its own path.
+    const issue = r.report!.issues.find((i) => i.code === "AROUND_FORK")!
+    expect(issue.bus).toBe("H")
+    const guide = issue.fixes.find((f) => f.kind === "mechanical")!.guide as { parts?: { lines: string[]; path: unknown[] }[]; path?: unknown }
+    expect(guide.path).toBeUndefined()
+    expect(guide.parts!.map((p) => p.lines.length)).toEqual([8, 8])
+  })
+
+  test("path: \"auto\" against a wall of holes with no gap: refused, the wall is never taken for something to fork round", async () => {
+    const r = await renderWithLanes(crossWallFixture.board, crossWallFixture.bundles)
+    expect(r.errors.map((e) => e.message as string).some((m) => /^BUNDLE_DOES_NOT_FIT.*no corridor/.test(m))).toBe(true)
+    expect(r.traces.length).toBe(0)
+  })
+
+  test("path: \"auto\" with around: false: no fork, the no-corridor refusal as before", async () => {
+    const r = await renderWithLanes(crossHoleAutoFixture.board, crossHoleAutoFixture.bundles.map((b) => ({ ...b, around: false })))
+    expect(r.errors.map((e) => e.message as string).some((m) => /^BUNDLE_DOES_NOT_FIT.*no corridor/.test(m))).toBe(true)
+    expect(r.traces.length).toBe(0)
   })
 
   test("around: false refuses as drawn", async () => {

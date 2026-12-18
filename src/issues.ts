@@ -73,7 +73,7 @@ export interface LaneIssue {
 /** Codes for warnings and notes on a routed bus. */
 export const WARNING_CODES = {
   AROUND_DETOUR: "The bus didn't fit its guide; it was routed on a detour round what was in the way",
-  AROUND_FORK: "The bus didn't fit its guide; it was forked round what was in the way and joined again",
+  AROUND_FORK: "The bus didn't fit its guide (or, planned, found no corridor); it was forked round what was in the way and joined again",
   AROUND_SPLIT: "The bus couldn't be routed as one; it was split into sub-buses",
   SNAPPED: "An end of the guide was shifted sideways onto its pads",
   SHALLOW_JOGS: "Some stubs join their lanes at a shallow angle, not 45°, because the bus's pitch differs from its pads'",
