@@ -5,7 +5,7 @@
 Guided lanes is one stage of a tscircuit board. The flow, in order:
 
 1. **Mark the buses** a designer would bundle: `<bus>` / `<GuidedBus>`, `<differentialpair>` / `<GuidedPair>`, a single `trace`.
-2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009).
+2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009); a `path: "auto"` bus whose ends are wired in different orders says how many lanes cross and which wiring crosses none (D-033).
 3. **No room to connect directly:** a `<breakout>` stage before our phase (dogbone for BGAs, tscircuit's fanout, or our own algorithm through `autorouter={{ algorithmFn }}`). Also a deliberate choice, not only a fallback.
 4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back. Start with the planner where the bus connects directly; draw by hand where the planner can't, or where you want the bus somewhere else (the ladder below).
 5. **The guided-lanes phase** routes each bus along its guide, or refuses it with a structured fix. One bus that can't be routed doesn't blank the phase (D-005).
@@ -21,8 +21,8 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 ```
 
 1. Run `guided-lanes check board.tsx` (src/cli.ts). It renders the board and writes `board.lanes.json`.
-2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user.
-3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
+2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user. A fix with `together` also names buses to route again in the same run: drop them from `saved` (a planned one goes back to `path: "auto"`), D-031.
+3. Run `check` again. An error that comes back unchanged after its fix is marked `repeated`, and the fix that didn't help is no longer offered (D-032). Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
 4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
 
 ### The ladder (D-018)
@@ -30,7 +30,7 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 The fixes on a refusal climb from the cheapest approach to the most involved, so an agent that takes the first mechanical fix climbs too:
 
 1. The planner's guide as written (`path: "auto"`). A failed bus's guide in the lanes file keeps `path: "auto"`.
-2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix.
+2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix. A split keeps at least one sub-bus of 2 or more lines (a 2-line bus isn't offered it); when sub-buses fail too, the refusal asks the designer to draw a guide or leave the bus to the autorouter (D-030).
 3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
    A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
    A stub longer than `maxUncoupled` (`UNCOUPLED_TOO_LONG`) is a design question whose first option carries the exact limit that would route (the longest stub, rounded up to 0.5 mm): how far lanes may run apart is the designer's call, so the loop never raises it alone.
@@ -64,7 +64,7 @@ A guide names its lines (`parts[].lines`, `order`, `tapPoints`, tap `vias`) by a
 
 `{ id, severity, code, bus, at?, what, fixes[] }`. `id` is `BUS-n`. Severity is `error` (not routed), `warning` (routed with a compromise worth a look) or `info` (routed, nothing to do). A fix is either:
 
-- **mechanical**: `{ kind, why, guide }`, the bus's whole replacement guide; swap it in and route again. Nothing is marked "verified": the next run checks it (D-004).
+- **mechanical**: `{ kind, why, guide, together? }`, the bus's whole replacement guide; swap it in and route again. `together`: other buses to route again with it, leaving their saved routes out (D-031). Nothing is marked "verified": the next run checks it (D-004).
 - **design**: `{ kind, question, options[] }`, for the user; some options carry a guide or a snippet.
 
 Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v1 BUS-n CODE]` (D-006).

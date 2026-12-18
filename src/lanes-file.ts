@@ -1,5 +1,5 @@
 import { bundleFromInput, bundleLabel } from "./bundle"
-import type { LaneIssue } from "./issues"
+import type { LaneIssue, MechanicalFix } from "./issues"
 import type { SavedRoute } from "./saved"
 import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
 
@@ -94,4 +94,34 @@ export function guidesOf(file: LanesFile, phase?: string): BundleInput[] {
   return Object.values(file.buses)
     .filter((e) => phase === undefined || e.phase === phase)
     .map((e) => e.guide)
+}
+
+/** The same refusal: code, place and words. */
+const sameRefusal = (a: LaneIssue, b: LaneIssue) => a.severity === "error" && b.severity === "error" && a.code === b.code && a.at === b.at && a.what === b.what
+
+/**
+ * A fix loop that makes no progress (D-032): compare a new lanes file with the one the last run wrote. A bus whose
+ * error is the same refusal as last time (code, place and words) gets `repeated` (runs in a row), and the mechanical
+ * fixes that were already tried are taken out of it: the one the loop took last time (that refusal's first
+ * mechanical fix), and any that is the bus's guide as it now stands. With none left, the loop goes on to the design
+ * question. Returns the new file, changed in place.
+ */
+export function markRepeats(prev: LanesFile | undefined, next: LanesFile): LanesFile {
+  if (!prev) return next
+  const key = (g: unknown) => JSON.stringify(g)
+  for (const [name, entry] of Object.entries(next.buses)) {
+    const before = prev.buses[name]
+    if (!before) continue
+    for (const issue of entry.issues) {
+      const was = before.issues.find((p) => sameRefusal(p, issue))
+      if (!was) continue
+      issue.repeated = (was.repeated ?? 0) + 1
+      // A fix's signature: its guide and the buses it reroutes. Tried: the one taken last time, or one that changes nothing.
+      const sig = (f: MechanicalFix) => key([f.guide, f.together ?? []])
+      const taken = was.fixes.find((f): f is MechanicalFix => f.kind === "mechanical")
+      const noop = key([entry.guide, []])
+      issue.fixes = issue.fixes.filter((f) => f.kind !== "mechanical" || (sig(f) !== noop && (!taken || sig(f) !== sig(taken))))
+    }
+  }
+  return next
 }
