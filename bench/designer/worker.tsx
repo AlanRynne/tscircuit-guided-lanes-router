@@ -81,7 +81,7 @@ if (ours) // GL_OPTIONS: extra guidedLanes options as JSON, e.g. {"unguided":"pa
     ...(process.env.GL_SAVED ? { saved: JSON.parse(readFileSync(process.env.GL_SAVED, "utf8")) } : {}),
     bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
 const phase: ReactElement | undefined =
-  variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} /> : variant === "buslanes" ? <autoroutingphase name="lanes" phaseIndex={1} autorouter="bus-lanes" /> : <autoroutingphase name="lanes" phaseIndex={1} />
+  variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} {...(process.env.FREEZE ? { autorouter: "bus-lanes" } : {})} /> : variant === "buslanes" ? <autoroutingphase name="lanes" phaseIndex={1} autorouter="bus-lanes" /> : <autoroutingphase name="lanes" phaseIndex={1} />
 const routeRest = variant.startsWith("whole")
 
 async function boardOf(b: BoardCase): Promise<ReactElement> {

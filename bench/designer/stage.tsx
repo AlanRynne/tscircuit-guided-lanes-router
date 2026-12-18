@@ -55,7 +55,7 @@ export function stageBoard(
       if ((c as any).type === "trace") {
         const name = staged.get(`${p.from}|${p.to}`)
         if (name) return cloneElement(c as any, { key: `t${k++}`, name, routingPhaseIndex: 1 } as any)
-        return routeRest === true || (typeof routeRest === "function" && routeRest(p.from, p.to)) ? c : null
+        return routeRest === true || (typeof routeRest === "function" && routeRest(p.from, p.to)) || process.env.KEEP_REST ? c : null
       }
       return p?.children ? cloneElement(c as any, {}, mapChildren(p.children)) : c
     })
