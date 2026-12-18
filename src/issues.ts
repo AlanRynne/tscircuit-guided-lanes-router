@@ -147,7 +147,17 @@ export interface FixContext {
   /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-030). */
   lines?: number
   /** Other buses whose copper is in this bus's way, and whether each was replayed from saved routes (D-031). */
-  blockedBy?: { bus: string; saved: boolean }[]
+  blockedBy?: BlockedBy[]
+}
+
+/**
+ * A bus in a failed bus's way (D-031): whether it was replayed from saved routes, and the stretch of its copper in
+ * the way (D-041), when the failed bus routed once every blocker was left out.
+ */
+export interface BlockedBy {
+  bus: string
+  saved: boolean
+  stretch?: { layer: string; from: { x: number; y: number }; to: { x: number; y: number } }
 }
 
 /** The fixes for an error, given the bus's guide as configured. */
@@ -166,6 +176,24 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] },
       together: saved,
     })
+  // Or keep a blocker where it is and move its stretch in this bus's way to another layer (D-041; Alan's idea, 18 Dec):
+  // known where this bus routed once every blocker was left out, so the stretch is exactly what it would cross.
+  const moves = (ctx.blockedBy ?? []).filter((b) => b.stretch).slice(0, 3)
+  if (moves.length) {
+    const pt = (p: { x: number; y: number }) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`
+    const other = (l: string) => (l === "top" ? "bottom" : l === "bottom" ? "top" : "another layer")
+    fixes.push({
+      kind: "design",
+      question: `${moves.map((b) => b.bus).join(", ")} ${moves.length > 1 ? "run" : "runs"} across this bus's way. Re-route ${moves.length > 1 ? "them" : "it"} with this bus first, or move ${moves.length > 1 ? "one" : "it"} to another layer where it crosses?`,
+      options: [
+        ...(saved.length ? [{ label: "Route them together, this one first", consequence: `leave the saved routes of ${saved.join(", ")} out of the next run; this bus routes first and they plan round it (they may move)`, guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] } }] : []),
+        ...moves.map((b) => ({
+          label: `Move ${b.bus} to ${other(b.stretch!.layer)} there`,
+          consequence: `${b.bus}'s copper on ${b.stretch!.layer} from ${pt(b.stretch!.from)} to ${pt(b.stretch!.to)} is in this bus's way: give ${b.bus}'s guide a layer change before and after that stretch (via rows at both ends), so it passes under this bus, then route both again`,
+        })),
+      ],
+    })
+  }
   // Boxed in by a bus routed earlier in the same run: route this one first, and the other plans round it.
   const inRun = (ctx.blockedBy ?? []).filter((b) => !b.saved && !(guide.before ?? []).includes(b.bus)).map((b) => b.bus)
   if (inRun.length)
