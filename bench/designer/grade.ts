@@ -2,8 +2,9 @@
  * Grades for the designer benchmark (brief D-015).
  *
  * Intent kept (a bus that routes): every line routed, no DRC errors on its copper, no two of its lanes cross,
- * at least 80% of its copper runs within 1 mm of another of its lanes (parallel), no length or skew error, and
- * no more vias than the default autorouter used on the same bus.
+ * at least 80% of its copper runs within 1 mm of another of its lanes (parallel), no length or skew error, no
+ * more vias than the default autorouter used on the same bus, and no line whose copper stitches between layers
+ * (more than 3 changes in 15 mm) or turns back on itself (the copper grade's `hops` and `hairpins`, D-033).
  *
  * Refusal quality (a bus that doesn't route): an error code, a fix, and whether the agent's fix loop (swap in the
  * first mechanical fix, route again, at most 8 runs; `--rounds N`) gets it routed with intent kept. A refusal whose only fixes
@@ -42,8 +43,17 @@ export interface BusGrade {
 
 const copperOf = (r: any, bus: string): Copper | undefined => r?.buses?.[bus]
 
+/**
+ * The copper grade's flags for a bus (brief D-033), over all its parts: lines that stitch between layers (`hops`) or
+ * double back (`hairpins`). Empty on a run whose report has no copper grades.
+ */
+export function copperFlags(r: any, bus: string): string[] {
+  const mine = (r?.report?.bundles ?? []).filter((b: any) => b.bundle === bus || b.bundle.split("/")[0] === bus || b.bundle.startsWith(`${bus}~`))
+  return [...new Set<string>(mine.flatMap((b: any) => (b.quality?.flags ?? []).filter((f: string) => /^(hops|hairpins) /.test(f))))]
+}
+
 /** Why a routed bus breaks intent ([] = kept). */
-export function intentBroken(c: Copper | undefined, def: Copper | undefined, errors: any[]): string[] {
+export function intentBroken(c: Copper | undefined, def: Copper | undefined, errors: any[], copper: string[] = []): string[] {
   if (!c) return ["no copper"]
   const why: string[] = []
   if (c.routed < c.lines) why.push(`${c.routed}/${c.lines} lines`)
@@ -52,6 +62,8 @@ export function intentBroken(c: Copper | undefined, def: Copper | undefined, err
   if (c.lines > 1 && c.grouped < PARALLEL_MIN) why.push(`${Math.round(c.grouped * 100)}% parallel`)
   if (def && def.routed === def.lines && c.vias > def.vias) why.push(`${c.vias} vias vs ${def.vias}`)
   for (const e of errors) why.push(e.code)
+  // D-033: copper that weaves between layers or turns back on itself isn't what the designer asked for.
+  why.push(...copper)
   return why
 }
 
@@ -70,7 +82,7 @@ export function grade(bc: BoardCase, ours: any, rounds: any[], def: any): BusGra
     const g: BusGrade = { bus, lines, asWritten: "", verdict: "not run", ours: c, def: d, default: d ? fmt(d) : def?.fatal ? "timed out or failed" : undefined }
     if (ours?.fatal) return { ...g, asWritten: `crashed: ${ours.fatal.slice(0, 80)}` }
     if (!errs.length && c && c.routed === c.lines) {
-      const broken = intentBroken(c, d, [])
+      const broken = intentBroken(c, d, [], copperFlags(ours, bus))
       return { ...g, asWritten: broken.length ? `routed, ${broken.join(", ")}` : `routed, ${fmt(c)}`, broken, verdict: broken.length ? "intent broken" : "intent kept" }
     }
     const e = errs[0]
@@ -89,11 +101,11 @@ export function grade(bc: BoardCase, ours: any, rounds: any[], def: any): BusGra
     }
     const fc = lastRound ? copperOf(lastRound, bus) : undefined
     const fixedErrs = lastRound ? (lastRound?.lanes?.buses?.[bus]?.issues ?? []).filter((i: any) => i.severity === "error") : errs
-    const fixedOk = !!fc && fc.routed === fc.lines && !fixedErrs.length && intentBroken(fc, d, []).length === 0
+    const fixedOk = !!fc && fc.routed === fc.lines && !fixedErrs.length && intentBroken(fc, d, [], copperFlags(lastRound, bus)).length === 0
     if (mechanical) {
       g.fixed = fc
       g.loop = { rounds: rounds.length, routed: fixedOk, codes }
-      g.afterFix = fixedOk ? `routed, ${fmt(fc)}` : fc && fc.routed === fc.lines ? `routed, ${intentBroken(fc, d, fixedErrs).join(", ")}` : `still refused ${codes.at(-1) ?? ""}`
+      g.afterFix = fixedOk ? `routed, ${fmt(fc)}` : fc && fc.routed === fc.lines ? `routed, ${intentBroken(fc, d, fixedErrs, copperFlags(lastRound, bus)).join(", ")}` : `still refused ${codes.at(-1) ?? ""}`
       g.verdict = fixedOk ? "fixed by the loop" : "refused, fix fails"
     } else g.verdict = design ? "asks the user" : "refused, no fix"
     return g
