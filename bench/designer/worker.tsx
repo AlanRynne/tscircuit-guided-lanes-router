@@ -195,7 +195,7 @@ if (report) {
     issues: report.issues,
     guides: report.guides,
     failed: report.failed,
-    bundles: report.bundles.map((b: any) => ({ bundle: b.bundle, kind: b.kind, layer: b.layer, pitch: b.pitch, skew: b.skew, totalLength: b.totalLength, bends: b.bends, lanes: b.lanes?.length, grouped: b.lanes?.length ? b.lanes.reduce((a: number, l: any) => a + (l.grouped ?? 0), 0) / b.lanes.length : undefined })),
+    bundles: report.bundles.map((b: any) => ({ bundle: b.bundle, kind: b.kind, layer: b.layer, pitch: b.pitch, skew: b.skew, totalLength: b.totalLength, bends: b.bends, lanes: b.lanes?.length, grouped: b.lanes?.length ? b.lanes.reduce((a: number, l: any) => a + (l.grouped ?? 0), 0) / b.lanes.length : undefined, quality: b.quality })),
     matchGroups: (report as any).matchGroups,
   }
 }
