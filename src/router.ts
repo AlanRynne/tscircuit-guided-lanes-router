@@ -2155,8 +2155,9 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
         // A lane offset straight from the centerline: its segment s runs along the guide's stretch s, and one that
         // runs backwards (the inside of two bends closer than they take off it) is folded, however long.
         const own = !placeOf.has(ordered[li]!.conn.name) && core.length === centerline.length
-        const A = centerline[s]!
-        const B = centerline[s + 1]!
+        // Only a lane's own stretch has a guide stretch to name (a tap tree's cores have more points than it).
+        const A = own ? centerline[s]! : core[s]!
+        const B = own ? centerline[s + 1]! : core[s + 1]!
         const folded = own && dist(A, B) > EPS && dot(sub(core[s + 1]!, core[s]!), sub(B, A)) < -1e-9
         if ((L < lmin - 1e-9 || folded) && !arcChord(core[s]!, core[s + 1]!)) {
           const xy = (q: Pt) => `(${q.x.toFixed(3)}, ${q.y.toFixed(3)})`
