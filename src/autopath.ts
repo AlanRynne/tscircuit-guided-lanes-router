@@ -105,7 +105,7 @@ export interface AutoPathOptions {
    */
   avoid?: GuidedPt[][]
   /**
-   * Plan a spine for a fork (brief D-041): where no corridor holds the whole bus, the guide may run straight through
+   * Plan a spine for a fork (brief D-042): where no corridor holds the whole bus, the guide may run straight through
    * a small island (a hole, a via, a small part's pads: obstacles no lane fits between, together no wider than the
    * bus), provided the lanes have room to split round it, part on each side, and join again past it. Such
    * stretches cost extra and take no turns or via rows. src/around.ts then forks the lanes round the islands.

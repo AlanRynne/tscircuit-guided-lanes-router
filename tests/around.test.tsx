@@ -45,7 +45,7 @@ describe("around: a bus that doesn't fit its guide goes round what's in the way"
     expect(h.reduce((s, b) => s + b.around!.lines.length, 0)).toBe(16)
   })
 
-  test("path: \"auto\" with no corridor: the planner runs the guide through the screw hole and forks the lanes round it (D-041)", async () => {
+  test("path: \"auto\" with no corridor: the planner runs the guide through the screw hole and forks the lanes round it (D-042)", async () => {
     const r = await renderWithLanes(crossHoleAutoFixture.board, crossHoleAutoFixture.bundles)
     expect(r.errors.filter((e) => !/not connected/.test(e.message))).toEqual([])
     expect(r.drc).toEqual([])

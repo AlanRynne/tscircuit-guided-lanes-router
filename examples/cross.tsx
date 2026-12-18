@@ -142,7 +142,7 @@ export const crossHoleMatchFixture: Fixture = {
 /**
  * A wall of M3 holes across bus H's way, open only in a 14 mm gap with a screw hole in its middle: no corridor holds
  * the 9.8 mm bus, but 8 lanes fit either side of the screw hole. Bus H has no drawn guide (`path: "auto"`), so the
- * planner must fork it round the hole (brief D-041).
+ * planner must fork it round the hole (brief D-042).
  */
 export const WALL_GAP = 7
 const wallHoles: [number, number][] = []

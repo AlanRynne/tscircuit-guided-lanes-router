@@ -394,7 +394,7 @@ const evenGroups = (n: number, k: number) => Array.from({ length: k }, (_, g) =>
 export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, why: "fit" | "route", reason: string, spine?: GuidedLanesError["spine"]): AroundPlan[] {
   if (!aroundApplies(srj, cfg, index)) return []
   const rb = resolveBundle(srj, cfg, index)
-  // path: "auto" with no corridor for the whole bus (D-041): the planner's spine through the islands in its way is
+  // path: "auto" with no corridor for the whole bus (D-042): the planner's spine through the islands in its way is
   // the guide the lanes fork round, as round a drawn guide that doesn't fit.
   const spun = spine && cfg.autoPath ? spineGuide(cfg, spine) : undefined
   const drawn = spun ?? cfg
@@ -468,7 +468,7 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
   return plans
 }
 
-/** A planned bus's spine as its guide (D-041): the plan's path, layer and exit mode, no longer planned. */
+/** A planned bus's spine as its guide (D-042): the plan's path, layer and exit mode, no longer planned. */
 function spineGuide(cfg: BundleConfig, spine: NonNullable<GuidedLanesError["spine"]>): BundleConfig {
   const { autoPath: _a, ...rest } = cfg
   return { ...rest, path: spine.path, ...(spine.layer !== (cfg.layer ?? "top") ? { layer: spine.layer } : {}), ...(spine.inward ? { inwardExits: true } : {}) }

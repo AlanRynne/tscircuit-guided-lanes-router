@@ -237,7 +237,7 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       // No corridor for the whole bus at all: a guide through the small things in its way, for the lanes to fork
-      // round (src/around.ts, D-041). Only before any plan was routed: stage 1's refusals aren't about room.
+      // round (src/around.ts, D-042). Only before any plan was routed: stage 1's refusals aren't about room.
       if (!first && e.code === "BUNDLE_DOES_NOT_FIT" && cfg.around !== false && !cfg.layers && rb.kind === "bus" && !rb.single) {
         const spine = forkSpine(ctx, rb, variants, opts)
         if (spine) e.spine = spine
@@ -312,7 +312,7 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
 }
 
 /**
- * A fork's spine (D-041): the planner's guide when it may run through small islands in the bus's way, at the default
+ * A fork's spine (D-042): the planner's guide when it may run through small islands in the bus's way, at the default
  * lattice step only (the fine retry already ran for the plain plan). Undefined when it finds none, or runs through
  * no island (a corridor the plain plan missed is not a fork).
  */

@@ -118,7 +118,7 @@ export class GuidedLanesError extends Error {
   blockedBy?: string[]
   /**
    * path: "auto"'s BUNDLE_DOES_NOT_FIT with no corridor for the whole bus: a guide through the small islands in its
-   * way, which the lanes could fork round (src/autopath.ts AutoPathOptions.fork), for src/around.ts to try (D-041).
+   * way, which the lanes could fork round (src/autopath.ts AutoPathOptions.fork), for src/around.ts to try (D-042).
    */
   spine?: { path: import("./types").GuidedPt[]; layer: string; inward: boolean; forks: import("./autopath").ForkIsland[] }
   /** SEGMENT_TOO_SHORT where the stubs join past the path's first bend: which end, and how much longer its straight must be. */
