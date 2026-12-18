@@ -148,6 +148,8 @@ export interface FixContext {
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
+  // BUNDLE_DOES_NOT_FIT's "make room" question: a split is one more way to make room, so it goes in there (D-032).
+  let makeRoom: DesignFix | undefined
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
   // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
   // again in one run, where they negotiate for the room. First, before any change to this bus's own guide.
@@ -200,7 +202,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
           fixes.push({ kind: "mechanical", why: `move the guide's straight ${k} by ${spot.shift.toFixed(2)} mm (+ is left, looking along the guide), where the lanes fit`, guide: { ...guide, path: moved } })
       }
       if (guide.around === false) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
-      fixes.push({
+      makeRoom = {
         kind: "design",
         question: "The lanes don't fit beside this stretch. How should the bus make room?",
         options: [
@@ -209,7 +211,8 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
           { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"] as [string, string] } } : {}) },
           { label: "Move what's in the way", consequence: `move ${spot?.blockers.slice(0, 3).join(", ") || "the blocking part"} on the board` },
         ],
-      })
+      }
+      fixes.push(makeRoom)
       break
     }
     case "AMBIGUOUS_PAD_EXIT":
@@ -296,20 +299,21 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
     })
   // A split changes the bus's shape (sub-buses on their own ways, more vias, slower), so it is the designer's call
   // (D-032): a question whose first option is the guide with `around: "split"`, never a fix the loop takes alone.
-  // It follows the error's own questions, which name the exact change for that code.
-  if (splitQuestion) {
+  // Where the error already asks how to make room, sub-buses are its first option (the ladder, D-018: sub-buses
+  // before redrawing), and leaving the bus to the autorouter its last; elsewhere it is a question of its own, after
+  // the error's own questions, which name the exact change for that code.
+  const splitOption: DesignOption = {
+    label: "Split it into sub-buses",
+    consequence: 'around: "split": the router picks 2 or 3 sub-buses of neighbouring lines, each on its own way; the bus\'s shape changes, it takes more vias and the run is slower',
+    guide: { ...guide, around: "split" },
+  }
+  const autorouterOption: DesignOption = { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' }
+  if (splitQuestion && makeRoom) makeRoom.options = [splitOption, ...makeRoom.options, autorouterOption]
+  else if (splitQuestion) {
     fixes.push({
       kind: "design",
       question: "The bus can't be routed as one. Split it into sub-buses of neighbouring lines?",
-      options: [
-        {
-          label: "Split it into sub-buses",
-          consequence: 'around: "split": the router picks 2 or 3 sub-buses of neighbouring lines, each on its own way; the bus\'s shape changes, it takes more vias and the run is slower',
-          guide: { ...guide, around: "split" },
-        },
-        { label: "Keep it one bus", consequence: "draw a guide with room for the whole bus, or move what's in its way, and route again" },
-        { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' },
-      ],
+      options: [splitOption, { label: "Keep it one bus", consequence: "draw a guide with room for the whole bus, or move what's in its way, and route again" }, autorouterOption],
     })
   }
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.

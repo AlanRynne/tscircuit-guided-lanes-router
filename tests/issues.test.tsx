@@ -146,7 +146,14 @@ describe("issues: each with its fixes", () => {
     for (const code of ["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT", "AMBIGUOUS_PAD_EXIT"])
       for (const g of [guide, { ...guide, path: "auto" }])
         expect(fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any).some((f) => f.kind === "mechanical" && f.guide.around === "split"), code).toBe(false)
-    const q = fixesFor(new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "BUS", "x"), guide as any).find((f) => f.kind === "design" && /Split it into sub-buses/.test(f.question))
+    // Where the error asks how to make room, the split is that question's first option, the autorouter its last.
+    const room = fixesFor(new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "BUS", "x"), guide as any).filter((f) => f.kind === "design")
+    if (room[0]?.kind !== "design") throw new Error("no make-room question")
+    expect(room[0].question).toMatch(/make room/)
+    expect(room[0].options.map((o) => o.label)).toEqual(["Split it into sub-buses", "Draw the guide where there is room", "Narrow the bus", "Split it across two layers", "Move what's in the way", "Leave it to the autorouter"])
+    expect(room.some((f) => f.kind === "design" && /Split it into sub-buses/.test(f.question))).toBe(false)
+    // Elsewhere, a question of its own.
+    const q = fixesFor(new GuidedLanesError("OBSTACLE_COLLISION", "BUS", "x"), guide as any).find((f) => f.kind === "design" && /Split it into sub-buses/.test(f.question))
     if (q?.kind !== "design") throw new Error("no split question")
     expect(q.options.map((o) => o.label)).toEqual(["Split it into sub-buses", "Keep it one bus", "Leave it to the autorouter"])
     // A drawn guide's short segment is in the guide itself: every sub-bus would inherit it (brief D-018).
@@ -191,9 +198,9 @@ describe("issues: each with its fixes", () => {
     const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
     const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
     expect(auto.some((f) => f.kind === "mechanical")).toBe(false)
-    const q = auto.find((f) => f.kind === "design" && /sub-buses/.test(f.question))
-    if (q?.kind !== "design") throw new Error("no split question")
-    expect(q.options[0]!.guide).toEqual({ bus: "BUS", path: "auto", maxUncoupled: "15mm", around: "split" })
+    const q = auto.find((f) => f.kind === "design")
+    if (q?.kind !== "design") throw new Error("no design question")
+    expect(q.options[0]).toMatchObject({ label: "Split it into sub-buses", guide: { bus: "BUS", path: "auto", maxUncoupled: "15mm", around: "split" } })
     const drawn = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     for (const code of ["BUNDLE_DOES_NOT_FIT", "SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION"]) {
       const fixes = fixesFor(err(code), drawn as any)
