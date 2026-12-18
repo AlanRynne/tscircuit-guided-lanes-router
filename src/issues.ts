@@ -1,5 +1,5 @@
 import { dir, dist, dot, sub, type Pt } from "./geometry"
-import { ERROR_CODES, GuidedLanesError } from "./errors"
+import { ERROR_CODES, GuidedLanesError, orderWords, type LaneOrder } from "./errors"
 import { shiftStraights } from "./negotiate"
 import { applyEdit, editFor } from "./local-fix"
 import { splitMayHelp } from "./around"
@@ -266,6 +266,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       if (guide.snap === false) fixes.push({ kind: "mechanical", why: "let the router shift the guide's ends onto the pads (snap)", guide: { ...guide, snap: true } })
       break
     case "LANE_ORDER_MISMATCH":
+      if (err.laneOrder) break
       fixes.push({
         kind: "design",
         question: "The far end is wired in another order than the lanes arrive in. Rewire, or cross the lanes?",
@@ -279,6 +280,8 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
+  // Ends wired in different orders (D-033): whatever the refusal, lanes that must cross are the designer's to sort out.
+  if (err.laneOrder && err.laneOrder.crossings > 0) fixes.push(orderQuestion(err.laneOrder, guide))
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
@@ -382,4 +385,27 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
     out.push({ severity: "warning", code, bus, what: w, fixes: [] })
   }
   return out
+}
+
+/**
+ * The design question for a bus whose ends are wired in different orders (brief D-033): rewire one end so no lane
+ * crosses, flip a part when one end is (nearly) the mirror image of the other, cross the lanes in swap blocks where
+ * swaps are off, or leave the bus to the autorouter.
+ */
+function orderQuestion(o: LaneOrder, guide: BundleInput): IssueFix {
+  const [a, b] = o.parts
+  const far = b ?? "the far end"
+  const flip = a ?? "the start's part"
+  const short = (pins: string[]) => (pins.length > 6 ? `${pins.slice(0, 3).join(", ")}, …, ${pins.at(-1)}` : pins.join(", "))
+  const flipped = o.pairs - o.crossings
+  return {
+    kind: "design",
+    question: `The two ends are wired in different orders: ${orderWords(o)}. Rewire, flip a part, or leave it?`,
+    options: [
+      { label: `Rewire ${far}`.slice(0, 40), consequence: `wire ${far}'s pins ${short(o.end)} (left to right as the lanes arrive) to ${short(o.wireEnd)}: no lane crosses, no vias` },
+      ...(flipped * 4 <= o.crossings ? [{ label: `Flip ${flip} to the other side`.slice(0, 40), consequence: `mounting ${flip} on the other side mirrors its pins: ${flipped ? `${flipped} pair(s)` : "no lanes"} cross instead of ${o.crossings}` }] : []),
+      ...(guide.swaps === "off" ? [{ label: "Swap lanes on the way", consequence: "the lanes cross under on another layer in swap blocks (vias on every crossing lane)", guide: { ...guide, swaps: "auto" as const } }] : []),
+      { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' },
+    ],
+  }
 }

@@ -1,5 +1,5 @@
 import { stage } from "./perf"
-import { GuidedLanesError } from "./errors"
+import { GuidedLanesError, orderWords } from "./errors"
 import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
 import { parseLength } from "./units"
@@ -10,7 +10,7 @@ import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, BundleQuality, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
-import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, planDirectPath } from "./autopath"
+import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, laneOrderCrossings, planDirectPath } from "./autopath"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -160,6 +160,16 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
     throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
   const t0 = performance.now()
   const variants = endVariants(ctx.srj, rb)
+  // Ends wired in different orders (D-033): lanes must cross, which only lane swaps do on the way. Where they can't
+  // (swaps off, guard lanes, one layer), no plan routes: say so now, as the designer's question, not after the search.
+  const order = laneOrderCrossings(ctx.srj, rb, variants)
+  const swappable = cfg.swaps !== "off" && rb.kind === "bus" && !rb.guards && rb.rules.layerCount >= 2
+  if (order && order.crossings > 0 && !swappable) {
+    const why = cfg.swaps === "off" ? "lane swaps are off" : rb.rules.layerCount < 2 ? "a one-layer board has no layer to cross under on" : "lane swaps don't take guard lanes yet"
+    const e = new GuidedLanesError("LANE_ORDER_MISMATCH", rb.label, `the two ends are wired in different orders: ${orderWords(order)}, and ${why}`)
+    e.laneOrder = order
+    throw e
+  }
   const banned = new Set<string>()
   const cache: PlanCache = new Map()
   const tries: string[] = []
@@ -290,6 +300,8 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       mode = !planned.inward
     }
   }
+  // Whatever stopped it, lanes that must cross are part of the story: the refusal carries the order (D-033).
+  if (first instanceof GuidedLanesError && order && order.crossings > 0) first.laneOrder ??= order
   throw first
 }
 

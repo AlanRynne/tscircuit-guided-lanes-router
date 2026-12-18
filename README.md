@@ -61,7 +61,7 @@ const { order, wiring } = await suggestPinOrder(board, "KEYS")   // board: your 
 
 Wire each pin to its connection (`order` is the same names, pin by pin) and route. It renders the board once with tscircuit (`@tscircuit/core` is loaded only then) and plans the bundle with `pins: "free"`.
 
-If the pins are fixed and the order doesn't fit, lanes swap on the other layer ([Lane swaps](#lane-swaps)), so any wiring routes; the suggested wiring needs no swaps and no vias. With `swaps: "off"` you get `LANE_ORDER_MISMATCH` with the wiring that would fit instead: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
+If the pins are fixed and the order doesn't fit, lanes swap on the other layer ([Lane swaps](#lane-swaps)), so any wiring routes; the suggested wiring needs no swaps and no vias. With `path: "auto"` the router counts the lanes that must cross before it plans: where swaps can't run it refuses at once, and any refusal of such a bus asks whether to rewire the far end (with the wiring that crosses nothing), flip a part that is a mirror image, or leave the bus to the autorouter (brief D-033). With `swaps: "off"` on a drawn guide you get `LANE_ORDER_MISMATCH` with the wiring that would fit instead: `...; to keep the start's order, wire the far end as pin1: L_SW4, pin2: L_SW3, ...`. tscircuit hands the router trace ids only (`source_trace_7`); pass the circuit to get your trace names in errors:
 
 ```tsx
 const circuit = new RootCircuit()

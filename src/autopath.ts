@@ -1,8 +1,8 @@
 import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, pointSegDist, segSegDist, segShapeDist, sub } from "./geometry"
-import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
+import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf, pinLabel } from "./bundle"
 import { type Crowd, padCrowd, padExitDirection } from "./router"
 import { cornerLeads, leadEnd } from "./corner"
-import { GuidedLanesError } from "./errors"
+import { GuidedLanesError, type LaneOrder } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
 import { copperLayers, placeViaRow } from "./viarow"
@@ -1044,4 +1044,54 @@ class MinHeap {
     }
     return top
   }
+}
+
+/**
+ * How far a bus's lane order is from routable without crossings (brief D-033), over every pair of ways to leave its
+ * ends. Along any strip of lanes (bends, dives and via rows included) the lane on the left of the way they travel
+ * stays on the left, so the lanes must leave one end left to right (looking along its exit) in the order they reach
+ * the other (looking along the way they arrive): every pair the other way round must cross. Undefined when the ends
+ * have no exit pair to compare.
+ */
+export function laneOrderCrossings(srj: SimpleRouteJsonInput, rb: ResolvedBundle, variants: [EndVariant[], EndVariant[]]): LaneOrder | undefined {
+  const N = rb.connections.length
+  const orderOf = (g: EndGroup, dirAlong: Pt) => {
+    const left = perpLeft(dirAlong)
+    return rb.connections.map((_, k) => k).sort((i, j) => dot(sub(g.pads[j]!.pos, g.c), left) - dot(sub(g.pads[i]!.pos, g.c), left))
+  }
+  let best: { inv: number; a: EndGroup; b: EndGroup; oa: number[]; ob: number[] } | undefined
+  const seen = new Set<string>()
+  for (const a of variants[0])
+    for (const b of variants[1]) {
+      if (a.inward !== b.inward || a.group.pads.length !== N || b.group.pads.length !== N) continue
+      const key = `${octant(a.group.n)}|${octant(b.group.n)}|${a.inward}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const oa = orderOf(a.group, a.group.n)
+      const ob = orderOf(b.group, mul(b.group.n, -1))
+      const inv = inversions(oa, ob)
+      if (!best || inv < best.inv) best = { inv, a: a.group, b: b.group, oa, ob }
+    }
+  if (!best) return undefined
+  const { a, b, oa, ob } = best
+  const partOf = (g: EndGroup) => {
+    const names = new Set(g.pads.map((p) => pinLabel(srj, p).split(".")[0]!))
+    return names.size === 1 ? [...names][0]! : undefined
+  }
+  return {
+    crossings: best.inv,
+    pairs: (N * (N - 1)) / 2,
+    parts: [partOf(a), partOf(b)],
+    start: oa.map((k) => pinLabel(srj, a.pads[k]!)),
+    end: ob.map((k) => pinLabel(srj, b.pads[k]!)),
+    wireEnd: ob.map((_, i) => pinLabel(srj, a.pads[oa[i]!]!)),
+  }
+}
+
+/** Pairs of items in `a` that `b` holds the other way round. */
+function inversions(a: number[], b: number[]): number {
+  const rank = new Map(b.map((k, i) => [k, i]))
+  let n = 0
+  for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) if (rank.get(a[i]!)! > rank.get(a[j]!)!) n++
+  return n
 }
