@@ -54,40 +54,57 @@ function render(prefix: string, bundles: any[]): Promise<any> {
 
 const locked: Record<string, any> = {} // bus -> the guide it returned when it routed
 const saved: Record<string, any> = {} // bus -> its lanes-file entry (guide, key, routes)
+// --seed <file>: start from buses locked in an earlier pass (a saved-routes file: bus -> lanes-file entry).
+// --designer <file>: the designer's answers, bus -> the guide to route it with instead of path "auto".
+if (opt("--seed")) for (const [b, e] of Object.entries(JSON.parse(readFileSync(opt("--seed")!, "utf8")) as Record<string, any>)) (saved[b] = e), (locked[b] = e.guide)
+const designer: Record<string, any> = opt("--designer") ? JSON.parse(readFileSync(opt("--designer")!, "utf8")) : {}
 const steps: any[] = []
-const save = () => writeFileSync(join(dir, "sequence.json"), JSON.stringify({ case: c.id, order, steps }, null, 1))
+const stepFile = opt("--steps") ?? "sequence.json"
+const save = () => writeFileSync(join(dir, stepFile), JSON.stringify({ case: c.id, order, steps }, null, 1))
 
-for (const [k, bus] of order.entries()) {
-  let cfg: any = { bus, path: "auto", maxUncoupled: "15mm" }
-  const tried = new Set<string>([JSON.stringify(cfg)])
-  for (let r = 0; r < MAX; r++) {
-    const bundles = [...Object.values(locked), cfg]
-    const prefix = join(dir, `${String(k + 1).padStart(2, "0")}-${bus}-r${r}`)
+// An --order entry may be a group "A+B+C": those buses route together in one run (they negotiate space), each
+// with its own fixes, and each locks as soon as it routes.
+for (const [k, item] of order.entries()) {
+  const group = item.split("+")
+  for (const b of group) if (locked[b]) (delete locked[b], delete saved[b]) // a group entry re-routes a locked bus
+  const cfgs: Record<string, any> = Object.fromEntries(group.map((b) => [b, designer[b] ?? { bus: b, path: "auto", maxUncoupled: "15mm" }]))
+  const tried: Record<string, Set<string>> = Object.fromEntries(group.map((b) => [b, new Set([JSON.stringify(cfgs[b])])]))
+  let open = [...group]
+  for (let r = 0; r < MAX && open.length; r++) {
+    const lockedBefore = Object.keys(locked)
+    const bundles = [...Object.values(locked), ...open.map((b) => cfgs[b])]
+    const prefix = join(dir, `${opt("--tag") ?? ""}${String(k + 1).padStart(2, "0")}-${group.join("+")}-r${r}`)
     const t0 = Date.now()
     const out = await render(prefix, bundles)
-    const entry = out.lanes?.buses?.[bus]
-    const issues = (entry?.issues ?? []) as any[]
-    const broken = Object.keys(locked).filter((b) => out.lanes?.buses?.[b]?.status !== "routed")
-    const step: any = { k, bus, r, file: prefix.split("/").pop(), config: cfg, ms: Date.now() - t0, status: entry?.status ?? "fatal", stats: out.buses?.[bus], broken, issues, fatal: out.fatal }
-    steps.push(step)
+    const ms = Date.now() - t0
+    const broken = lockedBefore.filter((b) => out.lanes?.buses?.[b]?.status !== "routed")
+    const next: string[] = []
+    for (const bus of open) {
+      const entry = out.lanes?.buses?.[bus]
+      const issues = (entry?.issues ?? []) as any[]
+      const step: any = { k, bus, group: group.length > 1 ? group : undefined, r, file: prefix.split("/").pop(), config: cfgs[bus], ms, status: entry?.status ?? "fatal", stats: out.buses?.[bus], broken, issues, fatal: out.fatal }
+      steps.push(step)
+      console.log(`${k + 1}. ${bus} run ${r}: ${step.status}${broken.length ? ` (broke ${broken.join(",")})` : ""} ${Math.round(ms / 1000)} s`)
+      if (entry?.status === "routed" && !broken.length) {
+        locked[bus] = entry.guide
+        saved[bus] = entry
+        step.outcome = "locked"
+        continue
+      }
+      // The next mechanical fix this bus offers that hasn't been tried (errors first, as the fix loop does).
+      const fixes = issues.filter((i) => i.severity === "error").flatMap((i) => (i.fixes ?? []).filter((f: any) => f.kind === "mechanical"))
+      const g = fixes.map((f: any) => f.guide).find((g: any) => g && !tried[bus]!.has(JSON.stringify(g)))
+      if (!g) {
+        step.outcome = broken.length ? "breaks locked buses" : fixes.length ? "fixes exhausted" : "needs the designer"
+        continue
+      }
+      tried[bus]!.add(JSON.stringify(g))
+      cfgs[bus] = g
+      next.push(bus)
+      if (r === MAX - 1) step.outcome = "out of runs"
+    }
+    open = next
     save()
-    console.log(`${k + 1}. ${bus} run ${r}: ${step.status}${broken.length ? ` (broke ${broken.join(",")})` : ""} ${Math.round(step.ms / 1000)} s`)
-    if (entry?.status === "routed" && !broken.length) {
-      locked[bus] = entry.guide
-      saved[bus] = entry
-      step.outcome = "locked"
-      break
-    }
-    // The next mechanical fix this bus offers that hasn't been tried (errors first, as the fix loop does).
-    const fixes = issues.filter((i) => i.severity === "error").flatMap((i) => (i.fixes ?? []).filter((f: any) => f.kind === "mechanical"))
-    const next = fixes.map((f: any) => f.guide).find((g: any) => g && !tried.has(JSON.stringify(g)))
-    if (!next) {
-      step.outcome = broken.length ? "breaks locked buses" : fixes.length ? "fixes exhausted" : "needs the designer"
-      break
-    }
-    tried.add(JSON.stringify(next))
-    cfg = next
-    if (r === MAX - 1) step.outcome = "out of runs"
   }
   save()
 }
