@@ -59,9 +59,13 @@ Why: both scope reviews; paused until the agent contract landed.
 Relaxing smooths the guide after stage 1. To take a returned guide exactly, set `relax: false`.
 Code: src/pipeline.ts.
 
-### D-015 · 2026-12-17 · Benchmark by intent · agreed
-A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a nightly regression, not the goal. To add: a designer-shaped staged set, a fix-loop count, a hand-off test.
-Code: scripts/bench.ts.
+### D-015 · 2026-12-17 · Benchmark by intent · in force
+A bus counts as a success when it routes cleaner than the default, or is refused with a working fix. Pass rate against the default autorouter on the 1,168-bus set is a regression check, not the goal. The designer benchmark (D-016) is the measure.
+Code: bench/designer/run.ts, scripts/bench.ts.
+
+### D-016 · 2026-12-17 · The designer benchmark: what it holds and grades · in force
+About 30 buses a designer would bundle, staged as a designer would: real boards first (tscircuit's srj12 and srj13 datasets, MIT, rendered through tscircuit itself with our phase and the board's own rules), then our own boards for what the datasets lack (a `<fanout>` stage, matched groups, pairs). Each bus has a guide as written: hand-drawn, or suggested by `path: "auto"` (a planner at design time, D-012). Three grades: **intent kept** (every line routed, DRC 0, no lanes crossing, at least 80% of the copper parallel, no more vias than the default router on the same bus); **refusal quality** (a code and a fix; the agent's fix loop, first mechanical fix per bus for at most 2 rounds, gets it routed with intent kept; a refusal with only design questions counts as asking the user); **hand-off** (the default router on the rest of the board after our phase, against the default on the whole board). Seeded mistakes (a shifted guide, a tiny jog, a straight line through parts) test the loop on buses that route. Results always come with side-by-side pictures, guides drawn.
+Why: Alan approved the plan 17 Dec ([plan doc](https://claude.ai/artifact/FjQXt1qyifpGrVMhyAnYfr)). The hand-off board and the fix-loop length are narrowed by D-038. Code: bench/designer/cases.ts, bench/designer/grade.ts.
 
 ### D-017 · 2026-12-17 · A tap tree's trunk band may slide off its drawn line · in force
 Lanes centred on the trunk guide are refused where keys a millimetre or so beside the trunk sit inside the band. Instead the router slides the trunk sideways, as little as clears those pads (or as lines up a key's own lane with its pad, which then joins end-on, straight out of the pad), and brings it back onto the drawn line by one 45° jog before its end. It only acts on such refusals, so a bus that routes on its drawn trunk never moves. It is reported (`slid`, info issue `SLID`) and the returned guide is the slid one (D-003). `slide: false` refuses instead.
@@ -163,6 +167,11 @@ Code: src/issues.ts (fixesFor).
 `quality` (D-021) also grades the copper each line ended up with, since a split or swap fallback can route a clean guide into copper that weaves between layers or doubles back. Three terms: `hops`, the most layer changes on one line within any 15 mm of its copper (good ≤ 2, gate > 3); `hairpins`, lines whose copper turns 180° or more one way within 10 mm, with straight legs of at least 2 mm into and out of the turn (any is grade C; a tuning meander's loop and a short hook onto a pad don't count); and `viasPerLine`, reported only (`vias` already grades the worst line). `quality.lines` names up to 5 offending lines by pin, each with its vias, hops, hairpins and where to look (`at`). A bus routed in parts takes its worst part's grade in the lanes file (it took its first part's). The benchmark's gate 5 also fails a bundle that gains a hairpin line, a run of more than 2 layer changes in 15 mm beyond what it had, or half a via per line against the baseline. Since `path: "auto"` keeps the better graded of its plans (D-023, D-025), the copper terms also steer that pick.
 Why: the PCB-designer review of the srj13-20 bus-by-bus run (18 Dec). J1_U1 routed in two parts with 46 vias on 15 lines, lines changing layer 4 times in 7 mm and 7 lines hooking back at the QFP, yet the lanes file showed its first part's grade (score 87) and the designer benchmark counted it as intent kept. Now it reads C, score 33, with the lines named. On the 124 quick fixtures the copper is unchanged; four keyboard tap trees with a sketched trunk (DIRECT-TREE, DIRECT-TREE-SWAP, DIRECT-SKETCH, MATRIX-SKETCH) drop from B to C, where a column's top line runs 4.5 mm past its pad to the branch and back.
 Code: src/quality.ts (hopsIn, hairpinsIn, lineCopper), src/lanes-file.ts, scripts/site/bench.ts (qualityRegressions).
+
+### D-038 · 2026-12-18 · Designer benchmark: hand-off on a bus's neighbourhood; fix loop to 8 runs · in force
+The hand-off grade runs on each bus's neighbourhood: that bus staged for our phase, plus every other trace on its two parts for the default router (54-139 traces on srj13), and on small whole boards (MIXED-4L). The whole board stays available (`--whole`). The fix loop takes the first mechanical fix for up to 8 runs (`--rounds`), not 2.
+Why: a whole srj13 board took the default router 235 min and still failed (srj13-04: 373/451 routed, 5,016 DRC), so the comparison was noise; Alan chose "shrink to small boards" (18 Dec). Router-built local fixes (D-019) can take several runs.
+Code: bench/designer/run.ts, bench/designer/srj13.tsx.
 
 ## Retired
 

@@ -19,7 +19,7 @@ describe("project brief stays in sync with the code", () => {
   test("every file path the brief names exists", () => {
     const missing: string[] = []
     for (const f of files)
-      for (const m of read(f).matchAll(/\b((?:src|tests|schema|scripts|examples|docs)\/[\w./-]+\.(?:ts|tsx|json|md))\b/g))
+      for (const m of read(f).matchAll(/\b((?:src|tests|schema|scripts|examples|docs|bench)\/[\w./-]+\.(?:ts|tsx|json|md))\b/g))
         if (!existsSync(m[1]!)) missing.push(`${f}: ${m[1]}`)
     expect(missing).toEqual([])
   })

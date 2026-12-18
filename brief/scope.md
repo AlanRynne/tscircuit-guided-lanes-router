@@ -24,5 +24,5 @@ Guided lanes is **not a general router**. It supplements tscircuit: it cleanly r
 | Escaping dense parts (BGAs, 4-sided QFNs) | A breakout problem, not a lanes problem (D-010, D-013) | `<breakout>` before our phase: dogbone, tscircuit's fanout, or our own fanout algorithm through its `algorithmFn` |
 | Replacing user-controllable tscircuit features with black boxes | Users must stay in control of their board (D-001) | Extend tscircuit patterns: `<bus>`, `<differentialpair>`, `<breakout>`, saved paths |
 | Choosing where a bus goes when the user hasn't said | The guide is the user's intent | Planners suggest guides at design time; the user (or agent) keeps them in the source |
-| Winning a general-router benchmark | We are judged by intent: routed cleaner, or refused with a working fix (D-015) | The 1,168-bus run stays a nightly regression, not the goal |
+| Winning a general-router benchmark | We are judged by intent: routed cleaner, or refused with a working fix (D-015) | The designer benchmark (bench/designer/run.ts, D-016); the 1,168-bus run stays a regression check, not the goal |
 | tscircuit's own `autorouter="bus-lanes"` as a competitor | It is what this project replaces | — |

@@ -29,6 +29,7 @@
     "pin-order": "bun tools/pin-order.tsx",
     "site": "bun scripts/build-site.tsx",
     "bench": "bun scripts/bench.ts",
+    "bench:designer": "bun bench/designer/fetch.ts && bun --no-install bench/designer/run.ts",
     "perf": "bun scripts/perf/perf.ts",
     "schema": "ts-json-schema-generator -p src/lanes-file.ts -t LanesFile --no-type-check -o schema/lanes-file.schema.json",
     "check": "bun src/cli.ts check"

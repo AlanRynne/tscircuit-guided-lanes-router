@@ -1,0 +1,242 @@
+{
+ "srj12-006": [
+  {
+   "bus": "BUS",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-007": [
+  {
+   "bus": "BUS",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-008": [
+  {
+   "bus": "BUS",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-009": [
+  {
+   "bus": "BUS",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-010": [
+  {
+   "bus": "BUS",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj13-04": [
+  {
+   "bus": "J12_U3",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J7_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J11_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J9_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J4_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj13-20": [
+  {
+   "bus": "J8_U1",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J9_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J5_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J7_U1",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J4_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj13-24": [
+  {
+   "bus": "J1_U1",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J9_U2",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J13_U3",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J12_U3",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  },
+  {
+   "bus": "J3_U1",
+   "path": "auto",
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-007-hand": [
+  {
+   "bus": "BUS",
+   "path": [
+    {
+     "x": 6.5,
+     "y": 1.2
+    },
+    {
+     "x": 2.7,
+     "y": 1.2,
+     "layer": "bottom"
+    },
+    {
+     "x": -12.5,
+     "y": 1.2
+    }
+   ],
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-008-hand": [
+  {
+   "bus": "BUS",
+   "path": [
+    {
+     "x": 6.5,
+     "y": -10
+    },
+    {
+     "x": 3.5,
+     "y": -10,
+     "layer": "bottom"
+    },
+    {
+     "x": 1.5,
+     "y": -10
+    },
+    {
+     "x": -1.5,
+     "y": -7
+    },
+    {
+     "x": -1.5,
+     "y": 4.2
+    },
+    {
+     "x": -4.5,
+     "y": 7.2
+    },
+    {
+     "x": -13.5,
+     "y": 7.2
+    }
+   ],
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-009-hand": [
+  {
+   "bus": "BUS",
+   "path": [
+    {
+     "x": 6.5,
+     "y": 0
+    },
+    {
+     "x": 3.2,
+     "y": 0,
+     "layer": "bottom"
+    },
+    {
+     "x": 0.5,
+     "y": 0
+    },
+    {
+     "x": -3.9,
+     "y": -4.4
+    },
+    {
+     "x": -3.9,
+     "y": -16
+    }
+   ],
+   "maxUncoupled": "15mm"
+  }
+ ],
+ "srj12-010-hand": [
+  {
+   "bus": "BUS",
+   "path": [
+    {
+     "x": 7.5,
+     "y": 12
+    },
+    {
+     "x": 5.5,
+     "y": 12,
+     "layer": "bottom"
+    },
+    {
+     "x": 2.5,
+     "y": 12
+    },
+    {
+     "x": -0.5,
+     "y": 9
+    },
+    {
+     "x": -0.5,
+     "y": -0.4
+    },
+    {
+     "x": -3.5,
+     "y": -3.4
+    },
+    {
+     "x": -13.5,
+     "y": -3.4
+    }
+   ],
+   "maxUncoupled": "15mm"
+  }
+ ]
+}
