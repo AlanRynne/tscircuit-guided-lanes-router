@@ -2415,11 +2415,14 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
 
   // Uncoupled lengths.
   const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
-  uncoupled.forEach((u, i) => {
+  // The refusal names the longest stub, so the limit it would take (`needUncoupled`) covers every lane.
+  const longest = uncoupled.reduce((m, u, i) => (Math.max(u.s, u.e) > Math.max(uncoupled[m]!.s, uncoupled[m]!.e) ? i : m), 0)
+  if (uncoupled.length) {
+    const u = uncoupled[longest]!
     const worst = Math.max(u.s, u.e)
     if (worst > rb.maxUncoupled + 1e-9)
-      fail("UNCOUPLED_TOO_LONG", rb, `the ${u.s >= u.e ? "start" : "end"} stub runs ${worst.toFixed(2)} mm outside the bundle, over the ${rb.maxUncoupled} mm limit`, `lane ${built[i]!.name}`)
-  })
+      fail("UNCOUPLED_TOO_LONG", rb, `the ${u.s >= u.e ? "start" : "end"} stub runs ${worst.toFixed(2)} mm outside the bundle, over the ${rb.maxUncoupled} mm limit`, `lane ${built[longest]!.name}`, { needUncoupled: worst })
+  }
 
   // Lengths and skew, measured at the centerline's vertices.
   const cum = built.map((x) => {
