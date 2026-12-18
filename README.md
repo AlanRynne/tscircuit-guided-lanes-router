@@ -201,6 +201,8 @@ Every routed bundle is graded on how a designer would judge the guide it was rou
 | `dip` | longest stretch a line runs on another layer before coming back (mm). Under a chip is fine, but the grade falls the longer the dip | ≤ 5 | > 50 |
 | `margin` | the fit check's least spare room (`fit.slack`), when it ran | reported | |
 
+**Trees.** A tap tree is graded per line: `detour` is the median line's copper over the 45° distance between its pads, and `detourWorst` the worst line's. `bends` and `shortStraight` count the trunk and branches, and `escape` is taken at the trunk's end only (the other end is many taps).
+
 `grade` is A when every term is good, C when one is past its bound (listed in `flags`), else B. `score` (0 to 100) ranks bundles within a grade: each term's distance from good to its bound, weighted (detour 3, escape 2, courtesy 2, dip 1.5, bends 1, vias 1). `likeness(a, b)` gives the distance between a planned guide and a hand-drawn one (discrete Fréchet, mm), for benchmarks.
 
 ## Saved routes and stable output
@@ -738,6 +740,7 @@ With `tree: "auto"` the drawn `path` and `branches` are only guides. The bundle 
 - Pads whose stub reaches the trunk within `maxUncoupled` tap it directly. The rest are grouped per straight and side by where they sit along it (a column: pads within 2.5 mm, or four pitches, of each other along the straight). A column's branch runs from just past its farthest pad to the trunk, on the side and at the offset nearest the column where its block of lanes clears everything and every pad keeps room for its exit and jog. A group spread along the trunk (a row) gets an L: a run beside the row, then a stem to the trunk.
 - If the drawn straight guide's band runs into pads, the trunk moves: first a trunk that stays parallel to the guide but steps sideways with 45° jogs in the gaps between columns (it runs straight past every column, so branches join it square), as near the drawn line as it can; then the nearest clear parallel line on each side, stepping back onto the drawn end past the pads. Drawn branches keep the drawn trunk.
 - Each candidate goes to the guides planner below, with stage 1 as the check, and the first that routes is the tree. With fixed pins it must also deliver the pins' order. Otherwise (and with `vias: "auto"`, `layers` or `mergeNets`, which it doesn't plan) the grid search runs as before; `report.tree.attempts` says which (`planner: "comb"`).
+- With free pins, a comb whose trunk had to leave the drawn line is checked against the grid search: both trees go through stage 1 and the one with the better routed grade (`quality.score`, see Guide quality) is kept, the comb on a tie. A tree stage 1 refuses loses to one it routes.
 
 On `STAGGER-AUTO` (one half of a column-staggered split keyboard) the comb's trunk follows the stagger between the first two rows and each column gets one branch up: 7 straight branches instead of the grid search's 12 bent ones, planned in under a second instead of 10 s, for 9% more copper (1494 mm against 1375). On `DIRECT-AUTO` it gives one branch down each column and a short one up to each top-row key, for 1680 mm against 1666.
 
@@ -745,7 +748,7 @@ On `STAGGER-AUTO` (one half of a column-staggered split keyboard) the comb's tru
 
 - It searches a grid of horizontal and vertical lines through every pad, every guide vertex and the bundle's end (`gridStep`, 0.5 mm). With `runs: "45"` it also steps diagonally, where a grid node lies exactly on the 45° line (see below).
 - A line leaves its pad square, then either lands on the tree there or starts a new run that meets the tree square, away from its bends. From there it follows the tree to the end.
-- A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm).
+- A run carrying n lines costs length × n^(1 − `merge`): sharing is cheaper than running apart, so lines merge early and stay grouped. `merge: 0` is plain shortest paths; the default is 0.5. A run along a guide costs `guideWeight` (0.5) as much; each bend costs `bendCost` (2 mm). A run through another part's pad zone costs 0.5 more per mm, and over a part's body 1 more (the courtesy areas `quality` grades, at half the direct planner's rates).
 - A run's width grows with the lines it carries and must clear every obstacle (holes at the hole clearance). A new run may cross the band beside the tree only heading straight for it, and never crosses another line's exit.
 - Lines are routed farthest first, then ripped up and rerouted until nothing changes (`rounds`, 4). With `thorough` (the default) the tree is also built nearest first, nearest a guide first and, with free pins, from two seeded shuffles; the cheapest wins, so the result doesn't depend on luck and is the same every run. With fixed pins, nearest a guide goes first (it wins most often), and a later starting order gives up as soon as its tree costs more than 1.1 times the plan already found, while its lines go in or once it is built: fitting a tree to the pins only adds cost. Rip-up rounds can take back more than that tenth, so on some board this may keep a dearer plan than a full run would, never fail one; on the 111 example boards every plan is the same as before, and `STAGGER-AUTO` plans in about 8 s instead of 17. Stage 1 may refuse a fixed-pin tree up to twice per line before the planner gives that tree up. `branchRounds` adds branch rip-up: every line through one branch (and the branches on it) is taken out and rerouted together, farthest first, and kept only if the tree gets cheaper; that moves a shared climb as a whole. A line whose merge or tap ends up on a bend, or too near one, is rerouted. No run passes through the fan between the bundle's end and its pads.
 - Before a line is accepted, the planner works out the lane order the tree would give, with the same ordering code as stage 1 (`src/order.ts`). From that order it checks the line's exit and stub at its exact lane offset (`maxUncoupled` included), and that the lines it pushes aside still fit.
@@ -875,7 +878,7 @@ A fine-pitch part (a QFN, a BGA, a 0.5 mm connector) is escaped by tscircuit's o
           { kind: "design", question: "The lanes don't fit beside this stretch. How should the bus make room?", options: [ … ] }] }
 ```
 
-A **mechanical** fix is the bus's whole replacement guide: swap it in for the bus's entry and route again. A **design** fix is a question with options, for the user to decide. Some options carry a guide. Fixes aren't tried before they're offered: the next run checks them. A bus that went round something gets a warning whose mechanical fix is the guide it was routed on, so accepting it writes the way round into the source. `AMBIGUOUS_PAD_EXIT` asks about pin assignment first (pins on one side, in lane order), then a `<breakout>` before this phase, then `entry: "fanout"`.
+A **mechanical** fix is the bus's whole replacement guide: swap it in for the bus's entry and route again. A **design** fix is a question with options, for the user to decide. Some options carry a guide. Fixes aren't tried before they're offered: the next run checks them. A bus that went round something gets a warning whose mechanical fix is the guide it was routed on, so accepting it writes the way round into the source. `AMBIGUOUS_PAD_EXIT` asks about pin assignment first (pins on one side, in lane order), then a `<breakout>` before this phase, then `entry: "fanout"`. `UNCOUPLED_TOO_LONG` asks whether to allow longer stubs: its first option's guide sets `maxUncoupled` to the longest stub's length, rounded up to 0.5 mm (a header whose bus pins sit in two rows, `autoPathRowsBoard` in examples/auto-path.tsx, routes straight with 7 mm stubs). It is a question, not a mechanical fix: how far lanes may run apart is the designer's signal-integrity call.
 
 **In circuit JSON.** Only an error's message reaches circuit JSON, so every message ends with a short tag naming its issue: `[guided-lanes:v1 H-1 BUNDLE_DOES_NOT_FIT]`. When the phase routes with some bundles left out, it completes, so tscircuit records only the missing traces. With `circuit` in the config, each left-out bundle's error is also written as a `pcb_autorouting_error` with its tag. Warnings and notes stay in the report, because tscircuit has no way for a routing phase to return them (an upstream ask).
 
@@ -884,6 +887,7 @@ A **mechanical** fix is the bus's whole replacement guide: swap it in for the bu
 ```sh
 bunx guided-lanes check board.tsx            # writes board.lanes.json beside it
 bunx guided-lanes check board.tsx --json     # also prints the file
+bunx guided-lanes check board.tsx --candidates 0   # no runners-up (one route per bus)
 ```
 
 `check` renders the board (its default export: a component or an element) and writes one file with everything an agent needs after a run, one entry per bus, pair or trace:
@@ -898,6 +902,8 @@ bunx guided-lanes check board.tsx --json     # also prints the file
 
 - `status`: `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it).
 - `guide`: the guide it was routed on (`report.guides`), or its entry as written when it failed. `guidesOf(file)` gives them back as a phase's `bundles`.
+- `quality` (routed buses): the guide's grade (see [Guide quality](#guide-quality-reportbundlesiquality)).
+- `candidates` (`path: "auto"` buses): up to 2 runners-up, other guides the planner found that also route, each `{ guide, quality }`, best grade first. The router keeps its own pick in `guide`; to route on a runner-up instead, put its `guide` there. `check` prints each one's grade and says when it grades higher than the guide. They cost a route each, so only `check` asks for them; a phase can too with `candidates: n` (they come back in `report.bundles[i].candidates`).
 - `issues`: as in the report, each with its fixes. Issues about the phase as a whole (connections in no bundle) are under `phase`.
 - `key`, `routes` (routed buses): its saved routes and the key they replay under (see [Saved routes](#saved-routes-and-stable-output)). Pass the file's `buses` back as the phase's `saved`.
 

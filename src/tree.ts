@@ -122,6 +122,11 @@ export interface TreeProblem {
   validate?: (plan: { path: Pt[]; branches: Pt[][]; tapPoints: Record<string, Pt>; vias: Record<string, Pt> }) => string | undefined
   merge: number
   guideWeight: number
+  /**
+   * Courtesy areas (src/quality.ts `courtesyAreas`): a run through one pays `cost` more per mm of run, on the
+   * layers in `layers` (a bit per layer index; one-layer grids are index 0). Other parts' pad zones and bodies.
+   */
+  courtesy?: { box: { minX: number; maxX: number; minY: number; maxY: number }; layers: number; cost: number; inside: (q: Pt) => boolean }[]
   /** Place lines nearest the end first instead of farthest first (the same as `seed: "nearest"`). */
   nearestFirst?: boolean
   /**
@@ -421,7 +426,7 @@ function planTreeOnce(P: TreeProblem): TreePlan {
  */
 const gridCache = new WeakMap<TreeStart[], { P: TreeProblem; grid: ReturnType<typeof buildGrid> }[]>()
 const sameBoard = (a: TreeProblem, b: TreeProblem) =>
-  (["starts", "end", "endDir", "tail", "obstacles", "copper", "guides", "width", "pitch", "clearance", "maxLeg", "exitBase", "bounds", "endZone", "step", "diagonal", "guideWeight", "layers"] as const).every((k) => a[k] === b[k])
+  (["starts", "end", "endDir", "tail", "obstacles", "copper", "guides", "width", "pitch", "clearance", "maxLeg", "exitBase", "bounds", "endZone", "step", "diagonal", "guideWeight", "layers", "courtesy"] as const).every((k) => a[k] === b[k])
 function gridFor(P: TreeProblem) {
   // Kept per variant: a seed that falls back to square runs mustn't evict the 45° grid (and with it the
   // searches remembered on it) the next seed starts with.
@@ -631,6 +636,8 @@ function buildGrid(P: TreeProblem) {
 
   // Guide discount, per node and direction (both ways along an edge).
   const guideFac = new Float32Array(n * 8).fill(1)
+  /** The highest courtesy cost already added to an edge (areas overlap: the dearest counts, once). */
+  const courtesyPaid: Record<number, number> = {}
   // A guide segment discounts runs on its own layer only (the base layer when it names none).
   const guideSegs = P.guides.flatMap((g, gi) => g.slice(0, -1).map((a, i) => [a, g[i + 1]!, LY?.guideLayers[gi]?.[i] ?? base] as const))
   for (let id = 0; id < n; id++)
@@ -654,6 +661,32 @@ function buildGrid(P: TreeProblem) {
         guideFac[j * 8 + opposite(d)] = P.guideWeight
       }
     }
+  // Courtesy: runs through other parts' pad zones and bodies pay extra per mm (the cost the grade counts).
+  for (const A of P.courtesy ?? []) {
+    const ix0 = Math.max(0, lowerBound(xs, A.box.minX) - 1)
+    const iy0 = Math.max(0, lowerBound(ys, A.box.minY) - 1)
+    for (let l = 0; l < NL; l++) {
+      if (!((A.layers >> l) & 1)) continue
+      for (let iy = iy0; iy < ny && ys[iy]! <= A.box.maxY; iy++)
+        for (let ix = ix0; ix < nx && xs[ix]! <= A.box.maxX; ix++) {
+          const id = at(ix, iy, l)
+          for (const d of diag ? [0, 1, 4, 5] : [0, 1]) {
+            const j = nb(id, d)
+            if (j < 0) continue
+            const a = pos(id)
+            const b = pos(j)
+            if (!A.inside({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) continue
+            const k = id * 8 + d
+            const kb = j * 8 + opposite(d)
+            const extra = A.cost - (courtesyPaid[k] ?? 0)
+            if (extra <= 0) continue
+            courtesyPaid[k] = A.cost
+            guideFac[k] = guideFac[k]! + extra
+            guideFac[kb] = guideFac[kb]! + extra
+          }
+        }
+    }
+  }
 
   // Starts: each pad on the grid, and how far it can run out square in each direction.
   // Each obstacle's and copper segment's bounding box: one farther from an exit than a line's clearance

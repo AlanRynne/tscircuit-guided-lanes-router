@@ -59,6 +59,7 @@ import { planTee } from "./tee"
 import { cornerLeads, leadEnd, type CornerLead } from "./corner"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
 import { placeSwaps } from "./swap-pass"
+import { courtesyAreas, inArea, measureQuality } from "./quality"
 import type {
   BundleConfig,
   GuidedPt,
@@ -257,6 +258,37 @@ export function padCrowd(srj: SimpleRouteJsonInput): Crowd {
   }
 }
 
+/**
+ * Whether P lies inside the chip a pad belongs to, seen from the pad facing inward along e: past the pad, flanked on
+ * both sides by the chip's pins turned across e (its two neighbouring sides), and no deeper than they reach.
+ */
+export function insideChip(srj: SimpleRouteJsonInput, pad: Pad, e: Pt, P: Pt): boolean {
+  const sh = pad.shape
+  if (!sh) return false
+  const m = perpLeft(e)
+  const s = dot(sub(P, pad.pos), e)
+  if (s <= padHalfExtent(pad, e)) return false
+  const t = dot(sub(P, pad.pos), m)
+  const own = Math.max(sh.width, sh.height)
+  let left = -Infinity
+  let right = Infinity
+  let lo = false
+  let hi = false
+  for (const o of srj.obstacles) {
+    if (o.isCopperPour || o.type !== "rect" || Math.max(o.width, o.height) >= 6) continue
+    const r = sub(o.center, pad.pos)
+    const so = dot(r, e)
+    if (so <= 0 || so > own + 30) continue
+    // Pins turned across e: their long axis runs along m.
+    const along = Math.abs(m.x) > 0.5 ? o.width >= 1.25 * o.height : o.height >= 1.25 * o.width
+    if (!along) continue
+    const to = dot(r, m)
+    if (to < t) (lo = lo || so >= s - 1), (left = Math.max(left, to))
+    else (hi = hi || so >= s - 1), (right = Math.min(right, to))
+  }
+  return lo && hi && left < t && t < right
+}
+
 /** Corner cuts of the lanes: a cut of c on the centerline is c - 2·tan(θ/4)·d on a lane d inside a turn of θ. */
 export const innerCutFactor = (turnDeg: number) =>
   Math.abs(Math.abs(turnDeg) - 90) < 1e-6 ? 2 * TAN_22_5 : 2 * Math.tan((Math.abs(turnDeg) * Math.PI) / 720)
@@ -431,7 +463,7 @@ function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, 
 
 /** Combs whose trunk left the drawn line (src/comb.ts): the search gets a say against them. */
 const movedCombs = new WeakSet<TreePlan>()
-/** The search's tree replaces a moved comb only when its estimated copper is below this share of the comb's. */
+/** With neither tree routed, the search's replaces a moved comb only when its estimated copper is below this share of the comb's. */
 const SEARCH_OVER_MOVED_COMB = 0.9
 
 /**
@@ -465,6 +497,40 @@ export function treeWire(plan: TreePlan, rb: ResolvedBundle): number {
     total += Math.abs(pad.x - tap.x) + Math.abs(pad.y - tap.y) + toEnd(tap, new Set(), 0)
   }
   return total
+}
+
+/**
+ * Extra cost per mm in another part's pad zone (src/quality.ts courtesy), and over a part's body: half the direct
+ * planner's. The tree search grows one line at a time and can't trade a detour against courtesy as one path can;
+ * at the direct planner's costs it lost a tree to OBSTACLE_COLLISION on the srj13 sample (79 buses), at half none.
+ */
+const TREE_COURTESY_ZONE = 0.5
+const TREE_COURTESY_BODY = 1
+
+/** The tree search's courtesy areas: other parts' pad zones and bodies, by plan layer index. */
+function treeCourtesy(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ownPts: Pt[], layerIx: (l: string) => number): NonNullable<Parameters<typeof planTree>[0]["courtesy"]> {
+  const nets = new Set(rb.connections.map((c) => c.name))
+  const own = (o: SrjObstacle) => o.connectedTo.some((c) => nets.has(c)) || ownPts.some((q) => pointInShape(q, obstacleShape(o), 1e-6))
+  const { zones, bodies } = courtesyAreas(srj, own)
+  return [...zones.map((z) => [z, TREE_COURTESY_ZONE] as const), ...bodies.map((z) => [z, TREE_COURTESY_BODY] as const)].flatMap(([z, cost]) => {
+    const layers = z.layers.reduce((m, l) => (layerIx(l) >= 0 ? m | (1 << layerIx(l)) : m), 0)
+    if (!layers) return []
+    const r = Math.hypot(z.shape.width, z.shape.height) / 2
+    const c = z.shape.center
+    return [{ box: { minX: c.x - r, maxX: c.x + r, minY: c.y - r, maxY: c.y + r }, layers, cost, inside: (q: Pt) => inArea(q, z) }]
+  })
+}
+
+/** A tree's routed grade (src/quality.ts score, 0-100), or undefined when stage 1 refuses it. */
+function gradeTree(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, index: number): number | undefined {
+  try {
+    const r = routePlan(ctx, cfg, plan, index)
+    const t = tidyPlan(plan)
+    return measureQuality(ctx.srj, { report: r.report, traces: r.traces, guide: t.path, branches: t.branches, tree: true }).score
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+    return undefined
+  }
 }
 
 /** The same tree with repeated and collinear guide points merged: the search leaves runs of them. */
@@ -512,6 +578,11 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       if (!(e instanceof GuidedLanesError)) throw e
       return plan
     }
+    // Both trees go through stage 1 and the better routed grade (src/quality.ts) wins, ties to the comb. A
+    // tree that stage 1 refuses loses to one it routes; with neither routed, the estimated copper decides.
+    const a = gradeTree(ctx, cfg, plan, index)
+    const b = gradeTree(ctx, cfg, other, index)
+    if (a !== undefined || b !== undefined) return (b ?? -Infinity) > (a ?? -Infinity) ? other : plan
     return treeWire(other, rb) < SEARCH_OVER_MOVED_COMB * treeWire(plan, rb) ? other : plan
   }
   if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
@@ -861,6 +932,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       rounds: opts.rounds ?? 4,
       diagonal: opts.runs === "45",
       branchRounds: opts.branchRounds ?? 0,
+      courtesy: treeCourtesy(srj, rb, [...starts.map((x) => x.pos), ...endPads.map((x) => x.pos)], layerIx),
     }
     // Which lines go first decides which takes a contested way in. Thorough: build the tree from
     // several starting orders and keep the cheapest; a failure counts only if every one fails.
@@ -1632,7 +1704,11 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])
-    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", crowd))
+    // A guide that starts on the inner side of a chip's pins (as a returned path: "auto" guide that left inward does)
+    // leaves them inward there: the outward flip would turn the pads away from their own guide.
+    const turned = crowd ? group.filter((pad) => dot(padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", crowd), padExitDirection(pad, group, u, towards, rb, geometry === "any-angle")) < 0) : []
+    const inner = turned.length > 0 && turned.every((pad) => insideChip(srj, pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle"), towards))
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", inner ? undefined : crowd))
   }
   // Corner ends (src/corner.ts): at a plain end whose pads face more than one way, each pad that doesn't face
   // along the path gets a lead of its own (out of its pad, then turned along the path) before its stub.
@@ -2374,11 +2450,14 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
 
   // Uncoupled lengths.
   const uncoupled = built.map((x) => ({ s: polylineLength(x.sStub.pts), e: polylineLength(x.eStub.pts) }))
-  uncoupled.forEach((u, i) => {
+  // The refusal names the longest stub, so the limit it would take (`needUncoupled`) covers every lane.
+  const longest = uncoupled.reduce((m, u, i) => (Math.max(u.s, u.e) > Math.max(uncoupled[m]!.s, uncoupled[m]!.e) ? i : m), 0)
+  if (uncoupled.length) {
+    const u = uncoupled[longest]!
     const worst = Math.max(u.s, u.e)
     if (worst > rb.maxUncoupled + 1e-9)
-      fail("UNCOUPLED_TOO_LONG", rb, `the ${u.s >= u.e ? "start" : "end"} stub runs ${worst.toFixed(2)} mm outside the bundle, over the ${rb.maxUncoupled} mm limit`, `lane ${built[i]!.name}`)
-  })
+      fail("UNCOUPLED_TOO_LONG", rb, `the ${u.s >= u.e ? "start" : "end"} stub runs ${worst.toFixed(2)} mm outside the bundle, over the ${rb.maxUncoupled} mm limit`, `lane ${built[longest]!.name}`, { needUncoupled: worst })
+  }
 
   // Lengths and skew, measured at the centerline's vertices.
   const cum = built.map((x) => {

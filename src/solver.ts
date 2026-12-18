@@ -11,6 +11,7 @@ import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } fr
 import { routedLengths } from "./measure"
 import { measureQuality } from "./quality"
 import { withFanoutExits } from "./fanout"
+import { designCandidates } from "./capture"
 import { negotiate } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
@@ -34,6 +35,8 @@ export interface GuidedLanesSolverParams {
   saved?: Record<string, SavedBus>
   /** How guide quality is graded (D-021). */
   quality?: QualityOptions
+  /** Design time (D-025): runners-up per `path: "auto"` bus, in `report.bundles[i].candidates`. Default 0. */
+  candidates?: number
 }
 
 /** The phase options of a guidedLanes() config, as the solver takes them. */
@@ -48,6 +51,7 @@ export const phaseOptions = (config: GuidedLanesConfig, stackup?: Stackup, selec
   strict: config.strict,
   saved: config.saved,
   quality: config.quality,
+  candidates: config.candidates ?? designCandidates(),
 })
 
 const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#9a6324"]
@@ -113,7 +117,7 @@ export class GuidedLanesSolver extends BaseSolver {
     this.checkFit = params.checkFit ?? true
     this.unguidedMode = params.unguided ?? "error"
     this.relax = params.relax
-    this.pipeline = params.quality ? { ...params.pipeline, quality: params.quality } : (params.pipeline ?? {})
+    this.pipeline = { ...params.pipeline, ...(params.quality ? { quality: params.quality } : {}), ...(params.candidates ? { candidates: params.candidates } : {}) }
     this.stackup = params.stackup
     this.maxParallel = params.maxParallel
     this.negotiate = params.negotiate ?? true
@@ -619,7 +623,9 @@ export class GuidedLanesSolver extends BaseSolver {
     const used = r.used?.path
     const guide = Array.isArray(used) && used.length >= 2 ? used : r.report.autoPath?.path ?? r.centerline
     if (!guide || guide.length < 2 || !report.lanes.length) return undefined
-    return measureQuality(this.srj, { report, traces: r.traces, guide }, this.params.quality)
+    const branches = Array.isArray(used) ? (r.used?.branches as { x: number; y: number }[][] | undefined) : undefined
+    const tree = !!(branches?.length || (r.used?.tapPoints && Object.keys(r.used.tapPoints).length))
+    return measureQuality(this.srj, { report, traces: r.traces, guide, ...(branches?.length ? { branches } : {}), tree }, this.params.quality)
   }
 
   getReport(): GuidedLanesReport {
@@ -634,7 +640,11 @@ export class GuidedLanesSolver extends BaseSolver {
         const fit = f ? (f.skipped !== undefined ? { skipped: f.skipped } : { ...(f.slack !== undefined ? { slack: f.slack, at: f.at } : {}) }) : undefined
         const withFit = fit ? { ...base, fit } : base
         const quality = this.qualityOf(r, withFit)
-        return quality ? { ...withFit, quality } : withFit
+        const graded = quality ? { ...withFit, quality } : withFit
+        // Runners-up (design time): each as a whole guide for the bus, as `guide` is. Not for a bus routed in parts.
+        const g = this.groups[this.activeGroup[i]!]!
+        if (!r.candidates?.length || g.at >= 0) return graded
+        return { ...graded, candidates: r.candidates.map((c) => ({ guide: guideOf(g.cfg, c.used), quality: c.quality })) }
       }),
     }
     if (guides) {

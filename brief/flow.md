@@ -33,6 +33,7 @@ The fixes on a refusal climb from the cheapest approach to the most involved, so
 2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix.
 3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
    A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
+   A stub longer than `maxUncoupled` (`UNCOUPLED_TOO_LONG`) is a design question whose first option carries the exact limit that would route (the longest stub, rounded up to 0.5 mm): how far lanes may run apart is the designer's call, so the loop never raises it alone.
 4. A `<breakout>` or a pin change: design questions (D-009, D-010). At a BGA ball (a round pad with no stated exit) the breakout is the first option and nothing is mechanical: the loop stops at once (D-020).
 
 ## The contract
@@ -50,6 +51,8 @@ Each entry in `buses`:
 | `status` | `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it) |
 | `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
 | `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
+| `quality` | Routed buses: its guide's grade (D-021) |
+| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. To take one, put its `guide` in the bus's `guide` |
 | `issues` | Its errors, warnings and notes, each with fixes (below) |
 | `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
 | `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
@@ -70,5 +73,5 @@ Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED
 
 ### In the config and the report
 
-- In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`.
-- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's `quality` grade (D-021).
+- In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`, `candidates` (runners-up per `path: "auto"` bus; `check` asks for 2).
+- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's `quality` grade (D-021) and, when asked, its `candidates` (D-025).

@@ -637,6 +637,12 @@ export interface GuidedLanesConfig {
   /** How guide quality is graded (`report.bundles[i].quality`). */
   quality?: QualityOptions
   /**
+   * Design time (D-025): for each `path: "auto"` bus, also route up to this many other plans and report those that
+   * pass, graded, as `report.bundles[i].candidates` (the lanes file's `candidates`). Costs a route per plan.
+   * Default 0; `guided-lanes check` asks for 2.
+   */
+  candidates?: number
+  /**
    * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
    * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
    * the rest to tscircuit's default autorouter in the same phase, with the lanes as fixed copper.
@@ -781,8 +787,10 @@ export interface ViaRowReport {
 export interface BundleQuality {
   grade: "A" | "B" | "C"
   score: number
-  /** Guide length / the straight 45° distance between its ends. */
+  /** Guide length / the straight 45° distance between its ends. A tree: each line's copper / the 45° distance between its pads, the median line's. */
   detour: number
+  /** A tree: the worst line's detour. */
+  detourWorst?: number
   /** Copper / the sum of each line's straight pad-to-pad distance. */
   copper: number
   /** Guide turning in 45° steps per 100 mm (a guide under 100 mm counts as 100 mm). */
@@ -908,6 +916,12 @@ export interface BundleReport {
   fit?: { slack?: number; at?: string; skipped?: string }
   /** Guide quality (src/quality.ts, brief D-021): how a designer would grade the guide this bundle was routed on. */
   quality?: BundleQuality
+  /**
+   * Design time (D-025, `candidates` on the phase, or `guided-lanes check`): with `path: "auto"`, other guides the
+   * planner found that also route, each a whole guide for the bus with its grade, best first. The router's pick is
+   * `guide`; swap in a candidate's to route on it instead.
+   */
+  candidates?: { guide: BundleInput; quality: BundleQuality }[]
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
   /**

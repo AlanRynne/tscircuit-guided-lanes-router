@@ -74,6 +74,8 @@ export interface RoutedBundle {
   centerline: Pt[]
   /** The config stage 1 routed this from (after planning, relaxing, snapping, shoving): what `report.guide` is read from. */
   used?: BundleConfig
+  /** Design time (PipelineOptions.candidates): other plans that routed, graded, best first (the runners-up). */
+  candidates?: { used: BundleConfig; quality: import("./types").BundleQuality }[]
 }
 
 export interface ResolvedBundle {
@@ -135,7 +137,7 @@ export interface BundleImpedance {
 /* ------------------------------------------------------------------ */
 
 export const fmt = (p: Pt) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`
-export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1" | "guideEdit" | "lengthen" | "roundPad">): never => {
+export const fail = (code: GuidedLanesErrorCode, b: { label: string }, detail: string, at?: string, extra?: Pick<GuidedLanesError, "refusal" | "stage1" | "guideEdit" | "lengthen" | "roundPad" | "needUncoupled">): never => {
   throw Object.assign(new GuidedLanesError(code, b.label, detail, at), extra)
 }
 

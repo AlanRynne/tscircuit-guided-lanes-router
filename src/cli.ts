@@ -7,12 +7,15 @@
  * The board file's default export is what tscircuit renders: a component (`() => <board>…</board>`) or an
  * element. Its guidedLanes() phases need nothing extra: they hand their reports to the check while it renders.
  *
- *   guided-lanes check board.tsx [--out path.lanes.json] [--json]
+ * Design time (D-025): each `path: "auto"` bus also gets up to N runners-up (`candidates`, default 2), other guides
+ * that route, graded; `--candidates 0` skips them (one route per bus, as in a build).
+ *
+ *   guided-lanes check board.tsx [--out path.lanes.json] [--json] [--candidates N]
  */
 import { createElement, type ReactElement } from "react"
 import { resolve } from "node:path"
 import { writeFileSync } from "node:fs"
-import { REPORT, type ReportHook } from "./capture"
+import { DESIGN, REPORT, type DesignOptions, type ReportHook } from "./capture"
 import { lanesFileOf, type LanesFile, type PhaseReport } from "./lanes-file"
 
 /** The lanes file's path for a board file: `board.tsx` → `board.lanes.json`. */
@@ -21,13 +24,21 @@ export const lanesPathOf = (board: string) => board.replace(/(\.circuit)?\.[jt]s
 // Kept out of the type checker's and bundler's reach, as in src/handoff.ts: @tscircuit/core is a peer dependency.
 const CORE = "@tscircuit/core"
 
-/** Render a board element and collect its guided-lanes phases' reports as a lanes file. */
-export async function checkBoard(element: ReactElement): Promise<LanesFile> {
+/** How many runners-up `check` plans per `path: "auto"` bus (D-025), unless a phase sets `candidates` itself. */
+export const CHECK_CANDIDATES = 2
+
+/**
+ * Render a board element and collect its guided-lanes phases' reports as a lanes file. Design time: phases that
+ * don't set `candidates` plan `candidates` runners-up per `path: "auto"` bus (default CHECK_CANDIDATES; 0 for none).
+ */
+export async function checkBoard(element: ReactElement, opts: { candidates?: number } = {}): Promise<LanesFile> {
   const { RootCircuit } = (await import(CORE)) as { RootCircuit: new () => { schematicDisabled: boolean; add(e: ReactElement): void; renderUntilSettled(): Promise<void> } }
   const reports: PhaseReport[] = []
-  const g = globalThis as { [REPORT]?: ReportHook }
+  const g = globalThis as { [REPORT]?: ReportHook; [DESIGN]?: DesignOptions }
   const before = g[REPORT]
+  const design = g[DESIGN]
   g[REPORT] = (report, config) => void reports.push({ ...(config.name ? { phase: config.name } : {}), report })
+  g[DESIGN] = { candidates: opts.candidates ?? CHECK_CANDIDATES }
   try {
     const circuit = new RootCircuit()
     circuit.schematicDisabled = true
@@ -35,6 +46,7 @@ export async function checkBoard(element: ReactElement): Promise<LanesFile> {
     await circuit.renderUntilSettled()
   } finally {
     g[REPORT] = before
+    g[DESIGN] = design
   }
   return lanesFileOf(reports)
 }
@@ -44,7 +56,9 @@ export function summary(file: LanesFile): string[] {
   const lines: string[] = []
   for (const i of file.phase ?? []) lines.push(`phase: ${i.severity} ${i.id} ${i.code}: ${i.what}`)
   for (const [name, e] of Object.entries(file.buses)) {
-    lines.push(`${name}: ${e.status}`)
+    const grade = (q: { grade: string; score: number }) => `${q.grade} ${Math.round(q.score)}`
+    lines.push(`${name}: ${e.status}${e.quality ? ` (${grade(e.quality)})` : ""}`)
+    for (const [k, c] of (e.candidates ?? []).entries()) lines.push(`  candidate ${k + 1}: ${grade(c.quality)}${c.quality.score > (e.quality?.score ?? Infinity) ? " (grades higher than the guide)" : ""}`)
     for (const i of e.issues) lines.push(`  ${i.severity} ${i.id} ${i.code}: ${i.what}${i.fixes.length ? ` (${i.fixes.map((f) => f.kind).join(", ")} fix${i.fixes.length > 1 ? "es" : ""})` : ""}`)
   }
   return lines
@@ -53,7 +67,7 @@ export function summary(file: LanesFile): string[] {
 async function main(argv: string[]) {
   const [cmd, board, ...rest] = argv
   if (cmd !== "check" || !board) {
-    console.error("usage: guided-lanes check <board.tsx> [--out path.lanes.json] [--json]")
+    console.error("usage: guided-lanes check <board.tsx> [--out path.lanes.json] [--json] [--candidates N]")
     return 2
   }
   const outAt = rest.indexOf("--out")
@@ -65,7 +79,8 @@ async function main(argv: string[]) {
     return 2
   }
   const element: ReactElement = typeof exp === "function" ? createElement(exp) : exp
-  const file = await checkBoard(element)
+  const candAt = rest.indexOf("--candidates")
+  const file = await checkBoard(element, candAt >= 0 ? { candidates: Number(rest[candAt + 1]) } : {})
   writeFileSync(out, JSON.stringify(file, null, 2) + "\n")
   if (rest.includes("--json")) console.log(JSON.stringify(file, null, 2))
   else {
