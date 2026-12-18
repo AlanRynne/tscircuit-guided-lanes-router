@@ -197,7 +197,13 @@ function failureReport(solver: GuidedLanesSolver, declared: BundleConfig[], err:
     const bus = err instanceof GuidedLanesError ? err.bundle : "(phase)"
     issues.push({ ...errorIssue(err, bus, declared.map((b) => solver.guideOf(b))[declared.findIndex((b, i) => bundleLabel(b, i) === bus)]), id: tag[1]! })
   }
-  return { bundles: [], guides: declared.map((b) => solver.guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))] }
+  let options: GuidedLanesReport["options"]
+  try {
+    options = solver.options()
+  } catch {
+    // Options are extra: a failed phase still reports its issues.
+  }
+  return { bundles: [], guides: declared.map((b) => solver.guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))], ...(options ? { options } : {}) }
 }
 
 /**
@@ -331,5 +337,5 @@ function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): Guide
 
 export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"
 export { fixesFor, issueTag, WARNING_CODES, type LaneIssue, type IssueFix, type MechanicalFix, type DesignFix } from "./issues"
-export { lanesFileOf, guidesOf, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
+export { lanesFileOf, guidesOf, markRepeats, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
 export { savedKey, savedMatch, routesOf, guideHash, type SavedBus, type SavedRoute, type SavedMiss } from "./saved"
