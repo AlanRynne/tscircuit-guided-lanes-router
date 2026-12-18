@@ -838,7 +838,7 @@ export interface BundleReport {
     lines: string[]
     path?: GuidedPt[]
     why: string
-    /** A split: the share of the bus's lines that stay in a sub-bus of 2 or more (0-1); the rest each run alone (D-028). */
+    /** A split: the share of the bus's lines that stay in a sub-bus of 2 or more (0-1); the rest each run alone (D-030). */
     together?: number
   }
   /**

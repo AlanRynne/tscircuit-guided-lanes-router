@@ -425,7 +425,7 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
   }
   if (cfg.around !== "split") return plans
   // A split where no part keeps two lines together isn't a bus any more: its lines would each take their own way,
-  // which is the autorouter's job (D-001). Such splits aren't tried; the bus is refused instead (brief D-028).
+  // which is the autorouter's job (D-001). Such splits aren't tried; the bus is refused instead (brief D-030).
   // A planned guide whose ends are several groups of pads (rows on different parts, or on two sides of a chip):
   // one sub-bus per pair of groups, each planning its own guide.
   if (cfg.autoPath) {
@@ -447,7 +447,7 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
 /** The report's `around` for each part of a plan. */
 export function aroundReport(plan: AroundPlan, cfg: BundleConfig, index: number): NonNullable<BundleReport["around"]>[] {
   const of = bundleLabel(cfg, index)
-  // A split's share of lines that stay in a sub-bus of 2 or more (D-028); a lone line takes its own way.
+  // A split's share of lines that stay in a sub-bus of 2 or more (D-030); a lone line takes its own way.
   const all = plan.parts.reduce((n, p) => n + (p.lines?.length ?? 0), 0)
   const kept = plan.parts.reduce((n, p) => n + ((p.lines?.length ?? 0) >= 2 ? p.lines!.length : 0), 0)
   const together = plan.kind === "split" && all ? { together: Math.round((kept / all) * 100) / 100 } : {}

@@ -134,7 +134,7 @@ export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[
 
 /** What the phase knows about a failed bus beyond its guide, for its fixes. */
 export interface FixContext {
-  /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-028). */
+  /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-030). */
   lines?: number
 }
 
@@ -236,10 +236,10 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
   // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
-  // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-028).
+  // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-030).
   if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !(ctx.lines !== undefined && ctx.lines < 3))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
-  // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-028). Lone lines each taking
+  // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-030). Lone lines each taking
   // their own way are the autorouter's job, not a split of this bus.
   if (guide.around === "split" && !guide.parts)
     fixes.push({
@@ -295,7 +295,7 @@ export function errorIssue(err: Error, bus: string, guide?: BundleInput, ctx: Fi
   return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide, ctx) : [] }
 }
 
-/** A split's share of lines kept together, in words (D-028). */
+/** A split's share of lines kept together, in words (D-030). */
 function togetherNote(a: NonNullable<BundleReport["around"]>): string {
   if (a.kind !== "split" || a.together === undefined) return ""
   if (a.together >= 1) return "; every line stays in a sub-bus of 2 or more"

@@ -12,7 +12,7 @@ Guided lanes is **not a general router**. It supplements tscircuit: it cleanly r
 | Length, delay, impedance, guards | stub tuning, tuning zones, `match: "delay"`, impedance targets from the stackup, guard lanes, crosstalk budget |
 | Lane order | lane swaps where the far end is wired in another order (`swaps`); pin order suggestions (`suggestPinOrder`) |
 | Several buses in one phase | negotiation: shoves and rip-ups where they meet |
-| Going round what's in the way | `around`: detour or fork, reported loudly with the guide used; sub-bus splits only with `around: "split"`, never into lone lines only (D-028) |
+| Going round what's in the way | `around`: detour or fork, reported loudly with the guide used; sub-bus splits only with `around: "split"`, never into lone lines only (D-030) |
 | Agent contract | returned guides, issues with fixes, partial results, the lanes file and `check`, saved routes |
 | Planners | `path: "auto"`, `suggestGuides`, comb and search tree planners, as helpers that write guides |
 

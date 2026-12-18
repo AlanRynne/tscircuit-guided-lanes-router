@@ -14,6 +14,7 @@ import { farViasFixtures } from "../../examples/far-vias"
 import { bigPadFixtures } from "../../examples/big-pad-taps"
 import { autoPathFixtures, autoPathOff } from "../../examples/auto-path"
 import { cornerFixtures } from "../../examples/corner"
+import { tiltFixtures } from "../../examples/tilted-row"
 
 /** One board the site renders three ways (reference tree, guided-lanes, tscircuit default). */
 export interface Entry {
@@ -156,6 +157,7 @@ export const catalogGroups: { name: string; blurb: string; entries: Entry[] }[] 
   { name: "Taps at big through-hole pads (BIG-PAD)", blurb: "A through-hole header column (1.7 mm pads) tapped by a bus squeezed between it and a part beside it, so the lane nearest the pads runs 1.22 mm from their centres. That leaves no room for a square exit and a 45° jog, so such a tap leaves its pad at 45° straight onto its lane.", entries: fixtureEntries("Taps at big through-hole pads (BIG-PAD)", bigPadFixtures) },
   { name: "Planned guides (AUTO-PATH)", blurb: "Two headers face each other with a part squarely between them. With no path the bus takes the straight line and runs into the part. With path: \"auto\" the router plans the guide itself: out of one header, around the part at 45°, into the other. Where no layer has room, it changes layer through a via row and back. The planned guide comes back in the report, ready to edit.", entries: fixtureEntries("Planned guides (AUTO-PATH)", [autoPathOff, ...autoPathFixtures]) },
   { name: "Corner pins (CORNER)", blurb: "A bus whose pins sit on more than one side of a chip. Each pin that doesn't face along the guide gets its own lead first: pins at 45° turn once, side pins turn and run beside the chip, and the leads nest so no two cross. Pins on a chip's far side need a fanout first. Then every lane joins the bundle as usual.", entries: fixtureEntries("Corner pins (CORNER)", cornerFixtures) },
+  { name: "Round pads in an off-grid row (TILTED-ROW)", blurb: "Six pins of a staggered two-row header: fitted as one row they tilt about 12°, so their normal is no 45° direction. Round and square pads can be left any way, so the exit snaps to the nearest 45° direction instead of being refused.", entries: fixtureEntries("Round pads in an off-grid row (TILTED-ROW)", tiltFixtures) },
   { name: "Negotiation (NEG)", blurb: "Bundles in one phase that meet: a guide shoved off another bus, and two buses that route the same in either order.", entries: fixtureEntries("Negotiation (NEG)", negotiateFixtures) },
   { name: "Relaxing (RELAX)", blurb: "One hand-drawn guide, routed with relax: false and with relaxing on.", entries: fixtureEntries("Relaxing (RELAX)", relaxFixtures) },
   { name: "Showcase (MIXED)", blurb: "A mixed-signal MCU board on JLCPCB's 4-layer stackup with the Phase 4 features together: a delay-matched QSPI bus from a QFN <fanout> with a tuning zone, a 90 Ω USB pair, GND guard lanes on an ADC's inputs, a 3V3 power lane with mergeNets, and the rest left to the default router.", entries: fixtureEntries("Showcase (MIXED)", showcaseFixtures) },

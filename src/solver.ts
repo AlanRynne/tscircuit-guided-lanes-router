@@ -5,7 +5,8 @@ import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
 import { AUTO_SPLIT_ON, aroundPlans, aroundReport, SPLIT_ON, type AroundPlan } from "./around"
-import { guideOf, partsGuideOf, partsOf } from "./guide"
+import { guideOf as rawGuideOf, partsGuideOf as rawPartsGuideOf, partsOf } from "./guide"
+import { labelLines, namesOf } from "./line-names"
 import { guideHash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
 import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
 import { routedLengths } from "./measure"
@@ -31,6 +32,8 @@ export interface GuidedLanesSolverParams {
   maxParallel?: CrosstalkConfig
   /** All or nothing: the first bundle that can't be routed fails the phase (as before partial results). Default false. */
   strict?: boolean
+  /** Part and port names by pcb_port_id (`J5.pin3`), from the circuit: how returned guides name lines (src/line-names.ts). */
+  ports?: Map<string, string>
   /** Saved routes by bus name (src/saved.ts). */
   saved?: Record<string, SavedBus>
   /** How guide quality is graded (D-021). */
@@ -113,6 +116,7 @@ export class GuidedLanesSolver extends BaseSolver {
     this.params = params
     this.input = params.srj
     this.srj = withFanoutExits(params.srj)
+    namesOf(this.srj, params.ports)
     this.bundles = params.bundles
     this.checkFit = params.checkFit ?? true
     this.unguidedMode = params.unguided ?? "error"
@@ -123,6 +127,18 @@ export class GuidedLanesSolver extends BaseSolver {
     this.negotiate = params.negotiate ?? true
     this.strict = params.strict ?? false
     this.MAX_ITERATIONS = params.bundles.length + 2
+  }
+
+  /**
+   * A bundle's guide as handed back (src/guide.ts), its lines named by pin rather than by trace id (src/line-names.ts),
+   * so it still means the same lines after traces are added to or taken off the board.
+   */
+  guideOf(cfg: BundleConfig, used?: BundleConfig): BundleInput {
+    return labelLines(rawGuideOf(cfg, used), namesOf(this.srj))
+  }
+
+  private partsGuideOf(cfg: BundleConfig, parts: Parameters<typeof rawPartsGuideOf>[1]): BundleInput {
+    return labelLines(rawPartsGuideOf(cfg, parts), namesOf(this.srj))
   }
 
   override getConstructorParams() {
@@ -186,7 +202,7 @@ export class GuidedLanesSolver extends BaseSolver {
     // A lanes file's failed buses have no routes: nothing to replay.
     const saved = this.params.saved?.[bundleLabel(b, i)]
     if (!saved?.routes) return
-    let miss = savedMatch(saved, this.srj, guideOf(b), b, i)
+    let miss = savedMatch(saved, this.srj, this.guideOf(b), b, i)
     // The board around it may have changed: saved copper that no longer fits is routed again from its guide (with
     // the fit check and its ways round). Checked here against the board; against the phase's other buses as routed.
     if (!miss)
@@ -544,7 +560,7 @@ export class GuidedLanesSolver extends BaseSolver {
       const bus = bundleLabel(g.cfg, g.index)
       const failed = this.failures.find((f) => f.group === gi)
       if (failed) {
-        list.add(errorIssue(failed.error, bus, guideOf(g.cfg), { lines: this.linesOf(g.cfg, g.index) }))
+        list.add(errorIssue(failed.error, bus, this.guideOf(g.cfg), { lines: this.linesOf(g.cfg, g.index) }))
         if (g.cfg.savedMiss) list.add({ severity: "info", code: g.cfg.savedMiss.code, bus, what: `${WARNING_CODES[g.cfg.savedMiss.code]}: ${g.cfg.savedMiss.why}`, fixes: [] })
         continue
       }
@@ -588,11 +604,11 @@ export class GuidedLanesSolver extends BaseSolver {
   /** Each configured bundle's guide (src/guide.ts), in config order; undefined until the phase is routed. */
   guides(): BundleInput[] {
     return this.groups.map((g, gi) => {
-      if (this.isFailed(gi)) return guideOf(g.cfg)
+      if (this.isFailed(gi)) return this.guideOf(g.cfg)
       const plan = g.at >= 0 ? g.plans![g.at]! : undefined
       const mine = this.routed.map((r, i) => ({ r, i })).filter(({ i }) => this.activeGroup[i] === gi)
-      if (!plan) return guideOf(g.cfg, mine[0]?.r.used)
-      return partsGuideOf(
+      if (!plan) return this.guideOf(g.cfg, mine[0]?.r.used)
+      return this.partsGuideOf(
         g.cfg,
         mine.map(({ r, i }) => ({ lines: this.active[i]!.lines ?? r.report.lanes.map((l) => l.connection), used: r.used, cfg: this.active[i]! })),
       )
@@ -612,7 +628,7 @@ export class GuidedLanesSolver extends BaseSolver {
         continue
       }
       const key = savedKey(this.srj, guides[gi]!, g.cfg, g.index)
-      const written = guideHash(guideOf(g.cfg))
+      const written = guideHash(this.guideOf(g.cfg))
       out[bus] = { key, ...(written !== key.split(".")[0] ? { written } : {}), routes: routesOf(this.srj, mine.flatMap((r) => r.traces), this.pipeline.selectors) }
     }
     return out
@@ -653,7 +669,7 @@ export class GuidedLanesSolver extends BaseSolver {
         // Runners-up (design time): each as a whole guide for the bus, as `guide` is. Not for a bus routed in parts.
         const g = this.groups[this.activeGroup[i]!]!
         if (!r.candidates?.length || g.at >= 0) return graded
-        return { ...graded, candidates: r.candidates.map((c) => ({ guide: guideOf(g.cfg, c.used), quality: c.quality })) }
+        return { ...graded, candidates: r.candidates.map((c) => ({ guide: this.guideOf(g.cfg, c.used), quality: c.quality })) }
       }),
     }
     if (guides) {

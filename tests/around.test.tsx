@@ -123,7 +123,7 @@ describe("around's geometry", () => {
   })
 })
 
-describe("a split keeps lines together (D-028)", () => {
+describe("a split keeps lines together (D-030)", () => {
   const pad = (name: string, y: number) => ({ name, pointsToConnect: [{ x: -10, y, layer: "top" }, { x: 10, y, layer: "top" }] })
   const board = (n: number): any => ({
     layerCount: 2,

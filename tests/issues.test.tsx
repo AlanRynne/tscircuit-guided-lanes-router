@@ -153,7 +153,7 @@ describe("issues: each with its fixes", () => {
     expect(split(guide, "SKEW_EXCEEDED")).toBeUndefined()
   })
 
-  test("split isn't offered to a 2-line bus, and a bus that sub-buses couldn't route asks the designer (D-028)", () => {
+  test("split isn't offered to a 2-line bus, and a bus that sub-buses couldn't route asks the designer (D-030)", () => {
     const err = new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "BUS", "x")
     const auto = { bus: "BUS", path: "auto" } as any
     const split = (fixes: ReturnType<typeof fixesFor>) => fixes.some((f) => f.kind === "mechanical" && f.guide.around === "split")
