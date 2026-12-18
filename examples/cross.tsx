@@ -160,3 +160,18 @@ export const crossHoleAutoFixture: Fixture = {
   bundles: [{ bus: "H", path: "auto", maxUncoupled: MAX_UNCOUPLED }],
   board: crossBoard({ v: false, holes: [[0, 0], ...wallHoles] }),
 }
+
+/**
+ * Two screw holes in two walls' gaps: the first needs the lanes split 8 | 8, the second 3 | 13. One split for the
+ * whole bus fits neither alone; three parts (3 + 5 + 8) do, the middle one jogging up at the first and down at the
+ * second, each outer part making room where it jogs towards it (brief D-043).
+ */
+const twoWalls: [number, number][] = []
+for (let y = WALL_GAP + 1.6; y <= 58; y += 3.4) twoWalls.push([-15, y], [-15, -y], [15, y], [15, -y])
+export const crossTwoHolesFixture: Fixture = {
+  id: "CROSS-TWO-HOLES",
+  title: "Two holes that split the lanes differently (8 | 8, then 3 | 13): a three-way fork, the parts making room for each other",
+  bundles: [{ bus: "H", path: hPath, maxUncoupled: MAX_UNCOUPLED }],
+  board: crossBoard({ v: false, holes: [[-15, 0], [15, 3], ...twoWalls] }),
+}
+export const crossTwoHolesAutoFixture: Fixture = { ...crossTwoHolesFixture, id: "CROSS-TWO-HOLES-AUTO", title: `${crossTwoHolesFixture.title}, planned (path: "auto")`, bundles: [{ bus: "H", path: "auto", maxUncoupled: MAX_UNCOUPLED }] }
