@@ -63,6 +63,11 @@ export interface LaneIssue {
   /** What happened, in a sentence or two. */
   what: string
   fixes: IssueFix[]
+  /**
+   * `check` only (src/lanes-file.ts markRepeats): how many runs in a row before this one ended in this same refusal
+   * (same code, place and words). The fix taken last time didn't help: it isn't offered again (D-032).
+   */
+  repeated?: number
 }
 
 /** Codes for warnings and notes on a routed bus. */

@@ -134,6 +134,11 @@ Taking `together`: drop the named buses from `saved`; a named bus that was plann
 Why: on srj13 example-20, routed bus by bus widest first, J2_U1, J7_U1 and U_AUX13_U1 were boxed in by wider buses locked before them, and the refusal only offered a split. With J2_U1 routed before J1_U1 in one run (J1_U1 unsaved, `path: "auto"`), both route: J2_U1 4/4, J1_U1 15/15 with 44 vias instead of 46.
 Code: src/pipeline.ts (blameFor, blockersOf), src/solver.ts (blockersOf, fallback order), src/negotiate.ts (beforeHints, rip-up), src/issues.ts (fixesFor, MechanicalFix.together), src/types.ts (`before`).
 
+### D-032 · 2026-12-18 · `check` spots a fix that brings back the same refusal · in force
+`guided-lanes check` reads the lanes file it is about to replace. A bus whose error is the same refusal as last run (same code, place and words) gets `repeated` (runs in a row), and the mechanical fixes already tried are taken out of it: the one the loop took last time (that refusal's first mechanical fix) and any that changes nothing. With none left, the loop goes on to the next fix or the design question instead of going round. `markRepeats(prev, next)` does the same for a loop run in code.
+Why: on srj13 example-20 (bus-by-bus run), J6_U2's stub passed 0.097 mm from J2_U2's trace (0.1 mm needed), and the fix the loop took brought back the identical refusal, so the loop made no progress until a person looked.
+Code: src/lanes-file.ts (markRepeats), src/cli.ts, src/issues.ts (LaneIssue.repeated).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
