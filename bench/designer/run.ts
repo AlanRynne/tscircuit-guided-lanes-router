@@ -32,7 +32,7 @@ const WORKER = join(import.meta.dir, "worker.tsx")
 const ROOT = join(import.meta.dir, "../..")
 
 /** One worker render; resolves to its JSON (or a timeout/fatal record). */
-function render(c: BoardCase, variant: string, prefix: string, bundles?: BundleInput[], timeoutS = 900): Promise<any> {
+function render(c: BoardCase, variant: string, prefix: string, bundles?: BundleInput[], timeoutS = 900, env: Record<string, string> = {}): Promise<any> {
   if (bundles) writeFileSync(`${prefix}.bundles.json`, JSON.stringify(bundles))
   // --reuse: keep a finished result from an earlier run (delete runs/<case>/ to redo that case).
   if (flag("--reuse") && existsSync(`${prefix}.json`)) {
@@ -40,7 +40,7 @@ function render(c: BoardCase, variant: string, prefix: string, bundles?: BundleI
     if (j.variant === variant) return Promise.resolve(j)
   }
   return new Promise((done) => {
-    const p = spawn("bun", ["--no-install", WORKER, c.id, variant, prefix, ...(bundles ? [`${prefix}.bundles.json`] : [])], { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"] })
+    const p = spawn("bun", ["--no-install", WORKER, c.id, variant, prefix, ...(bundles ? [`${prefix}.bundles.json`] : [])], { cwd: ROOT, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
     let err = ""
     p.stderr.on("data", (d) => (err = (err + d).slice(-2000)))
     const t = setTimeout(() => p.kill("SIGKILL"), timeoutS * 1000)
@@ -120,15 +120,32 @@ async function runCase(c: BoardCase) {
   const grades: BusGrade[] = grade(c, ours, rounds, def)
   let handoff: any
   if (flag("--handoff") && c.handoff) {
-    const bundles = Object.values(last.lanes?.buses ?? {}).map((e: any) => e.guide)
-    const [wd, wg] = await Promise.all([render(c, "whole-default", join(dir, "whole-default"), undefined, HANDOFF_S), render(c, "whole-guided", join(dir, "whole-guided"), bundles, HANDOFF_S)])
-    handoff = { default: wd.board ? { ...wd.board, ms: wd.ms } : { fatal: wd.fatal }, guided: wg.board ? { ...wg.board, ms: wg.ms } : { fatal: wg.fatal } }
-    // The whole board, side by side: the default alone, and our phase first (guides used drawn on top).
-    const hd = (b: any) => (b ? `${b.routed}/${b.connections} routed, ${b.vias} vias, ${b.drc} DRC, ${(b.ms / 60000).toFixed(0)} min` : "no result")
-    sheet(join(OUT, "png", `${c.id}__handoff.png`), [
-      { title: `default autorouter alone: ${hd(handoff.default.fatal ? undefined : handoff.default)}`, png: pcbPng(cjOf(join(dir, "whole-default")), { width: 1100 }) },
-      { title: `our phase, then the default on the rest: ${hd(handoff.guided.fatal ? undefined : handoff.guided)}`, png: pcbPng(cjOf(join(dir, "whole-guided")), { routed: (wg.report?.guides ?? []).filter((g: any) => Array.isArray(g.path)), width: 1100 }) },
-    ], `${c.id}: hand-off, whole board`)
+    // The hand-off on each bus's neighbourhood (D-016, Alan 18 Dec): that bus staged, plus every other trace on its
+    // two parts for the default router. A whole srj13 board took the default router hours and still failed (srj13-04:
+    // 373/451 routed, 5,016 DRC in 235 min); a neighbourhood takes seconds. `--whole` runs the whole board instead.
+    const units = flag("--whole") || c.source.kind !== "srj13" ? [undefined] : c.source.buses.map((b) => b.name)
+    handoff = []
+    for (const bus of units) {
+      const guides = Object.entries(last.lanes?.buses ?? {}).filter(([n]) => !bus || n === bus).map(([, e]: any) => e.guide)
+      const tag = bus ? `-${bus}` : ""
+      const env: Record<string, string> = bus ? { NEAR_BUS: bus } : {}
+      const [wd, wg] = await Promise.all([
+        render(c, "whole-default", join(dir, `whole-default${tag}`), undefined, HANDOFF_S, env),
+        render(c, "whole-guided", join(dir, `whole-guided${tag}`), guides, HANDOFF_S, env),
+      ])
+      const h = { bus, default: wd.board ? { ...wd.board, ms: wd.ms } : { fatal: wd.fatal }, guided: wg.board ? { ...wg.board, ms: wg.ms } : { fatal: wg.fatal } }
+      handoff.push(h)
+      const hd = (b: any) => (b.fatal ? "no result" : `${b.routed}/${b.connections} routed, ${b.vias} vias, ${b.drc} DRC, ${(b.ms / 1000).toFixed(0)} s`)
+      const cjD = cjOf(join(dir, `whole-default${tag}`))
+      const cjG = cjOf(join(dir, `whole-guided${tag}`))
+      const used = (wg.report?.guides ?? []).filter((g: any) => Array.isArray(g.path))
+      const pts = cjG.filter((e: any) => e.type === "pcb_trace").flatMap((t: any) => t.route)
+      const box = bus && pts.length ? boxOf(pts, 3) : undefined
+      sheet(join(OUT, "png", `${c.id}${bus ? `__${bus}` : ""}__handoff.png`), [
+        { title: `default autorouter alone: ${hd(h.default)}`, png: pcbPng(cjD, { box, width: 1100 }) },
+        { title: `our phase, then the default on the rest: ${hd(h.guided)}`, png: pcbPng(cjG, { box, routed: used, width: 1100 }) },
+      ], `${c.id}${bus ? ` / ${bus}` : ""}: hand-off${bus ? ", the bus and its parts' other nets" : ", whole board"}`)
+    }
   }
   pictures(c, dir, ours, rounds, def, grades)
   return { id: c.id, group: c.group, title: c.title, ms: ours.ms, routerMs: ours.routerMs, fatal: ours.fatal, grades, handoff }

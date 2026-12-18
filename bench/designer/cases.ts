@@ -14,7 +14,7 @@ import type { Srj13Bus } from "./srj13"
 export type BoardSource =
   | { kind: "srj12"; sample: string; pcbTraceSpacing?: string }
   | { kind: "srj13"; id: string; buses: Srj13Bus[] }
-  | { kind: "fixture"; id: string }
+  | { kind: "fixture"; id: string; extraBuses?: { name: string; connections: string[] }[] }
 
 export interface BoardCase {
   /** Board id, also the key into guides.json. */
@@ -69,5 +69,13 @@ export const CASES: BoardCase[] = [
   { id: "MEM32", group: "D", title: "32-bit memory bus, byte lanes matched", source: { kind: "fixture", id: "MEM32" } },
   { id: "USB-ETH-4L", group: "D", title: "USB and Ethernet pairs with impedance targets, 4 layers", source: { kind: "fixture", id: "USB-ETH-4L" } },
   { id: "MIXED-4L", group: "D", title: "mixed-signal showcase: buses, pairs, guards", source: { kind: "fixture", id: "MIXED-4L" } },
+  // MIXED-4L as a designer would stage more of it: the SWD header and the ADC's SPI as buses too (Alan, 18 Dec),
+  // both planned (path "auto"); the rest still goes to the default router.
+  {
+    id: "MIXED-4L-more",
+    group: "D",
+    title: "mixed-signal showcase, plus SWD and ADC SPI as buses",
+    source: { kind: "fixture", id: "MIXED-4L", extraBuses: [{ name: "SWD", connections: ["SWDIO", "SWCLK", "NRST"] }, { name: "ADC_SPI", connections: ["ADC_CS", "ADC_SCLK", "ADC_DIN", "ADC_DOUT"] }] },
+  },
   { id: "CROSS-HOLE", group: "D", title: "a bus forked round a mounting hole", source: { kind: "fixture", id: "CROSS-HOLE" } },
 ]

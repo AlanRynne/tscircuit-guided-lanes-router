@@ -31,13 +31,13 @@ export function tracesOf(board: ReactElement): { from: string; to: string }[] {
 
 /**
  * The staged board. `phase` (our `<autoroutingphase>`, or one with no algorithmFn for the default router on the
- * same buses) is added as the board's first child. `routeRest: false` leaves every other trace unrouted.
+ * same buses) is added as the board's first child. `routeRest: false` leaves every other trace unrouted; a function keeps the traces it accepts.
  */
 export function stageBoard(
   board: ReactElement,
   buses: StagedBus[],
   phase: ReactElement | undefined,
-  routeRest: boolean,
+  routeRest: boolean | ((from: string, to: string) => boolean),
   /** Our phase, when it routes the buses: each bus is a <GuidedBus> so its spacing reaches the phase. */
   guided?: GuidedLanesAlgorithm,
 ): ReactElement {
@@ -55,7 +55,7 @@ export function stageBoard(
       if ((c as any).type === "trace") {
         const name = staged.get(`${p.from}|${p.to}`)
         if (name) return cloneElement(c as any, { key: `t${k++}`, name, routingPhaseIndex: 1 } as any)
-        return routeRest ? c : null
+        return routeRest === true || (typeof routeRest === "function" && routeRest(p.from, p.to)) ? c : null
       }
       return p?.children ? cloneElement(c as any, {}, mapChildren(p.children)) : c
     })
@@ -63,7 +63,7 @@ export function stageBoard(
   const rest = mapChildren(props.children)
   return cloneElement(
     board as any,
-    { routingDisabled: false, routeRemaining: routeRest || undefined } as any,
+    { routingDisabled: false, routeRemaining: routeRest ? true : undefined } as any,
     phase,
     rest,
     ...buses.map((b) => {

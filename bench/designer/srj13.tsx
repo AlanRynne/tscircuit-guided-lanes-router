@@ -86,6 +86,15 @@ export async function srj13Buses(id: string, buses: Srj13Bus[]): Promise<StagedB
 }
 
 /** Staged srj13 board (see stageBoard). */
-export async function srj13Board(id: string, buses: Srj13Bus[], phase?: ReactElement, routeRest = true, guided?: GuidedLanesAlgorithm): Promise<ReactElement> {
-  return stageBoard(await srj13Element(id), await srj13Buses(id, buses), phase, routeRest, guided)
+export async function srj13Board(
+  id: string,
+  buses: Srj13Bus[],
+  phase?: ReactElement,
+  routeRest: boolean | "near" = true,
+  guided?: GuidedLanesAlgorithm,
+): Promise<ReactElement> {
+  // "near": the hand-off on a part of the board: besides the buses, only the traces on the buses' own parts.
+  const parts = new Set(buses.flatMap((b) => [b.a, b.b]))
+  const rest = routeRest === "near" ? (f: string, t: string) => parts.has(partOf(f)!) || parts.has(partOf(t)!) : routeRest
+  return stageBoard(await srj13Element(id), await srj13Buses(id, buses), phase, rest, guided)
 }

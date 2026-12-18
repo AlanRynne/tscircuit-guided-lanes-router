@@ -16,12 +16,12 @@ import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { ReactElement } from "react"
+import { cloneElement, type ReactElement } from "react"
 import { allFixtures as fixtureList } from "../../examples/fixtures"
 import { crossHoleFixture } from "../../examples/cross"
 
 const allFixtures = [...fixtureList, crossHoleFixture]
-import { guidedLanes, lanesFileOf, type BundleInput, type GuidedLanesAlgorithm, type GuidedLanesReport } from "../../src"
+import { GuidedBus, guidedLanes, lanesFileOf, type BundleInput, type GuidedLanesAlgorithm, type GuidedLanesReport } from "../../src"
 import { REPORT, type ReportHook } from "../../src/capture"
 import type { PhaseReport } from "../../src/lanes-file"
 import { measureTraces } from "../../scripts/site/measure"
@@ -40,7 +40,10 @@ const bc = CASES.find((c) => c.id === caseId)
 if (!bc) throw new Error(`no case ${caseId}`)
 const guidesAll = JSON.parse(readFileSync(join(import.meta.dir, "guides.json"), "utf8")) as Record<string, BundleInput[]>
 const fixture = bc.source.kind === "fixture" ? allFixtures.find((f) => f.id === (bc.source as any).id) : undefined
-const bundles: BundleInput[] = bundlesFile ? JSON.parse(readFileSync(bundlesFile, "utf8")) : (guidesAll[bc.id] ?? fixture?.bundles ?? [])
+const extra = bc.source.kind === "fixture" ? (bc.source.extraBuses ?? []) : []
+const bundles: BundleInput[] = bundlesFile
+  ? JSON.parse(readFileSync(bundlesFile, "utf8"))
+  : (guidesAll[bc.id] ?? [...(fixture?.bundles ?? []), ...extra.map((b) => ({ bus: b.name, path: "auto" as const, maxUncoupled: "15mm" }))])
 
 let report: GuidedLanesReport | undefined
 // Every phase report, also from a phase that failed as a whole (onReport isn't called then): the lanes file.
@@ -75,8 +78,18 @@ const routeRest = variant.startsWith("whole")
 
 async function boardOf(b: BoardCase): Promise<ReactElement> {
   const s = b.source
-  if (s.kind === "fixture") return fixture!.board(phase ?? <></>, guided)
-  if (s.kind === "srj13") return srj13Board(s.id, s.buses, phase, routeRest, guided)
+  if (s.kind === "fixture") {
+    const el = fixture!.board(phase ?? <></>, guided)
+    if (!extra.length) return el
+    // Extra buses on a fixture board: tscircuit <bus>es over traces the board already names (GuidedBus when ours).
+    const B: any = guided ? GuidedBus : "bus"
+    const add = extra.map((b) => <B key={`x-${b.name}`} {...(guided ? { phase: guided } : {})} name={b.name} routingPhaseIndex={1} connections={b.connections} />)
+    return cloneElement(el, {}, (el.props as any).children, ...add)
+  }
+  // NEAR_BUS=<bus>: the hand-off on one bus's neighbourhood (that bus staged, the rest of its two parts' traces
+  // for the default router), so a whole-* run takes minutes, not hours.
+  const near = process.env.NEAR_BUS
+  if (s.kind === "srj13") return srj13Board(s.id, near ? s.buses.filter((b) => b.name === near) : s.buses, phase, routeRest && near ? "near" : routeRest, guided)
   const mod = await import(join(DATA, "srj12/circuits", s.sample, `${s.sample}.circuit.tsx`))
   const el = mod.default() as ReactElement
   return stageBoard(el, [{ name: "BUS", lines: tracesOf(el), pcbTraceSpacing: s.pcbTraceSpacing }], phase, routeRest, guided)
