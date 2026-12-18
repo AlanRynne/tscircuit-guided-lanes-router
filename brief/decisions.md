@@ -113,6 +113,11 @@ A guide hands its lines back (`parts[].lines`, `order`, `tapPoints` and `vias` b
 Why: tscircuit numbers trace ids in render order, so adding or taking off any trace or bus renumbers a bus's lines. A returned guide or saved route keyed by those ids then broke (CONFIG_INVALID "not in the bus"), or pointed a split bus's parts at other nets (AMBIGUOUS_PAD_EXIT on J5_U2 in the srj13-20 bus-by-bus run). Port ids are numbered with the parts, so traces and buses coming and going leave them alone; part and pin names survive moving parts too.
 Code: src/line-names.ts, src/declared.ts (read back), src/solver.ts (`guideOf`), src/saved.ts, src/capture.ts (`designCircuit`).
 
+### D-028 · 2026-12-18 · Round and square pads in an off-grid row leave by the nearest 45° · in force
+Pads with no long axis (round, or square: through-hole pads reach a phase as squares) take their exit from the normal of the row their group forms. Where that row is turned off the 45° grid (a few pins of a two-row header, say), the exit now snaps to the 45° direction nearest the normal instead of refusing with `AMBIGUOUS_PAD_EXIT` ("the pad exits at 102.9°"). Such a pad can be left in any direction, so the snap is no guess. Long pads turned off the grid are still refused (their axis says how they're left), and so are clusters with no row (D-020).
+Why: srj13 example-20's J13_U3 (four lower-row and two upper-row pins of a 2x4 header) was refused at the pad before anything was tried. It now gets to stage 1, where its lower-row lanes meet the upper-row pins (a two-row entry, still to come).
+Code: src/router.ts (padExitDirection), examples/tilted-row.tsx, tests/tilted-row.test.tsx.
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
