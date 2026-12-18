@@ -149,6 +149,11 @@ A bus with `layers` (halves, D-018's sub-buses aside) can be planned: one search
 Why: on srj13 example-20 path "auto" refused `layers` (CONFIG_INVALID), so the loop could only split a bus into sub-buses. On that board's stuck buses (J1_U1, J7_U1, U_AUX13_U1) both layers are taken by saved buses, so two layers don't route them either; the fixture SPLIT board shows the gain (straight through the gap instead of round the holes).
 Code: src/autopath.ts (planOnce: split field), src/pipeline.ts (planAndRoute), src/issues.ts (BUNDLE_DOES_NOT_FIT fixes).
 
+### D-035 · 2026-12-18 · `check` tries a refused bus's other ways and lists those that route · in force
+At design time (`guided-lanes check`, or `candidates: n` on a phase), a bus the phase refused is routed again, after the phase, against the copper the phase kept, in each of the other ways its own fixes name: half the lanes on each of two layers (`layers`, any direct-entry bus of 4 lines or more), the planner's guide (`path: "auto"`, for a drawn guide), the whole bus on the other layer (a drawn guide whose pads are on both), and sub-buses of neighbouring lines (`around: "split"`, each plan's parts routed in turn beside the parts before). Those that route go in the lanes file's `candidates` with `what` they change and their grade (a bus in parts takes its worst part's), best first; those that don't go in `tried` with their refusal. Ways the bus can't be set up for (pads not on that layer) aren't listed. The refusal and its fixes stay as they were; the phase's routes don't change, and a build (no `candidates`) tries nothing more. Pitch stays the designer's (`pcbTraceSpacing`): a tighter pitch is a design question, never tried on its own.
+Why: D-025 listed runners-up only for buses that routed, so a refused bus (J1_U1 on srj13 example-20: no 6.45 mm corridor) got fixes to try one run at a time but never saw which of them route or how they grade. On that board check now lists sub-buses (C 44, 32 vias) as a candidate and says two layers found no 3.3 mm corridor.
+Code: src/solver.ts (optionsOf, options), src/index.ts (failureReport), src/lanes-file.ts, src/cli.ts (summary), src/types.ts (BusOptions).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

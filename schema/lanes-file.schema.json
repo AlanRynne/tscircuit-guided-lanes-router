@@ -794,6 +794,10 @@
         },
         "quality": {
           "$ref": "#/definitions/BundleQuality"
+        },
+        "what": {
+          "description": "Refused buses (D-035): what this way changes from the bus's entry (two layers, sub-buses, ...).",
+          "type": "string"
         }
       },
       "required": [
@@ -847,6 +851,13 @@
           ],
           "type": "string"
         },
+        "tried": {
+          "description": "Design time, refused buses (D-035): other ways to route it that were tried and refused too.",
+          "items": {
+            "$ref": "#/definitions/LanesTried"
+          },
+          "type": "array"
+        },
         "written": {
           "description": "The guide hash of the bus's entry as written, when it isn't `guide`: that entry replays too.",
           "type": "string"
@@ -884,6 +895,27 @@
       "required": [
         "version",
         "buses"
+      ],
+      "type": "object"
+    },
+    "LanesTried": {
+      "additionalProperties": false,
+      "description": "A way to route a refused bus that was tried and refused (D-035), and why.",
+      "properties": {
+        "guide": {
+          "$ref": "#/definitions/BundleInput"
+        },
+        "refused": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "guide",
+        "refused"
       ],
       "type": "object"
     },

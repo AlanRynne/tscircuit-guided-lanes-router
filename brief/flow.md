@@ -52,7 +52,8 @@ Each entry in `buses`:
 | `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
 | `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
 | `quality` | Routed buses: its guide's grade (D-021) |
-| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. To take one, put its `guide` in the bus's `guide` |
+| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. For a refused bus (D-035), the other ways to route it that did route, each `{ what, guide, quality }`. To take one, put its `guide` in the bus's `guide` |
+| `tried` | Design time, refused buses (D-035): the other ways to route it that were refused too, each `{ what, guide, refused }` |
 | `issues` | Its errors, warnings and notes, each with fixes (below) |
 | `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
 | `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
@@ -76,4 +77,4 @@ Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED
 ### In the config and the report
 
 - In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`, `candidates` (runners-up per `path: "auto"` bus; `check` asks for 2).
-- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's `quality` grade (D-021) and, when asked, its `candidates` (D-025).
+- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's `quality` grade (D-021) and, when asked, its `candidates` (D-025); with `candidates` asked, `options` gives each refused bus's other ways, tried (D-035).

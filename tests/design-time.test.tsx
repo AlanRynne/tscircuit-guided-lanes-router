@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import Ajv from "ajv"
 import { autoPathBoard, autoPathBundles, autoPathViasBoard } from "../examples/auto-path"
 import { lanesPhase } from "../examples/lib"
+import { splitBoard, splitPath } from "../examples/split"
 import { guidedLanes, solveGuidedLanes, type BundleInput } from "../src"
 import { checkBoard, summary } from "../src/cli"
 
@@ -57,5 +58,39 @@ describe("design time (D-025)", () => {
     const b = solveGuidedLanes(srj, { bundles, candidates: 2 })
     expect(b.report.guides).toEqual(a.report.guides)
     expect(a.report.bundles[0]!.candidates).toBeUndefined()
+  })
+})
+
+describe("design time: a refused bus's options, tried (D-035)", () => {
+  // A drawn guide straight between two holes that hold half the bus: refused as one layer, and nothing goes round.
+  const refused = () => splitBoard()(lanesPhase(guidedLanes({ bundles: [{ bus: "DATA", path: splitPath, around: false }] })))
+
+  test("check routes the bus's other ways against the rest of the phase and lists those that route, graded", async () => {
+    const file = await checkBoard(refused())
+    expect(validate(file)).toBe(true)
+    const e = file.buses.DATA!
+    expect(e.status).toBe("failed")
+    expect(e.issues[0]!.severity).toBe("error")
+    expect(e.candidates?.length).toBeGreaterThan(0)
+    const scores = e.candidates!.map((c) => c.quality.score)
+    expect([...scores].sort((a, b) => b - a)).toEqual(scores)
+    // Two layers, half the lanes on each, along the drawn guide: through the gap.
+    const two = e.candidates!.find((c) => c.guide.layers)
+    expect(two?.what).toMatch(/two layers/)
+    expect(two!.guide.path).toEqual(splitPath)
+    // Every way tried is either a candidate or in `tried` with its refusal; the summary prints both.
+    for (const t of e.tried ?? []) expect(t.refused).toMatch(/^[A-Z_]+: /)
+    expect(summary(file).some((l) => /^  candidate 1: [A-F] \d+, /.test(l))).toBe(true)
+    // Taking one: its guide in the bus's entry routes, to the grade it was listed with.
+    const again = await checkBoard(splitBoard()(lanesPhase(guidedLanes({ bundles: [two!.guide] }))), { candidates: 0 })
+    expect(again.buses.DATA!.status).toBe("routed")
+    expect(again.buses.DATA!.quality?.score).toBe(two!.quality.score)
+  })
+
+  test("a build (no candidates asked) tries nothing more", async () => {
+    const file = await checkBoard(refused(), { candidates: 0 })
+    expect(file.buses.DATA!.status).toBe("failed")
+    expect(file.buses.DATA!.candidates).toBeUndefined()
+    expect(file.buses.DATA!.tried).toBeUndefined()
   })
 })

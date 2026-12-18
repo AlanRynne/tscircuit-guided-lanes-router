@@ -1000,6 +1000,12 @@ export interface PlanAttempt {
   result: "ok" | string
 }
 
+/** Other ways to route a refused bus (D-035): see GuidedLanesReport.options. */
+export interface BusOptions {
+  candidates: { what: string; guide: BundleInput; quality: BundleQuality }[]
+  tried: { what: string; guide: BundleInput; refused: string }[]
+}
+
 export interface SwapReport {
   /** Where the block starts on its line's guide, and its length along it. */
   at: Pt
@@ -1074,6 +1080,13 @@ export interface GuidedLanesReport {
   issues?: import("./issues").LaneIssue[]
   /** Bundles that couldn't be routed (the rest of the phase was; see `strict`). Their errors are in `issues`. */
   failed?: string[]
+  /**
+   * Design time (D-035, `candidates` on the phase, or `guided-lanes check`): for each refused bus, by name, the other
+   * ways to route it the router tried against the copper the phase kept (two layers, sub-buses, another layer, a
+   * planned guide for a drawn one). `candidates` routed, each a whole guide with its grade, best first: put one in
+   * the bus's entry to route on it. `tried` didn't, each with the refusal it got.
+   */
+  options?: Record<string, BusOptions>
   /**
    * Each routed bus's routes, in tscircuit's saved-path shape (`{ connection: port selector, route }`), and the
    * key they replay under: pass this back as the config's `saved` (src/saved.ts). By bus name.

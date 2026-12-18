@@ -4,7 +4,7 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
-import { AUTO_SPLIT_ON, aroundPlans, aroundReport, SPLIT_ON, type AroundPlan } from "./around"
+import { AUTO_SPLIT_ON, aroundApplies, aroundPlans, aroundReport, SPLIT_ON, type AroundPlan } from "./around"
 import { guideOf as rawGuideOf, partsGuideOf as rawPartsGuideOf, partsOf } from "./guide"
 import { labelLines, namesOf } from "./line-names"
 import { canonical, guideHash, hash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
@@ -17,7 +17,7 @@ import { beforeHints, negotiate, savedFirst } from "./negotiate"
 import { blameFor, relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
-import type { BundleConfig, BundleInput, BundleQuality, BundleReport, CrosstalkConfig, QualityOptions, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
+import type { BundleConfig, BundleInput, BundleQuality, BundleReport, BusOptions, CrosstalkConfig, QualityOptions, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
 
 /** Everything the solver takes: the routing data, the bundles, and the phase's options. */
 export interface GuidedLanesSolverParams {
@@ -680,6 +680,107 @@ export class GuidedLanesSolver extends BaseSolver {
     return out
   }
 
+  /** Design time (D-035): the other ways to route each refused bus, tried; undefined when there are none. */
+  options(): Record<string, BusOptions> | undefined {
+    const out: Record<string, BusOptions> = {}
+    for (const f of this.failures) {
+      if (f.group === undefined || !(f.error instanceof GuidedLanesError)) continue
+      const o = this.optionsOf(f.group)
+      if (o && (o.candidates.length || o.tried.length)) out[f.bus] = o
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+
+  private optionMemo = new Map<number, BusOptions>()
+
+  /**
+   * Design time (brief D-035): the other ways to route a refused bus, each routed against the copper the phase kept
+   * (the bus's own fixes, tried rather than only offered): half the lanes on each of two layers (a planned bus), the
+   * whole bus on the other layer (a drawn guide), the planner's guide (a drawn guide), sub-buses of neighbouring
+   * lines (around: "split"). Those that route are graded (the worst part's grade for a bus in parts), best first;
+   * the rest keep the refusal they got. Worked out once per bus, after the phase is done.
+   */
+  private optionsOf(gi: number): BusOptions | undefined {
+    if (!(this.pipeline.candidates ?? 0)) return undefined
+    const known = this.optionMemo.get(gi)
+    if (known) return known
+    const g = this.groups[gi]!
+    const out: BusOptions = { candidates: [], tried: [] }
+    this.optionMemo.set(gi, out)
+    let rb: ReturnType<typeof resolveBundle>
+    try {
+      rb = resolveBundle(this.srj, g.cfg, g.index)
+    } catch {
+      return out
+    }
+    if (rb.kind !== "bus" || rb.single || g.cfg.replay !== undefined) return out
+    const base: BundleConfig = { ...g.cfg }
+    delete base.savedMiss
+    const other = rb.layer === "bottom" ? "top" : "bottom"
+    const n = rb.connections.length
+    const tries: { what: string; cfg: BundleConfig }[] = []
+    const plain = !base.tree && !base.branches?.length && (base.entry ?? "direct") === "direct"
+    if (plain && !base.layers && n >= 4) tries.push({ what: `two layers: half the lanes on ${rb.layer}, half on ${other} (layers)`, cfg: { ...base, layers: [rb.layer, other] } })
+    if (plain && !base.autoPath && Array.isArray(base.path)) {
+      tries.push({ what: 'a planned guide (path: "auto")', cfg: { ...base, path: undefined, autoPath: true } })
+      if (!base.layers) tries.push({ what: `the whole bus on ${other} (layer)`, cfg: { ...base, layer: other } })
+    }
+    if (base.around !== "split" && aroundApplies(this.srj, { ...base, around: "split" }, g.index)) tries.push({ what: 'sub-buses of neighbouring lines (around: "split")', cfg: { ...base, around: "split" } })
+    const copper = this.routed.flatMap((r) => r.copper)
+    const pipeline = { ...this.pipeline, candidates: 0 }
+    const one = (cfg: BundleConfig, more: CopperSeg[]) => {
+      const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, g.index))
+      const r = routeBundleRelaxed({ srj: this.srj, routed: [...copper, ...more], stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, g.index, relax, pipeline)
+      return applyLaneWidths(r, resolveBundle(this.srj, cfg, g.index))
+    }
+    const worst = (qs: (BundleQuality | undefined)[]) => qs.reduce<BundleQuality | undefined>((a, q) => (!q ? a : !a || q.score < a.score ? q : a), undefined)
+    for (const t of tries) {
+      // A way the bus can't even be set up for (its pads aren't on that layer, say) isn't an option worth listing.
+      try {
+        resolveBundle(this.srj, t.cfg, g.index)
+      } catch {
+        continue
+      }
+      const guide = this.guideOf(t.cfg)
+      try {
+        stage("options", () => {
+          if (t.cfg.around === "split") {
+            // Sub-buses: each plan's parts in turn, each beside the copper of the parts before it; the first plan
+            // whose parts all route.
+            const plans = aroundPlans(this.srj, t.cfg, g.index, "route", "tried at design time").filter((p) => p.kind === "split")
+            let last: unknown
+            for (const plan of plans) {
+              try {
+                const done: RoutedBundle[] = []
+                for (const p of plan.parts) done.push(one(p, done.flatMap((d) => d.copper)))
+                const quality = worst(done.map((d) => this.qualityOf(d, d.report)))
+                if (!quality) throw new Error("nothing to grade")
+                const parts = done.map((d, k) => ({ lines: plan.parts[k]!.lines ?? d.report.lanes.map((l) => l.connection), used: d.used, cfg: plan.parts[k]! }))
+                out.candidates.push({ what: `${t.what}: ${plan.parts.length} parts`, guide: this.partsGuideOf(t.cfg, parts), quality })
+                return
+              } catch (e) {
+                if (!(e instanceof GuidedLanesError)) throw e
+                last = e
+              }
+            }
+            throw last ?? new GuidedLanesError("BUNDLE_DOES_NOT_FIT", bundleLabel(t.cfg, g.index), "no way to split the bus into sub-buses of two lines or more")
+          }
+          const r = one(t.cfg, [])
+          const quality = this.qualityOf(r, r.report)
+          if (!quality) throw new Error("nothing to grade")
+          out.candidates.push({ what: t.what, guide: this.guideOf(t.cfg, r.used), quality })
+        })
+      } catch (e) {
+        if (!(e instanceof GuidedLanesError)) throw e
+        // Pads that aren't on that layer: not a way to route this bus at all.
+        if (e.code === "LAYER_MISMATCH" && t.cfg.layer !== g.cfg.layer) continue
+        out.tried.push({ what: t.what, guide, refused: `${e.code}: ${e.message.replace(/^\S+ in bundle "[^"]*"( at [^:]*)?: /, "").replace(/\. Fix: .*$/s, "")}` })
+      }
+    }
+    out.candidates.sort((a, b) => b.quality.score - a.quality.score)
+    return out
+  }
+
   /** How many lines a configured bus has, when it resolves. */
   private linesOf(cfg: BundleConfig, index: number): number | undefined {
     try {
@@ -723,6 +824,8 @@ export class GuidedLanesSolver extends BaseSolver {
       report.issues = this.issues(guides)
       const failed = this.failures.flatMap((f) => (f.group !== undefined ? [f.bus] : []))
       if (failed.length) report.failed = failed
+      const options = this.options()
+      if (options) report.options = options
       report.saved = this.saved(guides)
     }
     if (this.unguidedMode === "pass") report.unguided = { connections: [...this.unguided], routed: [] }
