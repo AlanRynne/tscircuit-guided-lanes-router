@@ -1,0 +1,7 @@
+{"s": "007", "ok": true, "routed": 19, "drc": 0, "drcFirst": [], "vias": 19, "len": 483.5, "ms": 126}
+{"s": "008", "ok": true, "routed": 19, "drc": 0, "drcFirst": [], "vias": 19, "len": 749.4, "ms": 147}
+{"s": "009", "ok": true, "routed": 19, "drc": 0, "drcFirst": [], "vias": 19, "len": 573.6, "ms": 131}
+{"s": "010", "ok": true, "routed": 19, "drc": 0, "drcFirst": [], "vias": 19, "len": 717.1, "ms": 148}
+{"id": "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T", "ok": true, "routed": 19, "lines": 19, "drc": 0, "drcFirst": [], "vias": 19, "len": 706.5, "ms": 155}
+{"id": "dataset-srj13__dataset-dist~example-18__B3", "ok": true, "routed": 8, "lines": 8, "drc": 0, "drcFirst": [], "vias": 16, "len": 405.4, "ms": 120}
+{"id": "dataset-srj13__dataset-dist~example-40__B4", "ok": true, "routed": 6, "lines": 6, "drc": 0, "drcFirst": [], "vias": 6, "len": 321.5, "ms": 330}

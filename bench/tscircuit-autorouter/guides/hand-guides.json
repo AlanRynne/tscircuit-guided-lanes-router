@@ -1,0 +1,1486 @@
+{
+ "dataset-srj12-bus-routing__circuits~sample007~sample007.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": 1.2
+   },
+   {
+    "x": 2.7,
+    "y": 1.2,
+    "layer": "bottom"
+   },
+   {
+    "x": -12.5,
+    "y": 1.2
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample008~sample008.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": -10
+   },
+   {
+    "x": 3.5,
+    "y": -10,
+    "layer": "bottom"
+   },
+   {
+    "x": 1.5,
+    "y": -10
+   },
+   {
+    "x": -1.5,
+    "y": -7
+   },
+   {
+    "x": -1.5,
+    "y": 4.2
+   },
+   {
+    "x": -4.5,
+    "y": 7.2
+   },
+   {
+    "x": -13.5,
+    "y": 7.2
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample009~sample009.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 6.5,
+    "y": 0
+   },
+   {
+    "x": 3.2,
+    "y": 0,
+    "layer": "bottom"
+   },
+   {
+    "x": 0.5,
+    "y": 0
+   },
+   {
+    "x": -3.9,
+    "y": -4.4
+   },
+   {
+    "x": -3.9,
+    "y": -16
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0": {
+  "path": [
+   {
+    "x": 7.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "bottom"
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": -0.5,
+    "y": -0.4
+   },
+   {
+    "x": -3.5,
+    "y": -3.4
+   },
+   {
+    "x": -13.5,
+    "y": -3.4
+   }
+  ]
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -15.4
+   },
+   {
+    "x": -10.5,
+    "y": 8.6
+   },
+   {
+    "x": -7.1,
+    "y": 12
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps"
+  },
+  "note": "PASSES: L-shaped tap guide along J1, trunk 4 mm off the pins."
+ },
+ "dataset-srj13__dataset-dist~example-30__B4": {
+  "path": [
+   {
+    "x": 46.5,
+    "y": -6.3
+   },
+   {
+    "x": 40,
+    "y": -6.3
+   },
+   {
+    "x": 32,
+    "y": 1.7
+   },
+   {
+    "x": 32,
+    "y": 7.5
+   },
+   {
+    "x": 28.2,
+    "y": 7.5,
+    "layer": "top"
+   },
+   {
+    "x": 24,
+    "y": 7.5
+   }
+  ],
+  "extra": {
+   "layer": "bottom"
+  },
+  "note": "FAILS: lanes must reverse (ratsnest crosses); swap block errors with placeSwapBlock: a section gaps never all held."
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T2": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -15.4
+   },
+   {
+    "x": -10.5,
+    "y": -3.4
+   },
+   {
+    "x": -3.5,
+    "y": -3.4
+   },
+   {
+    "x": -0.5,
+    "y": -0.4
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps",
+   "branches": [
+    [
+     {
+      "x": -7.0,
+      "y": 8.5
+     },
+     {
+      "x": -7.0,
+      "y": -3.4
+     }
+    ]
+   ]
+  },
+  "note": "FAILS: true T at the pins (Alan 16 Dec). The trunk corner bevel (~2.4 mm) leaves pins with no straight to tap; needs a T-end feature."
+ },
+ "dataset-srj13__dataset-dist~example-18__B3": {
+  "path": [
+   {
+    "x": 42.8,
+    "y": -24.8
+   },
+   {
+    "x": 38.4,
+    "y": -24.8,
+    "layer": "bottom"
+   },
+   {
+    "x": 36.4,
+    "y": -24.8
+   },
+   {
+    "x": 29,
+    "y": -17.4
+   },
+   {
+    "x": 29,
+    "y": 3
+   },
+   {
+    "x": 26,
+    "y": 6
+   },
+   {
+    "x": 22.6,
+    "y": 6,
+    "layer": "top"
+   },
+   {
+    "x": 21,
+    "y": 6
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm"
+  }
+ },
+ "dataset-srj13__dataset-dist~example-40__B4": {
+  "path": [
+   {
+    "x": 55.3,
+    "y": -15.7
+   },
+   {
+    "x": 55.3,
+    "y": 0.5
+   },
+   {
+    "x": 23.3,
+    "y": 0.5
+   },
+   {
+    "x": 21.3,
+    "y": 2.5
+   },
+   {
+    "x": 21.3,
+    "y": 3.6,
+    "layer": "top"
+   },
+   {
+    "x": 21.3,
+    "y": 7.6
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps"
+  }
+ },
+ "dataset-srj12-bus-routing__circuits~sample010~sample010.circuit.simple-route__B0#T3": {
+  "path": [
+   {
+    "x": -10.5,
+    "y": -5.3
+   },
+   {
+    "x": -3.5,
+    "y": -5.3
+   },
+   {
+    "x": -0.5,
+    "y": -2.3
+   },
+   {
+    "x": -0.5,
+    "y": 9
+   },
+   {
+    "x": 2.5,
+    "y": 12
+   },
+   {
+    "x": 5.5,
+    "y": 12,
+    "layer": "top"
+   },
+   {
+    "x": 7.5,
+    "y": 12
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "entry": "taps",
+   "branches": [
+    [
+     {
+      "x": -10.5,
+      "y": 8.5
+     },
+     {
+      "x": -10.5,
+      "y": -5.3
+     }
+    ],
+    [
+     {
+      "x": -10.5,
+      "y": -15.4
+     },
+     {
+      "x": -10.5,
+      "y": -5.3
+     }
+    ]
+   ]
+  }
+ },
+ "dataset-srj13__dataset-dist~example-30__B4#R": {
+  "path": [
+   {
+    "x": 46.5,
+    "y": -6.3
+   },
+   {
+    "x": 40.2,
+    "y": -6.3
+   },
+   {
+    "x": 37,
+    "y": -3.1
+   },
+   {
+    "x": 37,
+    "y": 7.85
+   },
+   {
+    "x": 31,
+    "y": 7.85,
+    "layer": "top"
+   },
+   {
+    "x": 24,
+    "y": 7.85
+   }
+  ],
+  "extra": {
+   "layer": "bottom",
+   "pcbTraceSpacing": "0.5mm"
+  },
+  "note": "PASSES with the swap-block fix (branch claude/swap-livelock-fix): lanes reverse in a swap block on the clear vertical leg at x=37; 0.5 mm pitch, guide 0.35 mm off the pad centre to clear the 0402s."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#e14.35": {
+  "path": [
+   {
+    "x": 54.7,
+    "y": -21.5
+   },
+   {
+    "x": 54.7,
+    "y": -1.5
+   },
+   {
+    "x": 48,
+    "y": -1.5
+   },
+   {
+    "x": 48,
+    "y": 11.2
+   },
+   {
+    "x": 14.35,
+    "y": 11.2
+   },
+   {
+    "x": 14.35,
+    "y": 9.9
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps"
+  },
+  "note": "PASSES (dev + PR 57/59): 6/6, DRC 0, 0 vias, 372 mm, 0.33 s (default: 1 via, 291 mm, 6.4 s). Pins face away from the header, so the bus comes down the header's far (east) side as a tap row, which keeps lane order. Chip end shifted 0.1 mm so the 0.3 mm lanes meet the 0.5 mm pins with no tiny jogs. The straight guide #h3 also passes but with a 10-via swap block."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#h3": {
+  "path": [
+   {
+    "x": 14.25,
+    "y": 10.6
+   },
+   {
+    "x": 14.25,
+    "y": 12.2
+   },
+   {
+    "x": 42,
+    "y": 12.2
+   },
+   {
+    "x": 42,
+    "y": -13.84
+   },
+   {
+    "x": 50,
+    "y": -13.84
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm"
+  },
+  "note": "passes with a 10-via swap block (410.9 mm); superseded by #e14.35"
+ },
+ "dataset-srj13__dataset-dist~example-09__B5#no186": {
+  "drop": [
+   "source_trace_186"
+  ],
+  "path": [
+   {
+    "x": 50.6,
+    "y": -7.5
+   },
+   {
+    "x": 50.6,
+    "y": -16.5
+   },
+   {
+    "x": 5,
+    "y": -16.5
+   },
+   {
+    "x": 5,
+    "y": 7.75
+   },
+   {
+    "x": 11.0,
+    "y": 7.75
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.28mm",
+   "entry": "taps"
+  },
+  "note": "5 of 6 route (DRC 0, 0 vias, 410 mm): U-turn under the board keeps lane order; taps along the SOIC column from inside the chip outline. The 6th pin (source_trace_186) is a corner pin on the QFP top row: a direct-entry end cannot split one lane off to another side. Default: 6/6, 16 vias, 308 mm."
+ },
+ "dataset-srj13__dataset-dist~example-15__B10#v-22.6": {
+  "path": [
+   {
+    "x": -7.2,
+    "y": -21
+   },
+   {
+    "x": -7.2,
+    "y": -22.6,
+    "layer": "bottom"
+   },
+   {
+    "x": -7.2,
+    "y": -24.5
+   },
+   {
+    "x": 5.53,
+    "y": -37.23
+   },
+   {
+    "x": 5.53,
+    "y": -41.3,
+    "layer": "top"
+   },
+   {
+    "x": 5.53,
+    "y": -42.4
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.4mm"
+  },
+  "note": "FAILS SWAP_NO_ROOM: 17-lane full reversal needs 17.4 mm of straight; kinks added for room (#h4-#h10) leave sub-0.2 mm jogs. Default: 36 vias, 586 mm."
+ },
+ "dataset-srj18__samples~sample002__B1#y-21.85": {
+  "dedupe": true,
+  "path": [
+   {
+    "x": 19,
+    "y": -21.85
+   },
+   {
+    "x": -10.5,
+    "y": -21.85
+   },
+   {
+    "x": -10.5,
+    "y": 16.5
+   },
+   {
+    "x": -2.62,
+    "y": 16.5
+   },
+   {
+    "x": -2.62,
+    "y": 12.9,
+    "layer": "top"
+   },
+   {
+    "x": -2.62,
+    "y": 9.9
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps",
+   "layer": "bottom"
+  },
+  "note": "FAILS tap stand-off: dataset lists each line twice (source_trace_N and source_net_N); routed 8 with dedupe. Everything fits except the tap under the big TH part: lane 1.22 mm from a 1.7 mm TH pad centre, router wants a square exit + 45 jog. 0.25 mm pitch variant (#u12.9) hit placeSwapBlock \"gaps never all held\" again."
+ },
+ "dataset-srj13__dataset-dist~example-23__B0#cw": {
+  "path": [
+   {
+    "x": -17.5,
+    "y": -2.6
+   },
+   {
+    "x": -7.4,
+    "y": -2.6
+   },
+   {
+    "x": -7.4,
+    "y": 13.5
+   },
+   {
+    "x": -30.6,
+    "y": 13.5
+   },
+   {
+    "x": -30.6,
+    "y": -17.6
+   },
+   {
+    "x": -37.1,
+    "y": -24.1
+   },
+   {
+    "x": -40.6,
+    "y": -24.1,
+    "layer": "top"
+   },
+   {
+    "x": -42.3,
+    "y": -24.1
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": "auto"
+  },
+  "note": "FAILS SWAP_NO_ROOM: QFP corner group into a connector needs a full 17-lane reversal whichever way round the corner the tap row runs (both directions tried, #p5 and #cw); no 20.5 mm straight clear on both layers found. Default: 58 vias, 824 mm."
+ },
+ "dataset-srj13__dataset-dist~example-06__B7#Lx50.0": {
+  "path": [
+   {
+    "x": 50.0,
+    "y": -21.5
+   },
+   {
+    "x": 50.0,
+    "y": -5.45
+   },
+   {
+    "x": 47.0,
+    "y": -2.45
+   },
+   {
+    "x": 30.45,
+    "y": -2.45
+   },
+   {
+    "x": 22,
+    "y": 6
+   },
+   {
+    "x": 14.35,
+    "y": 6
+   },
+   {
+    "x": 14.35,
+    "y": 7.6
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps"
+  },
+  "note": "BEST: 0 vias, 320.5 mm, DRC 0, 0.53 s (default 1 via, 291 mm). Leave the pins downward (between the two pad rows), which keeps lane order, then tap the header from its left side. Supersedes #e14.35 (far side, 372 mm)."
+ },
+ "dataset-srj13__dataset-dist~example-03__B6#a1": {
+  "path": [
+   {
+    "x": 22,
+    "y": 39.8
+   },
+   {
+    "x": -12.5,
+    "y": 39.8
+   },
+   {
+    "x": -17.5,
+    "y": 34.8
+   },
+   {
+    "x": -17.5,
+    "y": 5.1
+   },
+   {
+    "x": -12.5,
+    "y": 0.1
+   },
+   {
+    "x": -6.2,
+    "y": 0.1,
+    "layer": "top"
+   },
+   {
+    "x": -4.3,
+    "y": 0.1
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "approach": {
+    "source_trace_184": [
+     {
+      "x": 17.2,
+      "y": 45.87
+     },
+     {
+      "x": 17.2,
+      "y": 42.2
+     }
+    ],
+    "source_trace_185": [
+     {
+      "x": 14.639999999999999,
+      "y": 45.87
+     },
+     {
+      "x": 14.639999999999999,
+      "y": 42.2
+     }
+    ],
+    "source_trace_186": [
+     {
+      "x": 12.08,
+      "y": 45.87
+     },
+     {
+      "x": 12.08,
+      "y": 42.2
+     }
+    ],
+    "source_trace_187": [
+     {
+      "x": 9.52,
+      "y": 45.87
+     },
+     {
+      "x": 9.52,
+      "y": 42.2
+     }
+    ],
+    "source_trace_188": [
+     {
+      "x": 6.96,
+      "y": 45.87
+     },
+     {
+      "x": 6.96,
+      "y": 42.2
+     }
+    ],
+    "source_trace_189": [
+     {
+      "x": 4.4,
+      "y": 45.87
+     },
+     {
+      "x": 4.4,
+      "y": 42.2
+     }
+    ],
+    "source_trace_190": [
+     {
+      "x": 1.84,
+      "y": 45.87
+     },
+     {
+      "x": 1.84,
+      "y": 42.2
+     }
+    ]
+   }
+  },
+  "note": "PASS 12/12, 22 vias, 774 mm (default 22 vias, 608 mm). TH 2-row header: top-row lanes thread between bottom-row pins with `approach` waypoints; trunk on bottom, via row at the QFP."
+ },
+ "dataset-srj13__dataset-dist~example-20__B14#t5": {
+  "path": [
+   {
+    "x": 50.2,
+    "y": 37.4
+   },
+   {
+    "x": 50.2,
+    "y": 28.8
+   },
+   {
+    "x": 42.8,
+    "y": 28.8
+   },
+   {
+    "x": 42.8,
+    "y": 25.6
+   },
+   {
+    "x": 30.4,
+    "y": 13.2
+   },
+   {
+    "x": 4,
+    "y": 13.2
+   },
+   {
+    "x": 4,
+    "y": 4.25
+   },
+   {
+    "x": 8.2,
+    "y": 4.25,
+    "layer": "top"
+   },
+   {
+    "x": 9.5,
+    "y": 4.25
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": "auto"
+  },
+  "note": "PASS 9/9, 36 vias, 669 mm (default 20, 447). QFN corner taps on bottom (auto vias); forced reversal done by a swap block on a diagonal clear of TH parts."
+ },
+ "dataset-srj13__dataset-dist~example-37__B13#t3": {
+  "path": [
+   {
+    "x": 54,
+    "y": -34.3
+   },
+   {
+    "x": 40.9,
+    "y": -34.3
+   },
+   {
+    "x": 22,
+    "y": -15.4
+   },
+   {
+    "x": 22,
+    "y": 12
+   },
+   {
+    "x": 16,
+    "y": 12
+   },
+   {
+    "x": 16,
+    "y": 9.5,
+    "layer": "top"
+   },
+   {
+    "x": 16,
+    "y": 4.0
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": [
+    {
+     "x": 49.263,
+     "y": -35.6
+    },
+    {
+     "x": 52.503,
+     "y": -38.86
+    },
+    {
+     "x": 47.003,
+     "y": -37.36
+    },
+    {
+     "x": 48.763,
+     "y": -41.1
+    }
+   ]
+  },
+  "note": "PASS 4/4, 12 vias, 334 mm (default 8, 221). One pin on each QFN side: explicit vias just outside each pin, trunk on bottom."
+ },
+ "dataset-srj13__dataset-dist~example-06__B27#t4": {
+  "path": [
+   {
+    "x": 1.8,
+    "y": -30
+   },
+   {
+    "x": 1.8,
+    "y": 6.0
+   },
+   {
+    "x": -3.6,
+    "y": 6.0,
+    "layer": "top"
+   },
+   {
+    "x": -9.6,
+    "y": 6.0
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "1.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": [
+    {
+     "x": -16.153,
+     "y": -24.169
+    },
+    {
+     "x": -12.903,
+     "y": -22.219
+    },
+    {
+     "x": -9.653,
+     "y": -25.469
+    },
+    {
+     "x": -11.603000000000002,
+     "y": -28.719
+    }
+   ],
+   "maxUncoupled": "20mm"
+  },
+  "note": "PASS 4/4, 12 vias, 236 mm (default 0, 134). QFN with a pin on each side; 1.5 mm pitch at the QFP end to dodge two pads; maxUncoupled 20mm."
+ },
+ "dataset-srj13__dataset-dist~example-32__B3#d1": {
+  "path": [
+   {
+    "x": 13.18,
+    "y": 7.4
+   },
+   {
+    "x": 13.18,
+    "y": 4.9,
+    "layer": "bottom"
+   },
+   {
+    "x": 13.18,
+    "y": 3.0
+   },
+   {
+    "x": 38.04,
+    "y": -21.86
+   },
+   {
+    "x": 47.0,
+    "y": -21.86,
+    "layer": "top"
+   },
+   {
+    "x": 50.3,
+    "y": -21.86
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm"
+  },
+  "note": "PASS 4/4, 8 vias, 220 mm (default 8, 208). Plain direct bus on bottom with a via row at each end."
+ },
+ "dataset-srj13__dataset-dist~example-23__B7#t3": {
+  "path": [
+   {
+    "x": 4.3,
+    "y": 4.5
+   },
+   {
+    "x": 4.3,
+    "y": 17.5
+   },
+   {
+    "x": 15.0,
+    "y": 17.5
+   },
+   {
+    "x": 19.4,
+    "y": 21.9
+   },
+   {
+    "x": 19.4,
+    "y": 28.0
+   },
+   {
+    "x": 20.695,
+    "y": 29.295
+   },
+   {
+    "x": 20.695,
+    "y": 39.1,
+    "layer": "top"
+   },
+   {
+    "x": 20.695,
+    "y": 40.7
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "1.27mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": [
+    {
+     "x": 13.75,
+     "y": 11.1
+    },
+    {
+     "x": 13.25,
+     "y": 11.65
+    },
+    {
+     "x": 10.85,
+     "y": 8.75
+    },
+    {
+     "x": 10.85,
+     "y": 8.25
+    },
+    {
+     "x": 10.85,
+     "y": 7.75
+    },
+    {
+     "x": 10.85,
+     "y": 7.25
+    },
+    {
+     "x": 10.85,
+     "y": 6.75
+    },
+    {
+     "x": 10.85,
+     "y": 6.25
+    }
+   ],
+   "maxUncoupled": "20mm"
+  },
+  "note": "PASS 8/8, 18 vias, 385 mm (default 12, 315). QFP corner taps (explicit vias), 1.27 mm pitch on bottom, via row between the 2-row header rows."
+ },
+ "dataset-srj13__dataset-dist~example-28__B8#t1": {
+  "path": [
+   {
+    "x": 7.8,
+    "y": 5.5
+   },
+   {
+    "x": 7.8,
+    "y": 14.3
+   },
+   {
+    "x": 16.8,
+    "y": 14.3
+   },
+   {
+    "x": 21.04,
+    "y": 18.54
+   },
+   {
+    "x": 21.04,
+    "y": 37.0
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": [
+    {
+     "x": 15.75,
+     "y": 10.7125
+    },
+    {
+     "x": 15.25,
+     "y": 11.262500000000001
+    },
+    {
+     "x": 14.75,
+     "y": 10.7125
+    },
+    {
+     "x": 14.25,
+     "y": 11.262500000000001
+    },
+    {
+     "x": 13.75,
+     "y": 10.7125
+    },
+    {
+     "x": 13.25,
+     "y": 11.262500000000001
+    },
+    {
+     "x": 11.3375,
+     "y": 8.75
+    },
+    {
+     "x": 11.3375,
+     "y": 8.25
+    },
+    {
+     "x": 11.3375,
+     "y": 7.75
+    },
+    {
+     "x": 11.3375,
+     "y": 7.25
+    }
+   ],
+   "maxUncoupled": "20mm"
+  },
+  "note": "PASS 10/10, 10 vias, 406 mm (default 9, 331). QFP corner taps with explicit vias, bottom trunk, direct fan into TH header."
+ },
+ "dataset-srj24__samples~sample001__B6#a1": {
+  "dedupe": true,
+  "path": [
+   {
+    "x": -47.2,
+    "y": -5.0
+   },
+   {
+    "x": -30,
+    "y": -5.0
+   },
+   {
+    "x": -13.3,
+    "y": 11.7
+   },
+   {
+    "x": -13.3,
+    "y": 12.9,
+    "layer": "top"
+   },
+   {
+    "x": -13.3,
+    "y": 15.4
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "inner1",
+   "approach": {
+    "source_trace_224": [
+     {
+      "x": -37.4712,
+      "y": -7.7
+     }
+    ],
+    "source_trace_226": [
+     {
+      "x": -40.0112,
+      "y": -7.7
+     }
+    ],
+    "source_trace_228": [
+     {
+      "x": -42.5512,
+      "y": -7.7
+     }
+    ],
+    "source_trace_230": [
+     {
+      "x": -45.0912,
+      "y": -7.7
+     }
+    ]
+   }
+  },
+  "note": "PASS (4 unique lines, duplicates copied): 4 vias, 182 mm per copy. 8-layer, inner1; lanes thread between staggered TH pads with `approach`. Default routed one copy of each (4/8)."
+ },
+ "dataset-srj18__samples~sample002__B3#t1": {
+  "dedupe": true,
+  "path": [
+   {
+    "x": -11.2,
+    "y": -0.6
+   },
+   {
+    "x": -11.2,
+    "y": 14
+   },
+   {
+    "x": 1.3,
+    "y": 14
+   },
+   {
+    "x": 1.3,
+    "y": 23.0
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.5mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": "auto"
+  },
+  "note": "PASS (6 unique lines, duplicates copied): 10 vias, 220 mm per copy; swap fixes the pair order. Default routed one copy of each (6/12)."
+ },
+ "dataset-srj24__samples~sample015__B1#tr12": {
+  "dedupe": true,
+  "bundles": [
+   {
+    "trace": "source_trace_45",
+    "path": [
+     {
+      "x": -3.68,
+      "y": 1.135
+     },
+     {
+      "x": -3.68,
+      "y": -0.2
+     },
+     {
+      "x": -5.75,
+      "y": -2.27
+     },
+     {
+      "x": -5.75,
+      "y": -10.53
+     },
+     {
+      "x": -5.309999999999999,
+      "y": -10.97
+     },
+     {
+      "x": -3.97,
+      "y": -10.97
+     }
+    ]
+   },
+   {
+    "trace": "source_trace_110",
+    "path": [
+     {
+      "x": -5.1625,
+      "y": 2.2
+     },
+     {
+      "x": -4.17,
+      "y": 2.2
+     },
+     {
+      "x": -4.17,
+      "y": 0.45,
+      "layer": "inner1"
+     },
+     {
+      "x": -4.17,
+      "y": -0.3
+     },
+     {
+      "x": -2.07,
+      "y": -2.4
+     },
+     {
+      "x": -2.07,
+      "y": -8.3,
+      "layer": "top"
+     },
+     {
+      "x": -2.07,
+      "y": -9.475
+     }
+    ]
+   }
+  ],
+  "note": "PASS (2 unique crossing lines as `trace` bundles, duplicates copied): 2 vias, 28 mm; one line on inner1. Default routed one copy (2/4)."
+ },
+ "dataset-srj05__sparkfun-boards~SparkFun-SD-Card-Breakout~sample057_SparkFun-SD-Card-Breakout.circuit.simple-route__B0#tr7": {
+  "bundles": [
+   {
+    "trace": "source_net_0",
+    "path": [
+     {
+      "x": -17.3,
+      "y": -1.2699999999999996
+     },
+     {
+      "x": -16.6,
+      "y": -1.2699999999999996
+     },
+     {
+      "x": -16.04996299999978,
+      "y": -0.719962999999779
+     },
+     {
+      "x": -11.2,
+      "y": -0.719962999999779
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_2",
+    "path": [
+     {
+      "x": -17.3,
+      "y": 6.350000000000001
+     },
+     {
+      "x": -16.6,
+      "y": 6.350000000000001
+     },
+     {
+      "x": -14.67,
+      "y": 4.42
+     },
+     {
+      "x": -11.2,
+      "y": 4.42
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_3",
+    "path": [
+     {
+      "x": -17.3,
+      "y": 3.8100000000000005
+     },
+     {
+      "x": -16.6,
+      "y": 3.8100000000000005
+     },
+     {
+      "x": -15.420043000000003,
+      "y": 2.6300430000000015
+     },
+     {
+      "x": -11.2,
+      "y": 2.6300430000000015
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_4",
+    "path": [
+     {
+      "x": -18.41,
+      "y": 1.27
+     },
+     {
+      "x": -16.8,
+      "y": 1.27
+     },
+     {
+      "x": -16.27,
+      "y": 1.8
+     },
+     {
+      "x": -8.9,
+      "y": 1.8
+     },
+     {
+      "x": -8.1,
+      "y": 1.0
+     },
+     {
+      "x": -8.1,
+      "y": -2.42
+     },
+     {
+      "x": -8.9,
+      "y": -3.22
+     },
+     {
+      "x": -9.9,
+      "y": -3.22
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_5",
+    "path": [
+     {
+      "x": -17.3,
+      "y": -6.35
+     },
+     {
+      "x": -16.6,
+      "y": -6.35
+     },
+     {
+      "x": -14.800029000000064,
+      "y": -8.149970999999937
+     },
+     {
+      "x": -11.2,
+      "y": -8.149970999999937
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_6",
+    "path": [
+     {
+      "x": -17.3,
+      "y": -8.89
+     },
+     {
+      "x": -16.6,
+      "y": -8.89
+     },
+     {
+      "x": -15.640007000000075,
+      "y": -9.849992999999927
+     },
+     {
+      "x": -11.2,
+      "y": -9.849992999999927
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_7",
+    "path": [
+     {
+      "x": -17.3,
+      "y": 11.43
+     },
+     {
+      "x": -16.6,
+      "y": 11.43
+     },
+     {
+      "x": -14.450017000000159,
+      "y": 9.280017000000157
+     },
+     {
+      "x": -11.2,
+      "y": 9.280017000000157
+     }
+    ],
+    "maxUncoupled": "15mm"
+   },
+   {
+    "trace": "source_net_8",
+    "path": [
+     {
+      "x": -17.3,
+      "y": 8.89
+     },
+     {
+      "x": -16.6,
+      "y": 8.89
+     },
+     {
+      "x": -14.489895000000125,
+      "y": 6.779895000000125
+     },
+     {
+      "x": -11.2,
+      "y": 6.779895000000125
+     }
+    ],
+    "maxUncoupled": "15mm"
+   }
+  ],
+  "note": "PASS as 8 `trace` bundles, 0 vias, 78 mm (default FAILED). Not a bus: vias between the rows block a uniform bus. One line enters its SD pad from behind (under the card), questionable on a real socket. A via row on a single `trace` bundle failed with \"no lane runs on the line\" (possible bug)."
+ },
+ "dataset-srj13__dataset-dist~example-34__B0#s2": {
+  "path": [
+   {
+    "x": -12.2,
+    "y": -6.8
+   },
+   {
+    "x": -28,
+    "y": -6.8
+   },
+   {
+    "x": -41.7,
+    "y": -20.5
+   },
+   {
+    "x": -46.0,
+    "y": -20.5,
+    "layer": "top"
+   },
+   {
+    "x": -49.6,
+    "y": -20.5
+   }
+  ],
+  "extra": {
+   "pcbTraceSpacing": "0.3mm",
+   "entry": "taps",
+   "layer": "bottom",
+   "vias": "auto",
+   "branches": [
+    [
+     {
+      "x": -23.4,
+      "y": -0.6
+     },
+     {
+      "x": -23.4,
+      "y": -6.8
+     }
+    ]
+   ]
+  },
+  "note": "FAILS SWAP_NO_ROOM: QFP 3-sided group into connector, forced 17-lane reversal; best clear straight on both layers is ~17.4 mm, block needs 17.6 + 0.4."
+ }
+}
