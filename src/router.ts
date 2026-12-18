@@ -153,6 +153,8 @@ interface Stub {
   j: number
   /** The same stub with its straight exit `extra` mm longer (stub tuning's room for meanders). */
   grow?: (extra: number) => Stub
+  /** Its jog joins the lane at a shallower angle than 45°, the minimum segment long (D-040). */
+  shallow?: boolean
 }
 
 /* ------------------------------------------------------------------ */
@@ -301,13 +303,14 @@ export const innerCutFactor = (turnDeg: number) =>
  * Leave the pad along `e`, then one 45° jog onto the lane line through S along u.
  * Returns the stub from the pad centre to the join point J, and J's distance along the lane line.
  */
-export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { label: string }, at: string): Stub {
+export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { label: string }, at: string, minJog = 0): Stub {
   const n = perpLeft(u)
   const qLat = dot(sub(Q, S), n)
   const c = dot(e, u)
   const toward = -Math.sign(qLat)
   const eLat = Math.sign(Math.round(dot(e, n) * 1e6))
   let pts: Pt[]
+  let shallow = false
   if (!isMultipleOf45(u) || !isMultipleOf45(e)) {
     // Any-angle lane or pad: leave along e, stopping at the lane line
     // if e reaches it first, then one jog at 45° to the lane onto it.
@@ -328,7 +331,11 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
     // A pad a hair off the lane line (under 1e-4 mm, float noise in imported boards) exits straight; the exit
     // still ends on the lane line, so the lane's core keeps its offset exactly (via rows, swaps and zones find
     // their lanes there).
-    pts = Math.abs(qLat) < 1e-4 ? [Q, add(A, mul(n, -qLat))] : [Q, A, add(add(A, mul(u, Math.abs(qLat))), mul(n, -qLat))]
+    // A lane a little off its pad (a bus narrower or wider than its pads' pitch, D-040): a 45° jog would be under
+    // the minimum segment, so the jog joins at a shallower angle, just the minimum long.
+    const along = Math.abs(qLat) * Math.SQRT2 < minJog - 1e-9 ? Math.sqrt(minJog * minJog - qLat * qLat) : Math.abs(qLat)
+    pts = Math.abs(qLat) < 1e-4 ? [Q, add(A, mul(n, -qLat))] : [Q, A, add(add(A, mul(u, along)), mul(n, -qLat))]
+    if (Math.abs(qLat) >= 1e-4 && along !== Math.abs(qLat)) shallow = true
   } else if (c > 0.7) {
     if (Math.abs(qLat) < 1e-4) pts = [Q]
     else if (eLat !== toward) return fail("AMBIGUOUS_PAD_EXIT", b, "the pad exits diagonally away from its lane", at)
@@ -342,7 +349,7 @@ export function buildStub(Q: Pt, e: Pt, S: Pt, u: Pt, exitLen: number, b: { labe
     pts = r < 1e-6 ? [Q, A] : [Q, A, add(A, mul(add(u, e), r))]
   } else return fail("AMBIGUOUS_PAD_EXIT", b, "the pad faces away from the path", at)
   const J = pts[pts.length - 1]!
-  return { pts, j: dot(sub(J, S), u) }
+  return { pts, j: dot(sub(J, S), u), ...(shallow ? { shallow } : {}) }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1335,6 +1342,11 @@ export interface RouteContext {
   stackup?: Stackup
   /** Delay per mm by layer (ps/mm); default src/delay.ts's `defaultDelayPerMm` (the impedance solver's). */
   delayPerMm?: DelayPerMmFn
+  /**
+   * Set on the last try of a bundle refused for jogs under the minimum segment (D-040): a stub whose 45° jog would
+   * be that short joins its lane at a shallower angle instead, the minimum long; each such stub is listed here.
+   */
+  shallowJogs?: string[]
 }
 
 /**
@@ -1399,7 +1411,28 @@ export function routeBundle(ctx: RouteContext, cfg: BundleConfig, index: number)
     if (snapped) return snapped
     const slid = slideAndRetry(ctx, cfg, index, err)
     if (slid) return slid
+    const shallow = shallowAndRetry(ctx, cfg, index, err)
+    if (shallow) return shallow
     throw err
+  }
+}
+
+/**
+ * Last try for a bundle refused for jogs under the minimum segment that snapping didn't clear (a bus at another
+ * pitch than its pads, D-040): route again with those stubs joining their lanes at a shallower angle than 45°, the
+ * minimum segment long. The report lists them (`shallowJogs`). A bundle that routes at 45° never gets here, nor
+ * one with `snap: false` (it refuses, as before).
+ */
+function shallowAndRetry(ctx: RouteContext, cfg: BundleConfig, index: number, first: unknown): RoutedBundle | undefined {
+  if (ctx.shallowJogs || cfg.snap === false || !(first instanceof GuidedLanesError) || !shortJogs(first).length) return undefined
+  const shallowJogs: string[] = []
+  try {
+    const r = routeBundleOnce({ ...ctx, shallowJogs }, cfg, index)
+    if (shallowJogs.length) r.report.shallowJogs = [...new Set(shallowJogs)]
+    return r
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+    return undefined
   }
 }
 
@@ -2166,6 +2199,7 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
       const e = exits.get(pad)!
       const at = `${which} stub of ${name} (${pad.label})`
       const a0 = padHalfExtent(pad, e) + lmin
+      const minJog = ctx.shallowJogs ? lmin : 0
       // Lengthen the straight exit until the jog clears the other pads at this end (a second row of pins).
       // The lane line is checked too, up to just past the farthest pad at this end.
       const others = group.filter((g) => g !== pad && g.shape)
@@ -2175,14 +2209,15 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
         const pts = reach > st.j ? [...st.pts, add(S, mul(u, reach))] : st.pts
         return pts.every((q, k) => k === 0 || (k === pts.length - 1 && q === J) || others.every((g) => segShapeDist(pts[k - 1]!, q, g.shape!) - w / 2 >= rb.clearance - 1e-6))
       }
-      const tag = (st: Stub, a: number): Stub => Object.assign(st, { grow: (extra: number) => buildStub(pad.pos, e, S, u, a + extra, rb, at) })
-      const first = tag(buildStub(pad.pos, e, S, u, a0, rb, at), a0)
-      if (clear(first)) return first
+      const tag = (st: Stub, a: number): Stub => Object.assign(st, { grow: (extra: number) => buildStub(pad.pos, e, S, u, a + extra, rb, at, minJog) })
+      const noted = (st: Stub) => (st.shallow && ctx.shallowJogs?.push(`${name} (${pad.label})`), st)
+      const first = tag(buildStub(pad.pos, e, S, u, a0, rb, at, minJog), a0)
+      if (clear(first)) return noted(first)
       for (let a = a0 + 0.25; a <= a0 + 8; a += 0.25) {
-        const st = buildStub(pad.pos, e, S, u, a, rb, at)
-        if (clear(st)) return tag(st, a)
+        const st = buildStub(pad.pos, e, S, u, a, rb, at, minJog)
+        if (clear(st)) return noted(tag(st, a))
       }
-      return first
+      return noted(first)
     }
     let tap = tapOf.get(name)
     if (tap && branchPaths.length) {

@@ -76,6 +76,7 @@ export const WARNING_CODES = {
   AROUND_FORK: "The bus didn't fit its guide; it was forked round what was in the way and joined again",
   AROUND_SPLIT: "The bus couldn't be routed as one; it was split into sub-buses",
   SNAPPED: "An end of the guide was shifted sideways onto its pads",
+  SHALLOW_JOGS: "Some stubs join their lanes at a shallow angle, not 45°, because the bus's pitch differs from its pads'",
   RELAX_KEPT_STAGE1: "Relaxing the guide didn't give a better route; the guide was kept as routed",
   PLANE_GAP: "A lane crosses a gap in its reference plane",
   CROSSTALK: "Lanes of two bundles run side by side over the crosstalk budget",
@@ -405,6 +406,10 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
   }
   if (r.snapped && (r.snapped.start || r.snapped.end))
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.shallowJogs?.length) {
+    const list = r.shallowJogs.length > 4 ? `${r.shallowJogs.slice(0, 4).join(", ")} and ${r.shallowJogs.length - 4} more` : r.shallowJogs.join(", ")
+    out.push({ severity: "info", code: "SHALLOW_JOGS", bus, what: `${WARNING_CODES.SHALLOW_JOGS}: a 45° jog would be under the minimum segment, so these join at a shallower angle, the minimum long: ${list}. For 45° jogs everywhere, set the bus's pitch (pcbTraceSpacing) to its pads' pitch`, fixes: [] })
+  }
   if (r.slid)
     out.push({ severity: "info", code: "SLID", bus, what: `pads beside the trunk sat inside the band, so the trunk was routed ${Math.abs(r.slid.by)} mm to the ${r.slid.by > 0 ? "left" : "right"} of the drawn line, back onto it by one 45° jog before its end`, fixes: accept("write the slid guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)

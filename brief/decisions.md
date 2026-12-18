@@ -175,6 +175,11 @@ At design time (`check`, or `candidates: n`), every split plan of a bus the phas
 Why: Alan (18 Dec) asked why srj13-20 J5_U2's pick wasn't its better split; it had never been compared, only the first split that routed was kept. Grading every split costs nothing more at design time (the splits are routed for the options anyway) and nothing at build time. Splits rank like a bus's parts in the lanes file: grade, then score, worst part. On J5_U2 with the 3-part split forced first (C 74, a part crowding other pads), check hands back the 10 + 7 split (C 79, 32 mm less copper); both guides replay in about 1.2 s with the grade check gave them (17/17, 34 vias, 0 DRC).
 Code: src/solver.ts (preferBestSplits, optionsOf).
 
+### D-040 · 2026-12-18 · A stub jog under the minimum segment may join at a shallower angle than 45° · in force
+Where a bus's pitch differs from its pads' (0.4 mm lanes from 0.5 mm pads), some lanes sit only a little off their pads, and a 45° jog onto them is under the minimum segment. When snapping the guide's ends doesn't clear that, the bus is routed once more with those jogs joining at a shallower angle, exactly the minimum segment long; every other segment stays at 45°. It is a last try: a bus that routes with 45° jogs (directly or snapped) is unchanged, and `snap: false` still refuses. The report lists the stubs (`shallowJogs`) with an info note `SHALLOW_JOGS` saying that setting the bus's pitch to its pads' keeps them at 45°. The pitch stays the designer's (D-035).
+Why: srj13-20 J1_U1 at 0.4 mm pitch couldn't leave J1's 0.5 mm pads (jogs of 0.07 to 0.21 mm against a 0.225 mm minimum). Alan chose this over strict 45° and over a staggered neck-down (card, 18 Dec 15:41 UTC); short angled fan-ins are normal at fine-pitch parts, and a pair's fan-in jog already may be short (Phase 1). On J1_U1 with around: "split" it now routes as 7 + 8 lines instead of 3 × 5, in 16 s instead of 40 s, though with 46 vias against 44 (C 60 against C 67).
+Code: src/router.ts (buildStub, shallowAndRetry), src/issues.ts.
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
