@@ -8,7 +8,7 @@ import { AUTO_SPLIT_ON, aroundApplies, aroundPlans, aroundReport, SPLIT_ON, type
 import { guideOf as rawGuideOf, partsGuideOf as rawPartsGuideOf, partsOf } from "./guide"
 import { labelLines, namesOf } from "./line-names"
 import { canonical, guideHash, hash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
-import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
+import { errorIssue, IssueList, WARNING_CODES, routedIssues, type BlockedBy, type LaneIssue } from "./issues"
 import { routedLengths } from "./measure"
 import { measureQuality } from "./quality"
 import { withFanoutExits } from "./fanout"
@@ -663,22 +663,35 @@ export class GuidedLanesSolver extends BaseSolver {
     return out
   }
 
-  private blame = new Map<number, { bus: string; saved: boolean }[]>()
+  private blame = new Map<number, BlockedBy[]>()
 
   /**
    * The other buses in a failed bus's way (brief D-031), and whether each was replayed from saved routes: worked
    * out once, against the copper the phase kept.
    */
-  private blockersOf(gi: number, err: Error): { bus: string; saved: boolean }[] {
+  private blockersOf(gi: number, err: Error): BlockedBy[] {
     if (!(err instanceof GuidedLanesError)) return []
     let out = this.blame.get(gi)
     if (out) return out
     const g = this.groups[gi]!
     const copper = this.routed.flatMap((r) => r.copper)
-    const names = stage("blame", () => blameFor(this.srj, copper, g.cfg, g.index, err, this.params.quality))
-    out = names.map((bus) => {
+    // Routed again without the blockers found so far (D-041): stage 1 and the planner as the phase runs them, no relax.
+    // A bus in parts (its own, or a split the phase tried last) routes part by part, each against the parts before it.
+    const parts = g.at >= 0 ? g.plans![g.at]!.parts : [g.cfg]
+    const retry = (c: CopperSeg[]) => {
+      const mine: CopperSeg[] = []
+      try {
+        for (const p of parts) mine.push(...routeBundleRelaxed({ srj: this.srj, routed: [...c, ...mine], stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, p, g.index, undefined, this.pipeline).copper)
+        return { copper: mine }
+      } catch (e) {
+        if (e instanceof GuidedLanesError) return e
+        throw e
+      }
+    }
+    const found = stage("blame", () => blameFor(this.srj, copper, g.cfg, g.index, err, this.params.quality, retry))
+    out = found.map(({ bus, stretch }) => {
       const other = this.groups.find((h) => bundleLabel(h.cfg, h.index) === bus)
-      return { bus, saved: other?.cfg.replay !== undefined }
+      return { bus, saved: other?.cfg.replay !== undefined, ...(stretch ? { stretch } : {}) }
     })
     this.blame.set(gi, out)
     return out

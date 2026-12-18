@@ -284,4 +284,48 @@ describe("who is in a refused bus's way (D-031)", () => {
     // Nothing else routed: nobody to blame.
     expect(blockersOf({ srj, routed: [] }, rb, err)).toEqual([])
   })
+
+  test("every blocker at once: routed again without the first, whoever it runs into next is named too (D-041)", async () => {
+    const { everyBlocker, stretchOf } = await import("../src/pipeline")
+    const { resolveBundle } = await import("../src/bundle")
+    const srj = twoBuses()
+    const rb = resolveBundle(srj, { bus: "A" }, 0)
+    const seg = (bundle: string, x0: number, x1: number, y: number, layer = "top"): CopperSeg => ({ a: { x: x0, y }, b: { x: x1, y }, width: 0.2, layer, connection: `${bundle}0`, bundle, role: "lane" })
+    const routed = [seg("B", -5, 5, 0), seg("C/2", 10, 20, 0), seg("D", -20, -10, 9)]
+    const hit = (bus: string) => new GuidedLanesError("OBSTACLE_COLLISION", "A", `passes 0.000 mm from a trace of ${bus}0 (${bus}); needs 0.1 mm`)
+    // Stand-in routing: A runs along y = 0 and refuses the first bus still in its way, left to right.
+    const route = [seg("A", -30, 30, 0)]
+    const tries: string[][] = []
+    const retry = (copper: CopperSeg[]) => {
+      tries.push([...new Set(copper.map((c) => c.bundle))])
+      const first = ["B", "C/2"].find((b) => copper.some((c) => c.bundle === b))
+      return first ? hit(first.replace(/\/\d+$/, "")) : { copper: route }
+    }
+    const out = everyBlocker({ srj, routed }, rb, hit("B"), undefined, retry)
+    // B named first, then C (a part counts as its bus); D is nowhere near A's way, so it is never named.
+    expect(out.names).toEqual(["B", "C"])
+    expect(out.routed?.copper).toBe(route)
+    expect(tries).toEqual([["C/2", "D"], ["D"]])
+    // Without a retry: the first blocker only, as before.
+    expect(everyBlocker({ srj, routed }, rb, hit("B")).names).toEqual(["B"])
+    // The stretch of B's copper in A's way: on A's layer, end to end along it.
+    expect(stretchOf([seg("B", -5, 5, 0)], route, 0.15)).toEqual({ layer: "top", from: { x: -5, y: 0 }, to: { x: 5, y: 0 } })
+    // Copper on the other layer isn't in the way.
+    expect(stretchOf([seg("B", -5, 5, 0, "bottom")], route, 0.15)).toBeUndefined()
+  })
+
+  test("the fixes name every saved blocker, and offer moving one to the other layer where it crosses (D-041)", async () => {
+    const { fixesFor } = await import("../src/issues")
+    const err = new GuidedLanesError("OBSTACLE_COLLISION", "A", "passes 0.000 mm from a trace of B0 (B); needs 0.1 mm")
+    const fixes = fixesFor(err, { bus: "A", path: "auto" }, {
+      blockedBy: [
+        { bus: "B", saved: true, stretch: { layer: "top", from: { x: -5, y: 0 }, to: { x: 5, y: 0 } } },
+        { bus: "C", saved: true },
+      ],
+    })
+    const together = fixes.find((f) => f.kind === "mechanical" && f.together)
+    expect(together).toMatchObject({ together: ["B", "C"], guide: { before: ["B", "C"] } })
+    const q = fixes.find((f) => f.kind === "design" && /another layer/.test(f.question))
+    expect(q?.kind === "design" && q.options.map((o) => o.label)).toEqual(["Route them together, this one first", "Move B to bottom there"])
+  })
 })
