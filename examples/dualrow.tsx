@@ -48,6 +48,12 @@ export const dualRowFixtures: (Fixture & { expect?: string })[] = [
     board: row2Board(),
   },
   {
+    id: "ROW2-AUTO",
+    title: 'Two-row connector with path: "auto": the planner plans the guide, the far row dips under the near row on it',
+    bundles: [{ bus: "DATA", pcbTraceSpacing: `${ROW2_PITCH}mm`, path: "auto", farRow: true }],
+    board: row2Board(),
+  },
+  {
     id: "ROW2-PLAIN",
     title: "The same connector without farRow: the router refuses it",
     expect: "LANE_ORDER_MISMATCH",

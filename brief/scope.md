@@ -8,7 +8,7 @@ Guided lanes is **not a general router**. It supplements tscircuit: it cleanly r
 | --- | --- |
 | Buses, differential pairs, single guided nets | N lanes at an exact pitch along a guide; pairs keep their gap; `trace` for one net |
 | Guides with branches, taps and trees | `branches`, `tapPoints`, `tree` planners; T ends from the middle of a pin row (`tee`); a trunk that slides off keys beside it (`slide`, D-017) |
-| Layer changes | via rows on a guide vertex, split buses across two layers (`layers`), two-row connectors (`farRow`) |
+| Layer changes | via rows on a guide vertex, split buses across two layers (`layers`), two-row connectors (`farRow`, also with `path: "auto"`; a through-hole header's far row threads between the near row's pads on one layer) |
 | Length, delay, impedance, guards | stub tuning, tuning zones, `match: "delay"`, impedance targets from the stackup, guard lanes, crosstalk budget |
 | Lane order | lane swaps where the far end is wired in another order (`swaps`); pin order suggestions (`suggestPinOrder`) |
 | Several buses in one phase | negotiation: shoves and rip-ups where they meet (never of a bus replayed from saved routes) |
