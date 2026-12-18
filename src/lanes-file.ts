@@ -1,7 +1,7 @@
 import { bundleFromInput, bundleLabel } from "./bundle"
 import type { LaneIssue } from "./issues"
 import type { SavedRoute } from "./saved"
-import type { BundleInput, GuidedLanesReport } from "./types"
+import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
 
 /**
  * The lanes file (`<board>.lanes.json`): what `guided-lanes check` writes for a board, one entry per bus (or pair,
@@ -9,6 +9,9 @@ import type { BundleInput, GuidedLanesReport } from "./types"
  *
  * - `guide`: the guide the bus was routed on (report.guides), or its entry as written when it failed. Pass it back
  *   in the phase's `bundles`, or apply a mechanical fix by replacing it.
+ * - `quality` (routed buses): the guide's grade (src/quality.ts, D-021).
+ * - `candidates` (design time, D-025): other guides the planner found for a `path: "auto"` bus that also route, each
+ *   graded, best first. The router's pick is `guide`; to take a candidate, replace `guide` with its `guide`.
  * - `issues`: the bus's errors, warnings and notes, each with its fixes (src/issues.ts).
  * - `status`: "routed", "failed", or "skipped" when the phase failed as a whole before reaching it.
  * - `key`, `routes` (routed buses): its routes in tscircuit's saved-path shape and the key they replay under. Pass
@@ -26,12 +29,22 @@ export interface LanesEntry {
   /** The routing phase the bus is in, as the board names it (`<autoroutingphase name>`), when known. */
   phase?: string
   guide: BundleInput
+  /** Routed buses: the guide's grade (src/quality.ts): of the bus's first part when it was routed in parts. */
+  quality?: BundleQuality
+  /** Design time: runners-up to `guide` for a `path: "auto"` bus, each a whole guide that routes, best grade first. */
+  candidates?: LanesCandidate[]
   issues: LaneIssue[]
   /** Routed buses: the key the routes replay under (`guide.pads.rules` hashes). */
   key?: string
   /** The guide hash of the bus's entry as written, when it isn't `guide`: that entry replays too. */
   written?: string
   routes?: SavedRoute[]
+}
+
+/** A runner-up guide (D-025): route on it by putting it in the bus's `guide`. */
+export interface LanesCandidate {
+  guide: BundleInput
+  quality: BundleQuality
 }
 
 export interface LanesFile {
@@ -62,7 +75,10 @@ export function lanesFileOf(reports: PhaseReport[]): LanesFile {
       const issues = (report.issues ?? []).filter((x) => x.bus === name)
       const status = failed.has(name) ? "failed" : routed.has(name) || report.bundles.some((b) => b.bundle.split("/")[0] === name || b.bundle.startsWith(`${name}~`)) ? "routed" : "skipped"
       const saved = status === "routed" ? report.saved?.[name] : undefined
-      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
+      const mine = status === "routed" ? report.bundles.filter((b) => b.bundle === name || b.bundle.split("/")[0] === name || b.bundle.startsWith(`${name}~`) || b.around?.of === name) : []
+      const quality = mine[0]?.quality
+      const candidates = mine.length === 1 ? mine[0]!.candidates : undefined
+      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, ...(quality ? { quality } : {}), ...(candidates?.length ? { candidates } : {}), issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
     }
     const phaseIssues = (report.issues ?? []).filter((x) => x.bus === "(phase)")
     if (phaseIssues.length) file.phase = [...(file.phase ?? []), ...phaseIssues]

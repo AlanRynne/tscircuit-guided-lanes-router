@@ -7,7 +7,7 @@ import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resol
 import { cleanPath } from "./path"
 import { QUALITY_BOUNDS, measureQuality } from "./quality"
 import { routeBundle, routePlan, type RouteContext } from "./router"
-import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
+import type { BundleConfig, BundleQuality, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
 import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, planDirectPath } from "./autopath"
@@ -66,6 +66,11 @@ export interface PipelineOptions {
   selectors?: Map<string, string>
   /** How guide quality is graded; `path: "auto"` avoids what its courtesy term counts. */
   quality?: import("./types").QualityOptions
+  /**
+   * Design time (D-025): with `path: "auto"`, also route up to this many other plans (the other way out of the pads,
+   * other exits, the dip-averse plan) and return those that pass, graded, as `candidates`. Default 0 (none).
+   */
+  candidates?: number
 }
 
 export interface ResolvedRelaxOptions {
@@ -117,14 +122,23 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one; if that route fails in a
   // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
-    const { routed, planned, cfg: used, tries } = planAndRoute(ctx, cfg, index, relax, opts)
+    const { routed, planned, cfg: used, tries, candidates } = planAndRoute(ctx, cfg, index, relax, opts)
     const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}), ...(used.inwardExits ? { inward: true } : {}) } }
-    return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
+    return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) }, ...(candidates.length ? { candidates } : {}) }
   }
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
   const report = routed.report
   return cfg.savedMiss ? { ...routed, report: { ...report, savedMiss: cfg.savedMiss } } : routed
 }
+
+/** One planned and routed guide of a `path: "auto"` bundle, graded. */
+interface Routed {
+  routed: RoutedBundle
+  planned: AutoPathResult
+  cfg: BundleConfig
+  quality: BundleQuality
+}
+type Candidate = NonNullable<RoutedBundle["candidates"]>[number]
 
 /** At most this many plans per bundle leaving outward, and this many leaving inward; no new one after this long (ms). */
 const MAX_TRIES = 6
@@ -160,6 +174,51 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   const plans = new Map<boolean, number>([[false, 0], [true, 0]])
   const budget = (inward: boolean) => (inward ? INWARD_TRIES : MAX_TRIES)
   const canLeave = (inward: boolean) => plans.get(inward)! < budget(inward) && ([0, 1] as const).every((k) => variants[k].some((v) => v.inward === inward && !banned.has(`${k}:${v.id}`)))
+  // Plan with these bans (and mode, dip cost) and route it; undefined when the plan or its route is refused.
+  let lastPlan: AutoPathResult | undefined
+  const routeOther = (o: { banned: Set<string>; mode?: boolean; dipCost?: number; avoid?: GuidedPt[][] }): Routed | undefined => {
+    try {
+      lastPlan = undefined
+      const p = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned: o.banned, cache, quality: opts.quality, mode: o.mode, ...(o.dipCost !== undefined ? { dipCost: o.dipCost } : {}), ...(o.avoid ? { avoid: o.avoid } : {}) }))
+      lastPlan = p
+      const c: BundleConfig = { ...cfg, autoPath: false, path: p.path, ...(p.layer !== rb.layer ? { layer: p.layer } : {}), ...(p.inward ? { inwardExits: true } : {}) }
+      const r = routeAndRelax(ctx, c, index, relax, opts)
+      if (p.inward && !endsOnPadLayers(ctx, r)) return undefined
+      return { routed: r, planned: p, cfg: c, quality: measureQuality(ctx.srj, { report: r.report, traces: r.traces, guide: p.path }, opts.quality) }
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return undefined
+    }
+  }
+  // Design time (opts.candidates): the runners-up. Plans already routed and passed over come first; then the best
+  // plan leaving the other way (inward/outward) when the pads allow both, and plans that keep away from every guide
+  // found so far (AutoPathOptions.avoid), one per runner-up asked for. Those that route, each a different guide,
+  // best grade first.
+  const candidatesOf = (win: Routed, others: Routed[], bans: Set<string>): Candidate[] => {
+    const n = opts.candidates ?? 0
+    if (n <= 0) return []
+    const sig = (x: Routed) => JSON.stringify(x.planned.path)
+    const pool = [...others]
+    const other = !win.planned.inward
+    if (([0, 1] as const).every((k) => variants[k].some((v) => v.inward === other && !bans.has(`${k}:${v.id}`)))) {
+      const r = routeOther({ banned: bans, mode: other })
+      if (r) pool.push(r)
+    }
+    // A plan that stage 1 refuses is avoided too, so the next one differs; at most one refusal per runner-up asked for.
+    const avoid = [win, ...pool].map((x) => x.planned.path)
+    for (let k = 0, found = 0; k < 2 * n && found < n; k++) {
+      const r = routeOther({ banned: bans, avoid })
+      if (r) found++, pool.push(r)
+      if (!lastPlan) break
+      avoid.push(lastPlan.path)
+    }
+    const seen = new Set([sig(win)])
+    return pool
+      .filter((x) => !seen.has(sig(x)) && (seen.add(sig(x)), true))
+      .sort((a, b) => b.quality.score - a.quality.score)
+      .slice(0, n)
+      .map((x) => ({ used: x.cfg, quality: x.quality }))
+  }
   while ((canLeave(false) || canLeave(true)) && (tries.length === 0 || performance.now() - t0 < TRY_BUDGET_MS)) {
     let planned: AutoPathResult
     try {
@@ -180,18 +239,14 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       // whichever route grades better (D-021). One cost can't do both: a dive under a big part is often worth it,
       // a long run beside the parts on the other layer rarely is.
       const q = measureQuality(ctx.srj, { report: routed.report, traces: routed.traces, guide: planned.path }, opts.quality)
+      let win: Routed = { routed, planned, cfg: used, quality: q }
+      const others: Routed[] = []
       if (q.dip > QUALITY_BOUNDS.dip.good) {
-        try {
-          const alt = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned, cache, quality: opts.quality, dipCost: ALT_DIP_COST }))
-          const altCfg: BundleConfig = { ...cfg, autoPath: false, path: alt.path, ...(alt.layer !== rb.layer ? { layer: alt.layer } : {}), ...(alt.inward ? { inwardExits: true } : {}) }
-          const altRouted = routeAndRelax(ctx, altCfg, index, relax, opts)
-          const qa = measureQuality(ctx.srj, { report: altRouted.report, traces: altRouted.traces, guide: alt.path }, opts.quality)
-          if (qa.score > q.score && (!alt.inward || endsOnPadLayers(ctx, altRouted))) return { routed: altRouted, planned: alt, cfg: altCfg, tries }
-        } catch (e) {
-          if (!(e instanceof GuidedLanesError)) throw e
-        }
+        const alt = routeOther({ banned, dipCost: ALT_DIP_COST })
+        if (alt && alt.quality.score > q.score) [win, others[0]] = [alt, win]
+        else if (alt) others.push(alt)
       }
-      return { routed, planned, cfg: used, tries }
+      return { ...win, tries, candidates: candidatesOf(win, others, banned) }
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e

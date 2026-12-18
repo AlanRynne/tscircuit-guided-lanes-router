@@ -16,3 +16,12 @@ export const REPORT = Symbol.for("guided-lanes.report")
 export type ReportHook = (report: import("./types").GuidedLanesReport, config: GuidedLanesConfig) => void
 
 export type CaptureHook = (srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations) => boolean
+
+/**
+ * While `guided-lanes check` renders a board, the design-time options it asks of every guidedLanes() phase that
+ * doesn't set its own (D-025): how many runners-up to plan per `path: "auto"` bus. A global symbol, as REPORT.
+ */
+export const DESIGN = Symbol.for("guided-lanes.design")
+export type DesignOptions = { candidates?: number }
+/** The design-time candidates count `check` asked for, else undefined. */
+export const designCandidates = () => (globalThis as { [DESIGN]?: DesignOptions })[DESIGN]?.candidates

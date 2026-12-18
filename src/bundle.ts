@@ -74,6 +74,8 @@ export interface RoutedBundle {
   centerline: Pt[]
   /** The config stage 1 routed this from (after planning, relaxing, snapping, shoving): what `report.guide` is read from. */
   used?: BundleConfig
+  /** Design time (PipelineOptions.candidates): other plans that routed, graded, best first (the runners-up). */
+  candidates?: { used: BundleConfig; quality: import("./types").BundleQuality }[]
 }
 
 export interface ResolvedBundle {

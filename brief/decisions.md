@@ -102,6 +102,12 @@ Tap trees get `quality` like direct buses (D-021), measured per line: a tree's d
 Why: on 79 srj13 buses planned as trees, both tree modes kept every pass, 9 grades improved and 1 dropped, and copper in other parts' zones fell about a quarter. At the direct planner's full rates one tree was lost to OBSTACLE_COLLISION. On a board where the comb moves its trunk round an obstacle, the copper estimate had picked a search tree that stage 1 refuses.
 Code: src/quality.ts (trees), src/router.ts (gradeTree, treeCourtesy), src/tree.ts (TreeProblem.courtesy).
 
+### D-025 · 2026-12-18 · `check` shows the planner's runners-up; a returned auto guide routes as planned · in force
+Step F of the planner rethink, the first part of D-012. At design time (`guided-lanes check`, or `candidates: n` on a phase) every `path: "auto"` bus also routes up to 2 other guides and lists those that pass in the lanes file as `candidates`, each a whole guide with its grade, best first, beside the guide's own `quality`. Runners-up are: a plan that routed and lost (the dip-averse one), the best plan leaving a chip's pins the other way (inward/outward), and plans that keep away from every guide found so far (copper near one costs 2 per mm, except near the ends, where every guide leaves the pads). The router's pick doesn't change: a person or agent picks a runner-up by putting its guide in the bus's entry, which routes to at least the grade it was listed with (55 of 55 runners-up on the srj13 sample did; 6 graded a little higher, as relaxing runs again). A build (no `candidates`) routes once per plan, as before.
+A drawn guide that starts inside a chip's pin ring now leaves those pins inward, as the planner's inward plans do: before, the returned guide of a bus planned inward (D-022) didn't route when passed back (AMBIGUOUS_PAD_EXIT), because the inward choice was an internal flag.
+Why: the planner's grade and the router's first passing plan don't always agree (on 30 srj13 path: "auto" passes, 28 got runners-up and 7 had one grading higher than the pick; the pick stayed the same on all 30; check took a median 2.1x as long), and the choice of where a bus goes is the designer's (D-001, D-012).
+Code: src/pipeline.ts (planAndRoute candidatesOf), src/autopath.ts (AutoPathOptions.avoid), src/router.ts (insideChip), src/lanes-file.ts, src/cli.ts (`--candidates`).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
