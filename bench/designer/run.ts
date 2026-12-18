@@ -125,7 +125,10 @@ async function runCase(c: BoardCase) {
     // 373/451 routed, 5,016 DRC in 235 min); a neighbourhood takes seconds. `--whole` runs the whole board instead.
     const units = flag("--whole") || c.source.kind !== "srj13" ? [undefined] : c.source.buses.map((b) => b.name)
     handoff = []
-    for (const bus of units) {
+    // A bus our phase still refuses after the fix loop has no hand-off: its refusal stops the whole phase, and
+    // the default router would then route nothing (that run said "0 routed", 18 Dec).
+    const refused = new Set(errorsOf(last).map((e: any) => e.bus))
+    for (const bus of units.filter((b) => !b || !refused.has(b))) {
       const guides = Object.entries(last.lanes?.buses ?? {}).filter(([n]) => !bus || n === bus).map(([, e]: any) => e.guide)
       const tag = bus ? `-${bus}` : ""
       const env: Record<string, string> = bus ? { NEAR_BUS: bus } : {}
