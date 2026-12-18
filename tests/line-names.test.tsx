@@ -8,7 +8,7 @@ setDefaultTimeout(240_000)
 
 /**
  * tscircuit numbers trace ids in render order, so adding or removing a trace or bus elsewhere on the board renumbers
- * a bus's connections. Returned guides and saved routes name lines by pin (brief D-026), so they still mean the same
+ * a bus's connections. Returned guides and saved routes name lines by pin (brief D-027), so they still mean the same
  * lines after that.
  */
 const renumber = (srj: SimpleRouteJsonInput, by: number): SimpleRouteJsonInput =>

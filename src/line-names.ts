@@ -1,7 +1,7 @@
 import type { BundleConfig, BundleInput, SimpleRouteJsonInput, SrjConnection } from "./types"
 
 /**
- * Stable names for a bus's lines (brief D-026).
+ * Stable names for a bus's lines (brief D-027).
  *
  * The routing data names each connection by tscircuit's internal trace id (`source_trace_31`). Those ids are
  * numbered in render order, so they change when a trace or bus is added to or taken off the board, and a guide
