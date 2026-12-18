@@ -14,9 +14,9 @@
  */
 import { createElement, type ReactElement } from "react"
 import { resolve } from "node:path"
-import { writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { DESIGN, REPORT, type DesignOptions, type ReportHook } from "./capture"
-import { lanesFileOf, type LanesFile, type PhaseReport } from "./lanes-file"
+import { lanesFileOf, markRepeats, type LanesFile, type PhaseReport } from "./lanes-file"
 
 /** The lanes file's path for a board file: `board.tsx` → `board.lanes.json`. */
 export const lanesPathOf = (board: string) => board.replace(/(\.circuit)?\.[jt]sx?$/, "") + ".lanes.json"
@@ -59,7 +59,7 @@ export function summary(file: LanesFile): string[] {
     const grade = (q: { grade: string; score: number }) => `${q.grade} ${Math.round(q.score)}`
     lines.push(`${name}: ${e.status}${e.quality ? ` (${grade(e.quality)})` : ""}`)
     for (const [k, c] of (e.candidates ?? []).entries()) lines.push(`  candidate ${k + 1}: ${grade(c.quality)}${c.quality.score > (e.quality?.score ?? Infinity) ? " (grades higher than the guide)" : ""}`)
-    for (const i of e.issues) lines.push(`  ${i.severity} ${i.id} ${i.code}: ${i.what}${i.fixes.length ? ` (${i.fixes.map((f) => f.kind).join(", ")} fix${i.fixes.length > 1 ? "es" : ""})` : ""}`)
+    for (const i of e.issues) lines.push(`  ${i.severity} ${i.id} ${i.code}${i.repeated ? ` (same as the last ${i.repeated} run${i.repeated > 1 ? "s" : ""})` : ""}: ${i.what}${i.fixes.length ? ` (${i.fixes.map((f) => f.kind).join(", ")} fix${i.fixes.length > 1 ? "es" : ""})` : ""}`)
   }
   return lines
 }
@@ -80,7 +80,14 @@ async function main(argv: string[]) {
   }
   const element: ReactElement = typeof exp === "function" ? createElement(exp) : exp
   const candAt = rest.indexOf("--candidates")
-  const file = await checkBoard(element, candAt >= 0 ? { candidates: Number(rest[candAt + 1]) } : {})
+  // The last run's file, to spot a refusal that comes back unchanged after its fix (D-032).
+  let prev: LanesFile | undefined
+  try {
+    prev = existsSync(out) ? (JSON.parse(readFileSync(out, "utf8")) as LanesFile) : undefined
+  } catch {
+    prev = undefined
+  }
+  const file = markRepeats(prev, await checkBoard(element, candAt >= 0 ? { candidates: Number(rest[candAt + 1]) } : {}))
   writeFileSync(out, JSON.stringify(file, null, 2) + "\n")
   if (rest.includes("--json")) console.log(JSON.stringify(file, null, 2))
   else {

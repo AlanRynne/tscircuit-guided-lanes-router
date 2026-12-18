@@ -331,5 +331,5 @@ function idleRouter(srj: SimpleRouteJsonInput, solver: GuidedLanesSolver): Guide
 
 export { suggestGuides, formatGuides, type SuggestedGuides, type SuggestOptions } from "./suggest-guides"
 export { fixesFor, issueTag, WARNING_CODES, type LaneIssue, type IssueFix, type MechanicalFix, type DesignFix } from "./issues"
-export { lanesFileOf, guidesOf, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
+export { lanesFileOf, guidesOf, markRepeats, busName, LANES_FILE_VERSION, type LanesFile, type LanesEntry, type PhaseReport } from "./lanes-file"
 export { savedKey, savedMatch, routesOf, guideHash, type SavedBus, type SavedRoute, type SavedMiss } from "./saved"
