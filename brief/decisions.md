@@ -185,6 +185,11 @@ Where the planner finds no corridor for the whole bus, it plans once more lettin
 Why: Alan noticed the designer benchmark never forked a guide (18 Dec): a fork round a screw hole only happened on a drawn guide, while `path: "auto"` refused with "no corridor". On CROSS-HOLE-AUTO (a 16-line bus through a 14 mm gap with an M3 hole in it) the planner now forks 8 + 8 round the hole, DRC 0, where it refused before. On srj13-20 U_AUX8_U3 nothing changes: its no-corridor refusal comes from an end on both sides of U3 (2 of 14 lines land on U3's far pin column), not from an island; the extra plan adds about 9 s to that refusal.
 Code: src/autopath.ts (AutoPathOptions.fork, forkIslands), src/pipeline.ts (forkSpine), src/around.ts (aroundPlans spine).
 
+### D-043 · 2026-12-18 · A three-way fork's outer parts make room for the middle one · in force
+When no fork routes with the outer parts planned first (D-011), a three-way fork is tried the other way round: the middle part first, round what's in its way, then each outer part round that and its own blockers, jogging away wherever the middle part jogs towards it, so the parts keep the bus's pitch. A bus can then split differently at two things in its way: 8 | 8 at one hole and 3 | 13 at the next routes as 3 + 5 + 8, the middle part jogging up at the first hole and down at the second. Tried only when the first order finds no fork, so every fork that routed before is unchanged. Still one set of parts for the whole bus, at most three.
+Why: Alan asked (18 Dec) what happens when one obstacle needs 8 + 8 and the next 3 + 13. Before, both the drawn and the planned guide were refused, since each part only jogged round what was in its own way; hand-drawn parts (3 + 5 + 8) routed it. Alan: "Ok to the follow up". CROSS-TWO-HOLES and CROSS-TWO-HOLES-AUTO now route 16/16, DRC 0.
+Code: src/around.ts (tryMiddleFirst, neighbourBlockers, fitByJogs `neighbour`).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

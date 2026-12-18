@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { crossBundles, crossHoleAutoFixture, crossHoleEdgeFixture, crossWallFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
+import { crossBundles, crossHoleAutoFixture, crossTwoHolesAutoFixture, crossTwoHolesFixture, crossHoleEdgeFixture, crossWallFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { aroundPlans, aroundReport, laneOrder, offsetPath, padGroups } from "../src/around"
 import { resolveBundle } from "../src/bundle"
@@ -60,6 +60,15 @@ describe("around: a bus that doesn't fit its guide goes round what's in the way"
     expect(guide.path).toBeUndefined()
     expect(guide.parts!.map((p) => p.lines.length)).toEqual([8, 8])
   })
+
+  for (const f of [crossTwoHolesFixture, crossTwoHolesAutoFixture])
+    test(`${f.id}: two holes that split the lanes 8 | 8 then 3 | 13: a 3 + 5 + 8 fork, the outer parts making room for the middle one (D-043)`, async () => {
+      const r = await renderWithLanes(f.board, f.bundles)
+      expect(r.errors.filter((e) => !/not connected/.test(e.message))).toEqual([])
+      expect(r.drc).toEqual([])
+      expect(new Set(r.traces.map((t) => t.source_trace_id)).size).toBe(16)
+      expect(r.report!.bundles.map((b) => `${b.around!.kind} ${b.around!.lines.length}`)).toEqual(["fork 3", "fork 5", "fork 8"])
+    })
 
   test("path: \"auto\" against a wall of holes with no gap: refused, the wall is never taken for something to fork round", async () => {
     const r = await renderWithLanes(crossWallFixture.board, crossWallFixture.bundles)
