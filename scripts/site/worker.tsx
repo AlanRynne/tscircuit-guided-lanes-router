@@ -100,7 +100,8 @@ if (variant === "unrouted") {
     )
   const guides: any[] = []
   for (const b of bundles) {
-    if (b.path) {
+    // A planned guide (`path: "auto"`) has no drawn reference yet.
+    if (Array.isArray(b.path)) {
       poly(b.path, 0.5)
       guides.push({ path: b.path, branches: b.branches ?? [] })
     }
