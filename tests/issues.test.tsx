@@ -153,6 +153,18 @@ describe("issues: each with its fixes", () => {
     expect(split(guide, "SKEW_EXCEEDED")).toBeUndefined()
   })
 
+  test("split isn't offered to a 2-line bus, and a bus that sub-buses couldn't route asks the designer (D-028)", () => {
+    const err = new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "BUS", "x")
+    const auto = { bus: "BUS", path: "auto" } as any
+    const split = (fixes: ReturnType<typeof fixesFor>) => fixes.some((f) => f.kind === "mechanical" && f.guide.around === "split")
+    expect(split(fixesFor(err, auto, { lines: 2 }))).toBe(false)
+    expect(split(fixesFor(err, auto, { lines: 3 }))).toBe(true)
+    const after = fixesFor(err, { ...auto, around: "split" }).filter((f) => f.kind === "design")
+    const q = after.find((f) => f.kind === "design" && /sub-buses of 2 or more/.test(f.question))
+    if (q?.kind !== "design") throw new Error("no question")
+    expect(q.options.map((o) => o.label)).toEqual(["Draw a guide", "Leave it to the autorouter"])
+  })
+
   test("the ladder: a planner refusal offers split first; a drawn guide's refusal offers the planner as a design option", () => {
     const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
     const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)

@@ -830,7 +830,17 @@ export interface BundleReport {
    * `part` is this bundle's number of `parts`, `of` the bus, `lines` the connections it carries, `path` the guide it
    * was routed on (absent for a part planned with `path: "auto"`, whose guide is in `autoPath`).
    */
-  around?: { kind: "detour" | "fork" | "split"; of: string; part: number; parts: number; lines: string[]; path?: GuidedPt[]; why: string }
+  around?: {
+    kind: "detour" | "fork" | "split"
+    of: string
+    part: number
+    parts: number
+    lines: string[]
+    path?: GuidedPt[]
+    why: string
+    /** A split: the share of the bus's lines that stay in a sub-bus of 2 or more (0-1); the rest each run alone (D-028). */
+    together?: number
+  }
   /**
    * `path: "auto"`: the guide the planner drew and the layer it starts on (pass both back as `path` and `layer` to
    * edit it), the lattice step (mm),

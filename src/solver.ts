@@ -544,7 +544,7 @@ export class GuidedLanesSolver extends BaseSolver {
       const bus = bundleLabel(g.cfg, g.index)
       const failed = this.failures.find((f) => f.group === gi)
       if (failed) {
-        list.add(errorIssue(failed.error, bus, guideOf(g.cfg)))
+        list.add(errorIssue(failed.error, bus, guideOf(g.cfg), { lines: this.linesOf(g.cfg, g.index) }))
         if (g.cfg.savedMiss) list.add({ severity: "info", code: g.cfg.savedMiss.code, bus, what: `${WARNING_CODES[g.cfg.savedMiss.code]}: ${g.cfg.savedMiss.why}`, fixes: [] })
         continue
       }
@@ -616,6 +616,15 @@ export class GuidedLanesSolver extends BaseSolver {
       out[bus] = { key, ...(written !== key.split(".")[0] ? { written } : {}), routes: routesOf(this.srj, mine.flatMap((r) => r.traces), this.pipeline.selectors) }
     }
     return out
+  }
+
+  /** How many lines a configured bus has, when it resolves. */
+  private linesOf(cfg: BundleConfig, index: number): number | undefined {
+    try {
+      return resolveBundle(this.srj, cfg, index).connections.length
+    } catch {
+      return undefined
+    }
   }
 
   /** Guide quality of one routed bundle (src/quality.ts); absent when there is no guide line to grade. */

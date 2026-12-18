@@ -108,6 +108,11 @@ A drawn guide that starts inside a chip's pin ring now leaves those pins inward,
 Why: the planner's grade and the router's first passing plan don't always agree (on 30 srj13 path: "auto" passes, 28 got runners-up and 7 had one grading higher than the pick; the pick stayed the same on all 30; check took a median 2.1x as long), and the choice of where a bus goes is the designer's (D-001, D-012).
 Code: src/pipeline.ts (planAndRoute candidatesOf), src/autopath.ts (AutoPathOptions.avoid), src/router.ts (insideChip), src/lanes-file.ts, src/cli.ts (`--candidates`).
 
+### D-028 · 2026-12-18 · A split keeps lines together, or the bus is refused · in force
+`around: "split"` never splits a bus into lone lines only: every split it tries keeps at least one sub-bus of 2 or more neighbouring lines (3 lines split 1+2, never 1+1+1; a 2-line bus doesn't split, and isn't offered `around: "split"`). A bus routed in parts reports `around.together`, the share of its lines in sub-buses of 2 or more, and its `AROUND_SPLIT` warning says it. A bus that sub-buses couldn't route either is refused with a design question: draw a guide (or route it with the buses beside it), or leave it to the autorouter.
+Why: on srj13 example-20 (bus-by-bus run, 18 Dec) J6_U3's 3 lines were split into 3 one-line parts, each planning its own way: 15% of the copper ran together, it took 13 minutes, and it still counted as routed. Lone lines each taking their own way are the autorouter's job (D-001).
+Code: src/around.ts (aroundPlans, aroundReport), src/issues.ts (fixesFor), src/solver.ts (linesOf).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

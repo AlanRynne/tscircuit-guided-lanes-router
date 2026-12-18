@@ -424,17 +424,19 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
     plans.sort((a, b) => a.cost - b.cost)
   }
   if (cfg.around !== "split") return plans
+  // A split where no part keeps two lines together isn't a bus any more: its lines would each take their own way,
+  // which is the autorouter's job (D-001). Such splits aren't tried; the bus is refused instead (brief D-028).
   // A planned guide whose ends are several groups of pads (rows on different parts, or on two sides of a chip):
   // one sub-bus per pair of groups, each planning its own guide.
   if (cfg.autoPath) {
     const groups = groupParts(srj, cfg, index, order)
-    if (groups.length > 1 && groups.length <= MAX_GROUP_PARTS) {
+    if (groups.length > 1 && groups.length <= MAX_GROUP_PARTS && groups.some((g) => g.length >= 2)) {
       const parts = groups.map((lines, g) => ({ ...cfg, path: undefined, lines, part: String(g + 1) }))
       plans.push({ kind: "split", parts, cost: -1, why: `${reason}; split by the pad groups at its ends` })
     }
   }
   for (const k of [2, 3]) {
-    if (N < k) continue
+    if (!evenGroups(N, k).some((n) => n >= 2)) continue
     const parts = partsOn(cfg, order, evenGroups(N, k), rb.pitch)
     const fitted = cfg.autoPath ? parts : all(parts.map((p) => fitByJogs(srj, p, index, 0, order)))
     if (fitted) plans.push({ kind: "split", parts: fitted, cost: cfg.autoPath ? Infinity : costOf(fitted), why: reason })
@@ -445,5 +447,9 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
 /** The report's `around` for each part of a plan. */
 export function aroundReport(plan: AroundPlan, cfg: BundleConfig, index: number): NonNullable<BundleReport["around"]>[] {
   const of = bundleLabel(cfg, index)
-  return plan.parts.map((p, i) => ({ kind: plan.kind, of, part: i + 1, parts: plan.parts.length, lines: p.lines ?? [], ...(p.path ? { path: p.path } : {}), why: plan.why }))
+  // A split's share of lines that stay in a sub-bus of 2 or more (D-028); a lone line takes its own way.
+  const all = plan.parts.reduce((n, p) => n + (p.lines?.length ?? 0), 0)
+  const kept = plan.parts.reduce((n, p) => n + ((p.lines?.length ?? 0) >= 2 ? p.lines!.length : 0), 0)
+  const together = plan.kind === "split" && all ? { together: Math.round((kept / all) * 100) / 100 } : {}
+  return plan.parts.map((p, i) => ({ kind: plan.kind, of, part: i + 1, parts: plan.parts.length, lines: p.lines ?? [], ...(p.path ? { path: p.path } : {}), why: plan.why, ...together }))
 }

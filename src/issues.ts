@@ -132,8 +132,14 @@ export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[
   return keeps ? out : undefined
 }
 
+/** What the phase knows about a failed bus beyond its guide, for its fixes. */
+export interface FixContext {
+  /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-028). */
+  lines?: number
+}
+
 /** The fixes for an error, given the bus's guide as configured. */
-export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
+export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
   // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
@@ -230,8 +236,20 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
   // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
-  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad))
+  // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-028).
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !(ctx.lines !== undefined && ctx.lines < 3))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
+  // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-028). Lone lines each taking
+  // their own way are the autorouter's job, not a split of this bus.
+  if (guide.around === "split" && !guide.parts)
+    fixes.push({
+      kind: "design",
+      question: "Not even sub-buses of 2 or more neighbouring lines could be routed. How should this bus go?",
+      options: [
+        { label: "Draw a guide", consequence: "draw the way the bus should take (or route it together with the buses beside it)" },
+        { label: "Leave it to the autorouter", consequence: "take the bus out of this phase's bundles; with unguided: \"pass\" its lines go to the autorouter after this phase" },
+      ],
+    })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
   // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
@@ -269,12 +287,19 @@ function localFix(err: GuidedLanesError, guide: BundleInput): IssueFix | undefin
 }
 
 /** An error as an issue (not yet numbered). */
-export function errorIssue(err: Error, bus: string, guide?: BundleInput): Omit<LaneIssue, "id"> {
+export function errorIssue(err: Error, bus: string, guide?: BundleInput, ctx: FixContext = {}): Omit<LaneIssue, "id"> {
   if (!(err instanceof GuidedLanesError)) return { severity: "error", code: "INTERNAL", bus, what: err.message, fixes: [] }
   // A part of a bus (a bus in parts, or the router's own sub-buses) is named in `at`, so the fix goes to the right part.
   const part = err.bundle.startsWith(`${bus}/`) ? err.bundle.slice(bus.length + 1) : undefined
   const at = [part !== undefined && `part ${part}`, err.at].filter(Boolean).join(", ")
-  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
+  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide, ctx) : [] }
+}
+
+/** A split's share of lines kept together, in words (D-028). */
+function togetherNote(a: NonNullable<BundleReport["around"]>): string {
+  if (a.kind !== "split" || a.together === undefined) return ""
+  if (a.together >= 1) return "; every line stays in a sub-bus of 2 or more"
+  return `; ${Math.round(a.together * 100)}% of its lines stay in sub-buses of 2 or more, the rest each run on their own`
 }
 
 /** The warnings and notes on a routed bundle (not yet numbered). `guide` is the guide it was routed on. */
@@ -288,7 +313,7 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
       severity: "warning",
       code,
       bus,
-      what: `${WARNING_CODES[code]} (${r.around.parts} part(s)): ${r.around.why}`,
+      what: `${WARNING_CODES[code]} (${r.around.parts} part(s)): ${r.around.why}${togetherNote(r.around)}`,
       fixes: [
         ...accept("accept the way round as drawn: write the guide it was routed on into the source"),
         { kind: "design", question: "The bus went round something. Keep that, or make room for it as drawn?", options: [{ label: "Keep the way round", guide }, { label: "Make room on the board", consequence: "move what's in the way, then route as drawn (around: false refuses instead)" }] },
