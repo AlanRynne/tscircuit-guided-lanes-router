@@ -88,6 +88,11 @@ export interface SrjTrace {
   source_trace_id?: string
   /** Point ids the trace ends on; a fanout trace names its exit (`pcb_breakout_point_*`). */
   connectsTo?: string[]
+  /**
+   * Fixed copper: tscircuit's default autorouter (core 0.0.2536, Pipeline9) routes round it and never reroutes it.
+   * Core sets it on `pcbPath` traces and on bus-lanes/dogbone output; our phase sets it on its own copper (`freeze`).
+   */
+  isFixed?: boolean
   route: Array<SrjWire | { route_type: string; [k: string]: unknown }>
 }
 
@@ -658,6 +663,12 @@ export interface GuidedLanesConfig {
    * core runs its default router straight after its own fanout phase.
    */
   unguided?: "error" | "pass"
+  /**
+   * Later phases keep this phase's copper as routed (default true, D-044). Each trace goes out marked `isFixed`, as
+   * core marks `pcbPath` traces and its own bus-lanes output, so a later default-autorouter phase routes round the
+   * lanes instead of rerouting them when it routes other connections on their nets. `false` lets it rework them.
+   */
+  freeze?: boolean
   /**
    * Relax every bundle's guide after stage 1 (see BundleConfig.relax); a bundle's own `relax` wins.
    * Default on (`true`): relaxing never makes a route longer, bendier or invalid. `false` turns it off.

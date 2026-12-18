@@ -70,7 +70,7 @@ export { type ViaRowFn } from "./split"
 export { placeViaRow, layerChanges, copperLayers, addViaLengths, type ViaRowInput, type ViaRow, type ViaRowLane, type LayerChange } from "./viarow"
 export { defaultDelayPerMm, standInDelayPerMm, viaDelay, laneDelay, parseTime, PS_PER_MM_VACUUM, type DelayPerMmFn } from "./delay"
 export { boardRules, DRC_DEFAULTS, type BoardRules } from "./rules"
-export { loadDefaultAutorouter, handOffInput, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
+export { loadDefaultAutorouter, handOffInput, fixedAsObstacles, routeAroundLanes, DEFAULT_SOLVER, type UnguidedRouter } from "./handoff"
 export {
   resolveStackup,
   normalizeStackup,
@@ -150,6 +150,7 @@ export function solveGuidedLanes(
   if (stackup) report.stackup = stackup
   addViaLengths(report, stackup)
   const handed = report.unguided
+  let restCount = 0
   if (handed?.connections.length && autorouter) {
     try {
       const t0 = performance.now()
@@ -160,6 +161,7 @@ export function solveGuidedLanes(
         timing.totalMs = Math.round((timing.totalMs + ms) * 10) / 10
       }
       traces = [...traces, ...rest]
+      restCount = rest.length
       const routed = new Set(rest.map((t) => t.connection_name))
       handed.routed = handed.connections.filter((n) => routed.has(n) || [...routed].some((r) => r?.startsWith(`${n}_`)))
     } catch (error) {
@@ -167,6 +169,11 @@ export function solveGuidedLanes(
       handed.error = error instanceof Error ? error.message : String(error)
       if (config.circuit) handed.error = nameTraces(handed.error, circuitJsonOf(config.circuit))
     }
+  }
+  // Frozen for later phases (D-044): only our own lanes, not what the hand-off routed.
+  if (config.freeze !== false) {
+    const lanes = traces.length - restCount
+    traces = traces.map((t, i) => (i < lanes ? { ...t, isFixed: true } : t))
   }
   if (timing) report.timing = timing
   reportFailures(report, config)

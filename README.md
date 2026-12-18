@@ -616,7 +616,24 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path }], unguided: "pass" }
 
 The hand-off runs inside this phase because tscircuit gives a phase's connections to no later phase: a connection a custom phase leaves unrouted stays unrouted, even with a default-router phase after it (`probes/p10-handoff.tsx`). It is the same follow-up core runs after its own fanout preset. The autorouter is tscircuit's default solver (`AutoroutingPipelineSolver9_PreloadedTraceGraph`) on this phase's routing data, so it routes by the board's rules as it would without this phase. `report.unguided` lists the connections handed on and those it routed. If it fails, the lanes are kept, the failure is in `report.unguided.error`, and tscircuit flags each trace it didn't route as missing.
 
-Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscircuit routes them afterwards with its default router, around the lanes. So the simplest pattern needs no option at all: tag only the bundle's traces. `unguided: "pass"` is for the cases where other traces land in the phase anyway, such as a net with a `routingPhaseIndex`, or a phase that selects its connections.
+Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscircuit routes them afterwards with its default router, around the lanes.
+
+#### Later phases keep the lanes (`freeze`)
+
+The lanes go out marked fixed (`isFixed`, as tscircuit marks `pcbPath` traces and its own bus-lanes output), so a later default-router phase routes round them and never reroutes them (D-044). Without it, tscircuit's default autorouter (core 0.0.2536) rewrote every one of a phase's traces when it routed the rest: on srj13 example-20, J5_U2 went from 34 vias to 64. `freeze: false` lets the autorouter rework them.
+
+On a dense board the default autorouter can't plan round fixed copper: it treats the room the copper takes as free, then fails on the whole rest of the board. Run the rest through `routeAroundLanes()`: the same solver, with fixed copper handed to it as obstacles.
+
+```tsx
+import { guidedLanes, routeAroundLanes } from "guided-lanes"
+
+<board autorouter={{ algorithmFn: routeAroundLanes() }} routeRemaining>
+  <autoroutingphase phaseIndex={1} algorithmFn={guidedLanes({ bundles })} />
+  {/* … */}
+</board>
+```
+
+On srj13 example-20 with 9 saved buses, the rest then routes 256 of 367 connections, as many as before freezing, with every bus exactly as routed (frozen without the helper: 61). The rest pays for it: 1,330 vias on the board against 1,004, and twice the time. `unguided: "pass"` hands its lanes over the same way. So the simplest pattern needs no option at all: tag only the bundle's traces. `unguided: "pass"` is for the cases where other traces land in the phase anyway, such as a net with a `routingPhaseIndex`, or a phase that selects its connections.
 
 ## Config
 
@@ -646,6 +663,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `match`, `maxDelaySkew` | `"length"`, `maxLengthSkew` at the layer's delay | `"delay"`: match the lanes by propagation delay, within `maxDelaySkew` (a time) ([Matching by delay](#matching-by-delay)) |
 | `stackup` | tscircuit's | For a board tscircuit has no stackup for: its layers, top to bottom ([Stackup](#stackup)) |
 | `unguided` | `"error"` | Top level, beside `bundles`. `"pass"`: connections in no bundle go to tscircuit's default autorouter after the bundles, instead of `UNGUIDED_CONNECTION` (above) |
+| `freeze` | `true` | Top level. Later phases keep this phase's copper as routed (`isFixed`); `false` lets the autorouter rework it. On dense boards, route the rest with `routeAroundLanes()` (above) |
 | `relax` | on | Top level or per bundle: relax the guide after stage 1 and keep the relaxed route only if it rechecks clean, shorter or equal, with no more bends or vias ([Relaxing the guide](#relaxing-the-guide-phase-2)) |
 | `checkFit` | `true` | Top level, beside `bundles`: check that every bundle fits its guide before routing ([fit check](#fit-check)) |
 | `timing` | `false` | Top level: record each stage's time and counts of the router's work in `report.timing` ([Performance](#performance)). Off by default so a board's report stays the same run to run |
