@@ -3,14 +3,15 @@ import { GuidedLanesError } from "./errors"
 import { relaxTree, type RelaxInput, type RelaxObstacle, type RelaxPt, type RelaxResult } from "./relax"
 import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSegDist, sub } from "./geometry"
 import { parseLength } from "./units"
-import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, type ResolvedBundle, type RoutedBundle } from "./bundle"
+import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, padsOf, resolveBundle, type Pad, type ResolvedBundle, type RoutedBundle } from "./bundle"
 import { cleanPath } from "./path"
 import { QUALITY_BOUNDS, measureQuality } from "./quality"
 import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
-import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, planDirectPath } from "./autopath"
+import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, planDirectPath, splitEnds } from "./autopath"
+import { padGroups } from "./around"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -117,7 +118,18 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one; if that route fails in a
   // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
-    const { routed, planned, cfg: used, tries } = planAndRoute(ctx, cfg, index, relax, opts)
+    let result: ReturnType<typeof planAndRoute>
+    try {
+      result = planAndRoute(ctx, cfg, index, relax, opts)
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      // An end whose pads sit in separate rows: one trunk, and the rows tap it (D-025).
+      const tree = treeFromRows(ctx, cfg, index, relax, opts, e)
+      if (!tree) throw e
+      const report = { ...tree.routed.report, autoPath: { path: tree.path, layer: tree.planned.layer, step: tree.planned.step, standoff: tree.planned.standoff, expanded: tree.planned.expanded, tree: true, tries: [`direct: ${e.code}`] } }
+      return { ...tree.routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
+    }
+    const { routed, planned, cfg: used, tries } = result
     const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}), ...(used.inwardExits ? { inward: true } : {}) } }
     return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
   }
@@ -237,6 +249,76 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   }
   throw first
 }
+
+/**
+ * The end whose pads sit in two or more separate rows (parallel pad groups of 2+ pads each, src/around.ts
+ * `padGroups`), when the other end is one group: that end's pads, and which end it is. Else undefined.
+ */
+export function rowsEnd(srj: RouteContext["srj"], rb: ResolvedBundle): { pads: Pad[]; k: 0 | 1 } | undefined {
+  const pads = rb.connections.map((c) => padsOf(srj, c, rb, "direct", false))
+  if (pads.some((p) => p.length !== 2)) return undefined
+  const ends = splitEnds(pads)
+  const groups = ends.map((E) => padGroups(E))
+  const count = groups.map((g) => new Set(g).size)
+  const k = count[0]! > 1 && count[1] === 1 ? 0 : count[1]! > 1 && count[0] === 1 ? 1 : undefined
+  if (k === undefined) return undefined
+  const E = ends[k]!
+  const g = groups[k]!
+  const sizes = new Map<number, number>()
+  for (const x of g) sizes.set(x, (sizes.get(x) ?? 0) + 1)
+  if ([...sizes.values()].some((n) => n < 2)) return undefined
+  // Rows: every pad's long axis the same way (pads on two sides of a chip are corner pins, src/corner.ts).
+  const axis = (q: Pad) => (q.shape ? Math.round(((((q.shape.rotation ?? 0) + (q.shape.width >= q.shape.height ? 0 : 90)) % 180) + 180) % 180) : -1)
+  if (new Set(E.map(axis)).size !== 1) return undefined
+  return { pads: E, k }
+}
+
+/**
+ * path: "auto" for an end whose pads sit in separate rows (D-025): the direct planner plans the trunk for the
+ * whole bus, the trunk is run back along the rows past the farthest pad, and the bus is routed as a tap tree on it
+ * (`entry: "taps"`, `tree: "auto"`: the comb gives each row a branch). Undefined when the bus has no such end or
+ * the tree doesn't route either.
+ */
+function treeFromRows(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions, why: GuidedLanesError) {
+  if (why.code === "CONFIG_INVALID") return undefined
+  const rb = resolveBundle(ctx.srj, cfg, index)
+  const rows = rowsEnd(ctx.srj, rb)
+  if (!rows) return undefined
+  let planned: AutoPathResult
+  try {
+    // The other end is entered straight, centred on its pads: no lateral offset there (the rows' end may take one;
+    // the trunk is run back along the rows anyway).
+    const variants = endVariants(ctx.srj, rb)
+    const k = (1 - rows.k) as 0 | 1
+    variants[k] = variants[k].map((v) => ({ ...v, group: { ...v.group, offsets: [0, 0] as [number, number] } }))
+    planned = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, quality: opts.quality, variants }))
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+    return undefined
+  }
+  if (planned.path.length < 2) return undefined
+  // The trunk starts in front of the rows.
+  const c = { x: rows.pads.reduce((s, q) => s + q.pos.x, 0) / rows.pads.length, y: rows.pads.reduce((s, q) => s + q.pos.y, 0) / rows.pads.length }
+  const P = dist(planned.path[0]!, c) <= dist(planned.path[planned.path.length - 1]!, c) ? [...planned.path] : [...planned.path].reverse()
+  // Back along the rows, square to the trunk's first straight, past the farthest pad on the side with more of them.
+  const ex = dir(P[0]!, P[1]!)
+  const along = perpLeft(ex)
+  const proj = rows.pads.map((q) => dot(sub(q.pos, P[0]!), along))
+  const lo = Math.min(...proj)
+  const hi = Math.max(...proj)
+  const reach = Math.abs(lo) > Math.abs(hi) ? lo - ROW_TRUNK_PAST : hi + ROW_TRUNK_PAST
+  const path: GuidedPt[] = [{ x: P[0]!.x + along.x * reach, y: P[0]!.y + along.y * reach }, ...P]
+  try {
+    const used: BundleConfig = { ...cfg, autoPath: false, path, entry: "taps", tree: "auto", ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}) }
+    return { routed: routeAndRelax(ctx, used, index, relax, opts), planned, path }
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+      return undefined
+  }
+}
+
+/** How far past the farthest pad of the rows a row trunk starts (mm). */
+const ROW_TRUNK_PAST = 1.5
 
 /**
  * Which end a stage 1 refusal is about: the one it names, else the one whose pad it names, else the one nearer the
