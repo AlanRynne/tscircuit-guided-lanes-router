@@ -79,6 +79,16 @@ describe("the comb", () => {
       }
   }, 60_000)
 
+  test("comb against search is decided by the routed grade: the tree stage 1 routes wins", () => {
+    // The same obstacle board: by estimated copper the search's tree won, and stage 1 refused it (SEGMENT_TOO_SHORT).
+    // Routed and graded, the comb's tree is the one kept, and the bundle routes.
+    const s: Spec = { ...columns, obstacles: [{ at: [-12, 0], w: 30, h: 2 }] }
+    const res = solveGuidedLanes(renderBoard(s), { bundles: [cfg()] })
+    const b = res.report.bundles[0]!
+    expect(b.lanes.length).toBe(9)
+    expect(b.quality?.detourWorst).toBeDefined()
+  }, 60_000)
+
   test("keys right beside the drawn trunk only tap it: the trunk stays where it was drawn", () => {
     // One column straddles the trunk (a key 1.6 mm below it, one 2.9 mm above): a hand-drawn tree runs straight past.
     const s: Spec = {

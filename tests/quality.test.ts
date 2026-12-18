@@ -37,6 +37,23 @@ describe("guide quality: grades", () => {
     expect(q).toMatchObject({ grade: "A", score: 100, detour: 1, copper: 1, bends: 0, vias: 0, dip: 0 })
   })
 
+  test("a tree is graded per line: the median line's detour, the worst one beside it", () => {
+    const lines = {
+      a: [wire(0, -10), wire(0, 0), wire(50, 0)],
+      b: [wire(20, -10), wire(20, 0), wire(50, 0)],
+      // A line that runs away before coming back: the tree's worst, not its typical line.
+      c: [wire(40, -10), wire(40, -30), wire(45, -30), wire(45, 0), wire(50, 0)],
+    }
+    const traces = Object.entries(lines).map(([n, pts]) => trace(n, pts))
+    const guide = [{ x: 0, y: 0 }, { x: 50, y: 0 }]
+    const branches = [[{ x: 40, y: -10 }, { x: 40, y: -30 }, { x: 45, y: -30 }, { x: 45, y: 0 }]]
+    const q = measureQuality(board(), { report: report(Object.keys(lines), 160), traces, guide, branches, tree: true })
+    expect(q.detour).toBeCloseTo(40 / (30 + 10 * (Math.SQRT2 - 1)), 2)
+    expect(q.detourWorst).toBeCloseTo(60 / (10 * Math.SQRT2), 2)
+    // The branch's turns count as bends; the straight trunk alone would have none.
+    expect(q.bends).toBeGreaterThan(0)
+  })
+
   test("a U-turn guide is grade C on detour", () => {
     const guide = [{ x: 0, y: 0 }, { x: 0, y: 30 }, { x: 10, y: 30 }, { x: 10, y: 0 }]
     const q = measureQuality(board(), { report: report(["a"], 70), traces: [trace("a", guide.map((p) => wire(p.x, p.y)))], guide })

@@ -59,6 +59,7 @@ import { planTee } from "./tee"
 import { cornerLeads, leadEnd, type CornerLead } from "./corner"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
 import { placeSwaps } from "./swap-pass"
+import { courtesyAreas, inArea, measureQuality } from "./quality"
 import type {
   BundleConfig,
   GuidedPt,
@@ -431,7 +432,7 @@ function planForSwaps(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, 
 
 /** Combs whose trunk left the drawn line (src/comb.ts): the search gets a say against them. */
 const movedCombs = new WeakSet<TreePlan>()
-/** The search's tree replaces a moved comb only when its estimated copper is below this share of the comb's. */
+/** With neither tree routed, the search's replaces a moved comb only when its estimated copper is below this share of the comb's. */
 const SEARCH_OVER_MOVED_COMB = 0.9
 
 /**
@@ -465,6 +466,40 @@ export function treeWire(plan: TreePlan, rb: ResolvedBundle): number {
     total += Math.abs(pad.x - tap.x) + Math.abs(pad.y - tap.y) + toEnd(tap, new Set(), 0)
   }
   return total
+}
+
+/**
+ * Extra cost per mm in another part's pad zone (src/quality.ts courtesy), and over a part's body: half the direct
+ * planner's. The tree search grows one line at a time and can't trade a detour against courtesy as one path can;
+ * at the direct planner's costs it lost a tree to OBSTACLE_COLLISION on the srj13 sample (79 buses), at half none.
+ */
+const TREE_COURTESY_ZONE = 0.5
+const TREE_COURTESY_BODY = 1
+
+/** The tree search's courtesy areas: other parts' pad zones and bodies, by plan layer index. */
+function treeCourtesy(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ownPts: Pt[], layerIx: (l: string) => number): NonNullable<Parameters<typeof planTree>[0]["courtesy"]> {
+  const nets = new Set(rb.connections.map((c) => c.name))
+  const own = (o: SrjObstacle) => o.connectedTo.some((c) => nets.has(c)) || ownPts.some((q) => pointInShape(q, obstacleShape(o), 1e-6))
+  const { zones, bodies } = courtesyAreas(srj, own)
+  return [...zones.map((z) => [z, TREE_COURTESY_ZONE] as const), ...bodies.map((z) => [z, TREE_COURTESY_BODY] as const)].flatMap(([z, cost]) => {
+    const layers = z.layers.reduce((m, l) => (layerIx(l) >= 0 ? m | (1 << layerIx(l)) : m), 0)
+    if (!layers) return []
+    const r = Math.hypot(z.shape.width, z.shape.height) / 2
+    const c = z.shape.center
+    return [{ box: { minX: c.x - r, maxX: c.x + r, minY: c.y - r, maxY: c.y + r }, layers, cost, inside: (q: Pt) => inArea(q, z) }]
+  })
+}
+
+/** A tree's routed grade (src/quality.ts score, 0-100), or undefined when stage 1 refuses it. */
+function gradeTree(ctx: RouteContext, cfg: BundleConfig, plan: TreePlan, index: number): number | undefined {
+  try {
+    const r = routePlan(ctx, cfg, plan, index)
+    const t = tidyPlan(plan)
+    return measureQuality(ctx.srj, { report: r.report, traces: r.traces, guide: t.path, branches: t.branches, tree: true }).score
+  } catch (e) {
+    if (!(e instanceof GuidedLanesError)) throw e
+    return undefined
+  }
 }
 
 /** The same tree with repeated and collinear guide points merged: the search leaves runs of them. */
@@ -512,6 +547,11 @@ function planForPins(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       if (!(e instanceof GuidedLanesError)) throw e
       return plan
     }
+    // Both trees go through stage 1 and the better routed grade (src/quality.ts) wins, ties to the comb. A
+    // tree that stage 1 refuses loses to one it routes; with neither routed, the estimated copper decides.
+    const a = gradeTree(ctx, cfg, plan, index)
+    const b = gradeTree(ctx, cfg, other, index)
+    if (a !== undefined || b !== undefined) return (b ?? -Infinity) > (a ?? -Infinity) ? other : plan
     return treeWire(other, rb) < SEARCH_OVER_MOVED_COMB * treeWire(plan, rb) ? other : plan
   }
   if (cfg.vias === "auto" || (explicit && explicit !== "guides")) {
@@ -861,6 +901,7 @@ function planForWith(ctx: RouteContext, cfg: BundleConfig, rb: ResolvedBundle, e
       rounds: opts.rounds ?? 4,
       diagonal: opts.runs === "45",
       branchRounds: opts.branchRounds ?? 0,
+      courtesy: treeCourtesy(srj, rb, [...starts.map((x) => x.pos), ...endPads.map((x) => x.pos)], layerIx),
     }
     // Which lines go first decides which takes a contested way in. Thorough: build the tree from
     // several starting orders and keep the cheapest; a failure counts only if every one fails.

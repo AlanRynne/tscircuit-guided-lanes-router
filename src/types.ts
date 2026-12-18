@@ -781,8 +781,10 @@ export interface ViaRowReport {
 export interface BundleQuality {
   grade: "A" | "B" | "C"
   score: number
-  /** Guide length / the straight 45° distance between its ends. */
+  /** Guide length / the straight 45° distance between its ends. A tree: each line's copper / the 45° distance between its pads, the median line's. */
   detour: number
+  /** A tree: the worst line's detour. */
+  detourWorst?: number
   /** Copper / the sum of each line's straight pad-to-pad distance. */
   copper: number
   /** Guide turning in 45° steps per 100 mm (a guide under 100 mm counts as 100 mm). */
