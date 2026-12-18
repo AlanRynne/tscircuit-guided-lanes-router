@@ -21,7 +21,7 @@ The flow and the contract are in brief/flow.md. Guided lanes routes only the bus
    - an `error` issue: take its first `mechanical` fix and replace the bus's entry in the source with `fix.guide` (the whole guide). If the fix also has `together` (other buses whose saved copper is in its way), drop those buses from `saved` for the next run, and put a planned one back to `path: "auto"`. If it has none, go to step 3.
    - a `warning` (e.g. `AROUND_FORK`): it routed with a compromise. Its mechanical fix writes the way round into the source; ask the user whether to keep it.
    - `info` (e.g. `SNAPPED`, `SAVED_STALE`): nothing to do.
-3. A `design` fix is the user's call: put its `question` and `options` (with each `consequence`) to them. Pin assignment comes first when it is offered.
+3. A `design` fix is the user's call: put its `question` and `options` (with each `consequence`) to them. Pin assignment comes first when it is offered. Splitting a bus into sub-buses is one of these ("Split it into sub-buses?"): never set `around: "split"` without the user's pick, since it changes the bus's shape and adds vias. When they pick an option that has a `guide`, replace the bus's entry with it.
 4. Run `check` again. Stop after 3 rounds with no progress and report what's left, with a picture.
 5. When clean, keep `board.lanes.json` beside the board and pass it back: `guidedLanes({ bundles: guidesOf(file), saved: file.buses })`. Clean buses then replay unchanged; a bus whose guide, pads or rules change reroutes by itself with a `SAVED_STALE` note.
 
