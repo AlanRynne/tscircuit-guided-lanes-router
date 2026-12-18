@@ -135,7 +135,7 @@ describe("issues: each with its fixes", () => {
     expect(d.options.map((o) => o.label)).toEqual(["Fan out first (breakout)", "Reassign pins to the outer rows"])
   })
 
-  test("sub-buses are opt-in: a refusal they might fix asks whether to split, its option the guide with around: \"split\" (D-035)", () => {
+  test("sub-buses are opt-in: a refusal they might fix asks whether to split, its option the guide with around: \"split\" (D-036)", () => {
     const guide = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     const split = (g: object, code: string) =>
       fixesFor(new GuidedLanesError(code as any, "BUS", "x"), g as any)
@@ -197,7 +197,7 @@ describe("issues: each with its fixes", () => {
   test("the ladder: a planner refusal offers two layers (no corridor), then asks about split; a drawn guide's refusal offers the planner as a design option", () => {
     const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
     const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
-    // A corridor that doesn't hold the whole bus: two layers is mechanical (the bus kept whole, D-034); split is asked (D-035).
+    // A corridor that doesn't hold the whole bus: two layers is mechanical (the bus kept whole, D-034); split is asked (D-036).
     expect(auto.filter((f) => f.kind === "mechanical").map((f: any) => f.guide.layers ?? f.guide.around)).toEqual([["top", "bottom"]])
     const q = auto.find((f) => f.kind === "design")
     if (q?.kind !== "design") throw new Error("no design question")
@@ -267,7 +267,7 @@ describe("ends wired in different orders (D-033)", () => {
     const qs = errorIssue(err, "B", { ...guide, swaps: "off" }).fixes.filter((f) => f.kind === "design")
     expect(qs.length).toBe(1)
     expect((qs[0] as any).options.map((o: any) => o.label)).toEqual(["Rewire U1", "Swap lanes on the way", "Split it into sub-buses", "Leave it to the autorouter"])
-    // The split (by pad groups, on a planned bus) is one more option of that question, never mechanical (D-035).
+    // The split (by pad groups, on a planned bus) is one more option of that question, never mechanical (D-036).
     expect(errorIssue(err, "B", { ...guide, swaps: "off" }).fixes.some((f) => f.kind === "mechanical" && f.guide.around === "split")).toBe(false)
   })
 })

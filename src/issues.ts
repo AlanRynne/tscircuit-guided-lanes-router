@@ -153,7 +153,7 @@ export interface FixContext {
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
-  // BUNDLE_DOES_NOT_FIT's "make room" question: a split is one more way to make room, so it goes in there (D-035).
+  // BUNDLE_DOES_NOT_FIT's "make room" question: a split is one more way to make room, so it goes in there (D-036).
   let makeRoom: DesignFix | undefined
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
   // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
@@ -312,7 +312,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       ],
     })
   // A split changes the bus's shape (sub-buses on their own ways, more vias, slower), so it is the designer's call
-  // (D-035): a question whose first option is the guide with `around: "split"`, never a fix the loop takes alone.
+  // (D-036): a question whose first option is the guide with `around: "split"`, never a fix the loop takes alone.
   // One question per issue where it can: where the error already asks how to make room, sub-buses are its first option (the ladder, D-018: sub-buses
   // before redrawing), and leaving the bus to the autorouter its last; elsewhere it is a question of its own, after
   // the error's own questions, which name the exact change for that code.
