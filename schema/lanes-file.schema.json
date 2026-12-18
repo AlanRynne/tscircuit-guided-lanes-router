@@ -1005,7 +1005,7 @@
       "description": "One saved route: tscircuit's saved-path shape (`<autoroutingphase pcbTracePaths>`), in board coordinates.",
       "properties": {
         "connection": {
-          "description": "The port the route starts at, as a tscircuit selector (`.U1 > .pin3`); else the connection's name.",
+          "description": "The port the route starts at, as a tscircuit selector (`.U1 > .pin3`); else the line's name (`U1.pin3`, src/line-names.ts).",
           "type": "string"
         },
         "route": {
