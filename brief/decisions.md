@@ -144,6 +144,11 @@ Code: src/lanes-file.ts (markRepeats), src/cli.ts, src/issues.ts (LaneIssue.repe
 Why: on srj13 example-20 (bus-by-bus run), J7_U1 and U_AUX13_U1 have one header row reversed against U1's pins (30 and 18 of 91 pairs cross); the refusals said SWAP_NO_ROOM and BUNDLE_DOES_NOT_FIT, which sent the fix loop searching for room instead of to the designer. J1_U1 is a full mirror (105 of 105) and only routed with swap vias; flipping J1 or rewiring would cross nothing.
 Code: src/autopath.ts (laneOrderCrossings), src/pipeline.ts (planAndRoute), src/errors.ts (LaneOrder, orderWords), src/issues.ts (orderQuestion), src/around.ts (AUTO_SPLIT_ON).
 
+### D-034 · 2026-12-18 · `path: "auto"` plans a bus split across two layers · in force
+A bus with `layers` (halves, D-018's sub-buses aside) can be planned: one search on the pads' layer through points that hold half the lanes on both layers at once (the smaller room of the two), so the guide runs where each half fits. Stage 1 then lays the via row near each end as for a drawn guide. Where the planner finds no corridor for a whole bus of 4 lines or more, the first mechanical fix is `layers`, before `around: "split"`: it keeps the bus whole, with vias only at the ends. Not offered when the pads themselves leave no room (the ends run at full width either way).
+Why: on srj13 example-20 path "auto" refused `layers` (CONFIG_INVALID), so the loop could only split a bus into sub-buses. On that board's stuck buses (J1_U1, J7_U1, U_AUX13_U1) both layers are taken by saved buses, so two layers don't route them either; the fixture SPLIT board shows the gain (straight through the gap instead of round the holes).
+Code: src/autopath.ts (planOnce: split field), src/pipeline.ts (planAndRoute), src/issues.ts (BUNDLE_DOES_NOT_FIT fixes).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

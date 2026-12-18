@@ -324,7 +324,10 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   // Layers the search may use, and the via row a layer change takes (placeViaRow: the same geometry stage 1 lays).
   const names = copperLayers(rb.rules.layerCount)
   // Default: the outer layers (inner ones are often planes, and reaching them takes two rows from surface pads).
-  const layers = opts.layers ?? (opts.vias === false ? [rb.layer] : names.filter((l) => l === "top" || l === "bottom"))
+  // A bus split across two layers (`layers`, D-034) runs half its lanes on each along the whole guide: one search on
+  // the pads' layer, through points clear for half the bundle on both layers (stage 1 lays the via row at the ends).
+  const split = rb.layers
+  const layers = split ? [rb.layer] : (opts.layers ?? (opts.vias === false ? [rb.layer] : names.filter((l) => l === "top" || l === "bottom")))
   const L = layers.length
   const padOn = (pad: Pad, l: string) => pad.layers.includes(l) || pad.point.layer === l
   const startPads = variants[0][0]!.group.pads
@@ -360,8 +363,14 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   // same values: a point's room doesn't depend on the window). The whole field is kept in `cache` for the next plan.
   const margin = 1
   const all = [...variants[0], ...variants[1]]
-  const fieldOver = (i0: number, j0: number, wx: number, wy: number) =>
-    layers.map((l) => clearanceField(srj, rb, l, { nx: wx, ny: wy, at: (i, j) => at(i + i0, j + j0), h }, dMax, margin, all.map((v) => v.group), all.map(P0), opts.copper ?? []))
+  const dSplit = split ? ((Math.ceil(N / 2) - 1) * p) / 2 : dMax
+  const fieldOver = (i0: number, j0: number, wx: number, wy: number): Float32Array[][] => {
+    const one = (l: string) => clearanceField(srj, rb, l, { nx: wx, ny: wy, at: (i, j) => at(i + i0, j + j0), h }, dSplit, margin, all.map((v) => v.group), all.map(P0), opts.copper ?? [])
+    if (!split) return layers.map(one)
+    // Both halves along the same guide: a point's room is the smaller of the two layers'.
+    const [a, b] = [one(split[0]), one(split[1])]
+    return [a.map((f, dc) => f.map((v, c) => Math.min(v, b[dc]![c]!)))]
+  }
 
   // The ends: per variant and lateral offset, the guide's end point, its lead's far point (a lattice cell), and the cost.
   interface End {
@@ -633,7 +642,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     fail(
       "BUNDLE_DOES_NOT_FIT",
       rb,
-      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
+      `path: "auto" found no corridor ${(2 * (dSplit + w / 2)).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${split ? `${split.join(" and ")} at once (half the lanes on each)` : layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
       "path",
     )
 
