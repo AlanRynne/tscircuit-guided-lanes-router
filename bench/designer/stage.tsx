@@ -41,11 +41,15 @@ export function stageBoard(
   /** Our phase, when it routes the buses: each bus is a <GuidedBus> so its spacing reaches the phase. */
   guided?: GuidedLanesAlgorithm,
 ): ReactElement {
-  const staged = new Map<string, string>()
+  // LATER_BUSLANES=A,B: these buses go to a second phase run by tscircuit's bus-lanes solver (after ours), the way a
+  // designer would hand buses our router can't place to the bus solver before any autorouter.
+  const later = new Set(process.env.LATER_BUSLANES?.split(",") ?? [])
+  const phaseOf = (bus: string) => (later.has(bus) ? 2 : 1)
+  const staged = new Map<string, [string, number]>()
   for (const b of buses)
     b.lines.forEach((t, i) => {
-      staged.set(`${t.from}|${t.to}`, lineName(b.name, i))
-      staged.set(`${t.to}|${t.from}`, lineName(b.name, i))
+      staged.set(`${t.from}|${t.to}`, [lineName(b.name, i), phaseOf(b.name)])
+      staged.set(`${t.to}|${t.from}`, [lineName(b.name, i), phaseOf(b.name)])
     })
   let k = 0
   const mapChildren = (children: any): any =>
@@ -53,8 +57,8 @@ export function stageBoard(
       if (!isValidElement(c)) return c
       const p: any = c.props
       if ((c as any).type === "trace") {
-        const name = staged.get(`${p.from}|${p.to}`)
-        if (name) return cloneElement(c as any, { key: `t${k++}`, name, routingPhaseIndex: 1 } as any)
+        const hit = staged.get(`${p.from}|${p.to}`)
+        if (hit) return cloneElement(c as any, { key: `t${k++}`, name: hit[0], routingPhaseIndex: hit[1] } as any)
         return routeRest === true || (typeof routeRest === "function" && routeRest(p.from, p.to)) || process.env.KEEP_REST ? c : null
       }
       return p?.children ? cloneElement(c as any, {}, mapChildren(p.children)) : c
@@ -65,17 +69,18 @@ export function stageBoard(
     board as any,
     { routingDisabled: false, routeRemaining: routeRest ? true : undefined } as any,
     phase,
+    later.size ? <autoroutingphase key="buslanes-later" name="buslanes" phaseIndex={2} autorouter="bus-lanes" /> : null,
     rest,
     ...buses.map((b) => {
       const props: any = {
         key: `bus-${b.name}`,
         name: b.name,
-        routingPhaseIndex: 1,
+        routingPhaseIndex: phaseOf(b.name),
         ...(b.pcbTraceWidth ? { pcbTraceWidth: b.pcbTraceWidth } : {}),
         ...(b.pcbTraceSpacing ? { pcbTraceSpacing: b.pcbTraceSpacing } : {}),
         connections: b.lines.map((_, i) => lineName(b.name, i)),
       }
-      return guided ? <GuidedBus {...props} phase={guided} /> : <bus {...props} />
+      return guided && !later.has(b.name) ? <GuidedBus {...props} phase={guided} /> : <bus {...props} />
     }),
   )
 }
