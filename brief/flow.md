@@ -10,7 +10,7 @@ Guided lanes is one stage of a tscircuit board. The flow, in order:
 4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back. Start with the planner where the bus connects directly; draw by hand where the planner can't, or where you want the bus somewhere else (the ladder below).
 5. **The guided-lanes phase** routes each bus along its guide, or refuses it with a structured fix. One bus that can't be routed doesn't blank the phase (D-005).
 6. **Fix loop:** the agent applies mechanical fixes and asks the user about design fixes. When clean, the routes are saved.
-7. **The default autorouter** routes the rest.
+7. **The default autorouter** routes the rest, round our copper, which it keeps as routed (D-038); on a dense board through `routeAroundLanes()`.
 
 ## The agent loop
 
