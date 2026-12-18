@@ -188,7 +188,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path: "auto" }], onReport: 
 
 ## Guide quality (`report.bundles[i].quality`)
 
-Every routed bundle is graded on how a designer would judge the guide it was routed on and the copper it got (brief D-021, D-035, src/quality.ts). The grade only measures, except that `path: "auto"` keeps the better graded of the plans it routes.
+Every routed bundle is graded on how a designer would judge the guide it was routed on and the copper it got (brief D-021, D-036, src/quality.ts). The grade only measures, except that `path: "auto"` keeps the better graded of the plans it routes.
 
 | Term | Measured as | Good | C when |
 | --- | --- | --- | --- |
@@ -199,8 +199,8 @@ Every routed bundle is graded on how a designer would judge the guide it was rou
 | `courtesy` | mm of line in other pads' escape zones (one pad length in front of each pad, on its layer) or over a part's body on its pads' layer (its own chip's body too, except within 2 mm of its own pads, where inward stubs reach a via row; `quality: { overChip: false }` on the phase stops counting it) | ≤ 1 | > 10 |
 | `vias` | via rows: the most vias on one line (`viaCount` is all of them) | ≤ 1 | > 2 |
 | `dip` | longest stretch a line runs on another layer before coming back (mm). Under a chip is fine, but the grade falls the longer the dip | ≤ 5 | > 50 |
-| `hops` | the routed copper (D-035): the most layer changes on one line within any 15 mm of its copper. A via row down and back is 2 | ≤ 2 | > 3 |
-| `hairpins` | the routed copper (D-035): lines whose copper turns 180° or more one way within 10 mm, with straight legs of 2 mm or more into and out of the turn. A tuning meander's loop or a short hook onto a pad doesn't count | 0 | any |
+| `hops` | the routed copper (D-036): the most layer changes on one line within any 15 mm of its copper. A via row down and back is 2 | ≤ 2 | > 3 |
+| `hairpins` | the routed copper (D-036): lines whose copper turns 180° or more one way within 10 mm, with straight legs of 2 mm or more into and out of the turn. A tuning meander's loop or a short hook onto a pad doesn't count | 0 | any |
 | `viasPerLine` | the routed copper: all vias / lines | reported | |
 | `margin` | the fit check's least spare room (`fit.slack`), when it ran | reported | |
 
@@ -921,6 +921,7 @@ bunx guided-lanes check board.tsx --candidates 0   # no runners-up (one route pe
 - `guide`: the guide it was routed on (`report.guides`), or its entry as written when it failed. `guidesOf(file)` gives them back as a phase's `bundles`.
 - `quality` (routed buses): the guide's grade (see [Guide quality](#guide-quality-reportbundlesiquality)).
 - `candidates` (`path: "auto"` buses): up to 2 runners-up, other guides the planner found that also route, each `{ guide, quality }`, best grade first. The router keeps its own pick in `guide`; to route on a runner-up instead, put its `guide` there. `check` prints each one's grade and says when it grades higher than the guide. They cost a route each, so only `check` asks for them; a phase can too with `candidates: n` (they come back in `report.bundles[i].candidates`).
+- `candidates` and `tried` (refused buses, design time): the other ways to route the bus that `check` tried against the rest of the phase: two layers (`layers`), the planner's guide for a drawn one, the other layer, sub-buses (`around: "split"`). Each candidate routed and says `what` it changes, with its grade, best first; put its `guide` in the bus's entry to take it. Each `tried` entry was refused too, with its refusal. A phase gets them as `report.options` (by bus) when it sets `candidates`.
 - `issues`: as in the report, each with its fixes. Issues about the phase as a whole (connections in no bundle) are under `phase`.
 - `key`, `routes` (routed buses): its saved routes and the key they replay under (see [Saved routes](#saved-routes-and-stable-output)). Pass the file's `buses` back as the phase's `saved`.
 

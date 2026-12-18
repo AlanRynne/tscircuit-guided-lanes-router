@@ -99,7 +99,7 @@ export interface QualityRow {
   grade: "A" | "B" | "C"
   score: number
   length: number
-  /** D-035, the routed copper: most layer changes on a line within 15 mm, lines with a hairpin, vias per line. Absent on renders from before copper grades. */
+  /** D-036, the routed copper: most layer changes on a line within 15 mm, lines with a hairpin, vias per line. Absent on renders from before copper grades. */
   hops?: number
   hairpins?: number
   viasPerLine?: number
@@ -254,7 +254,7 @@ export function gate4Failures(x: BenchRow, g: any): string[] {
 
 /** The benchmark, from the site's renders. */
 /**
- * Guide and copper quality against a baseline (D-021, D-035): a bundle that loses a grade or gets more than 10%
+ * Guide and copper quality against a baseline (D-021, D-036): a bundle that loses a grade or gets more than 10%
  * longer, or whose copper gains a hairpin line, a run of more than 2 layer changes in 15 mm beyond what it had, or
  * half a via per line. Bundles the baseline has no grade for are skipped, so a baseline from before grades gates
  * nothing; a baseline from before copper grades gates only grade and length.
@@ -267,7 +267,7 @@ export function qualityRegressions(boards: BenchRow[], baseline?: Pick<Bench, "b
       const w = was?.find((x) => x.bundle === q.bundle)
       if (!w) continue
       if (q.grade > w.grade) out.push(`${b.board} ${q.bundle}: grade ${w.grade} -> ${q.grade} (score ${w.score} -> ${q.score})${q.flags?.length ? `: ${q.flags.join(", ")}` : ""}`)
-      // D-035: copper that weaves or doubles back more than it did, even within a grade it already had.
+      // D-036: copper that weaves or doubles back more than it did, even within a grade it already had.
       if (w.hairpins !== undefined && (q.hairpins ?? 0) > w.hairpins) out.push(`${b.board} ${q.bundle}: hairpin lines ${w.hairpins} -> ${q.hairpins}`)
       if (w.hops !== undefined && (q.hops ?? 0) > Math.max(w.hops, 2)) out.push(`${b.board} ${q.bundle}: layer changes in 15 mm ${w.hops} -> ${q.hops}`)
       if (w.viasPerLine !== undefined && (q.viasPerLine ?? 0) > w.viasPerLine + 0.5) out.push(`${b.board} ${q.bundle}: vias per line ${w.viasPerLine} -> ${q.viasPerLine}`)
@@ -352,7 +352,7 @@ export function benchmark(results: Result[], baseline?: Pick<Bench, "boards">): 
       { phase: 2, name: "Length within 10% of the default router; detour at most 1.3 per line", pass: g2.length === 0, failures: g2 },
       { phase: 3, name: "Every bench board, crossing buses included, completes with DRC 0; at most one via row per layer change", pass: g3.length === 0, failures: g3 },
       { phase: 4, name: "Memory-bus and USB/Ethernet boards complete with DRC 0; every match group in tolerance; every impedance target's width and gap from the stackup", pass: g4.length === 0, failures: g4 },
-      { phase: 5, name: "Guide and copper quality (D-021, D-035): no bundle loses a grade, gets over 10% longer, or gains hairpins, layer hops or vias per line against bench/baseline.json", pass: gq.length === 0, failures: gq },
+      { phase: 5, name: "Guide and copper quality (D-021, D-036): no bundle loses a grade, gets over 10% longer, or gains hairpins, layer hops or vias per line against bench/baseline.json", pass: gq.length === 0, failures: gq },
     ],
   }
 }

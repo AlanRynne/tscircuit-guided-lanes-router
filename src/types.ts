@@ -814,13 +814,13 @@ export interface BundleQuality {
   viaCount: number
   /** Longest stretch a line runs on another layer before returning (mm). */
   dip: number
-  /** Copper (D-035): the most layer changes on one line within any 15 mm of its copper. */
+  /** Copper (D-036): the most layer changes on one line within any 15 mm of its copper. */
   hops: number
-  /** Copper (D-035): lines whose copper turns back on itself (180° one way within 10 mm). */
+  /** Copper (D-036): lines whose copper turns back on itself (180° one way within 10 mm). */
   hairpins: number
-  /** Copper (D-035): vias over all lines / lines. */
+  /** Copper (D-036): vias over all lines / lines. */
   viasPerLine: number
-  /** Copper (D-035): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch. */
+  /** Copper (D-036): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch. */
   lines?: { line: string; vias: number; hops: number; hairpins: number; at?: { x: number; y: number } }[]
   /** The fit check's least spare room on the guide's straights (mm), when it ran. */
   margin?: number
@@ -1008,6 +1008,12 @@ export interface PlanAttempt {
   result: "ok" | string
 }
 
+/** Other ways to route a refused bus (D-035): see GuidedLanesReport.options. */
+export interface BusOptions {
+  candidates: { what: string; guide: BundleInput; quality: BundleQuality }[]
+  tried: { what: string; guide: BundleInput; refused: string }[]
+}
+
 export interface SwapReport {
   /** Where the block starts on its line's guide, and its length along it. */
   at: Pt
@@ -1082,6 +1088,13 @@ export interface GuidedLanesReport {
   issues?: import("./issues").LaneIssue[]
   /** Bundles that couldn't be routed (the rest of the phase was; see `strict`). Their errors are in `issues`. */
   failed?: string[]
+  /**
+   * Design time (D-035, `candidates` on the phase, or `guided-lanes check`): for each refused bus, by name, the other
+   * ways to route it the router tried against the copper the phase kept (two layers, sub-buses, another layer, a
+   * planned guide for a drawn one). `candidates` routed, each a whole guide with its grade, best first: put one in
+   * the bus's entry to route on it. `tried` didn't, each with the refusal it got.
+   */
+  options?: Record<string, BusOptions>
   /**
    * Each routed bus's routes, in tscircuit's saved-path shape (`{ connection: port selector, route }`), and the
    * key they replay under: pass this back as the config's `saved` (src/saved.ts). By bus name.

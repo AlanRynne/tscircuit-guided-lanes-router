@@ -489,15 +489,15 @@
           "type": "string"
         },
         "hairpins": {
-          "description": "Copper (D-035): lines whose copper turns back on itself (180° one way within 10 mm).",
+          "description": "Copper (D-036): lines whose copper turns back on itself (180° one way within 10 mm).",
           "type": "number"
         },
         "hops": {
-          "description": "Copper (D-035): the most layer changes on one line within any 15 mm of its copper.",
+          "description": "Copper (D-036): the most layer changes on one line within any 15 mm of its copper.",
           "type": "number"
         },
         "lines": {
-          "description": "Copper (D-035): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch.",
+          "description": "Copper (D-036): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -560,7 +560,7 @@
           "type": "number"
         },
         "viasPerLine": {
-          "description": "Copper (D-035): vias over all lines / lines.",
+          "description": "Copper (D-036): vias over all lines / lines.",
           "type": "number"
         }
       },
@@ -853,6 +853,10 @@
         },
         "quality": {
           "$ref": "#/definitions/BundleQuality"
+        },
+        "what": {
+          "description": "Refused buses (D-035): what this way changes from the bus's entry (two layers, sub-buses, ...).",
+          "type": "string"
         }
       },
       "required": [
@@ -906,6 +910,13 @@
           ],
           "type": "string"
         },
+        "tried": {
+          "description": "Design time, refused buses (D-035): other ways to route it that were tried and refused too.",
+          "items": {
+            "$ref": "#/definitions/LanesTried"
+          },
+          "type": "array"
+        },
         "written": {
           "description": "The guide hash of the bus's entry as written, when it isn't `guide`: that entry replays too.",
           "type": "string"
@@ -943,6 +954,27 @@
       "required": [
         "version",
         "buses"
+      ],
+      "type": "object"
+    },
+    "LanesTried": {
+      "additionalProperties": false,
+      "description": "A way to route a refused bus that was tried and refused (D-035), and why.",
+      "properties": {
+        "guide": {
+          "$ref": "#/definitions/BundleInput"
+        },
+        "refused": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "guide",
+        "refused"
       ],
       "type": "object"
     },

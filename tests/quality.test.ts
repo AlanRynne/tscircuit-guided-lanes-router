@@ -117,7 +117,7 @@ describe("guide quality: grades", () => {
   })
 })
 
-describe("copper quality (D-035): per line, from the routed copper", () => {
+describe("copper quality (D-036): per line, from the routed copper", () => {
   const via = (x: number, y: number) => ({ route_type: "via" as const, x, y, from_layer: "top", to_layer: "bottom" })
   /** A line along y = 0 that changes layer at each of `at` (x, mm), with a via route point at each. */
   const stitched = (name: string, at: number[], end = 60) => {

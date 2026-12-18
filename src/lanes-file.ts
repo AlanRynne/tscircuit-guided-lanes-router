@@ -9,9 +9,13 @@ import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
  *
  * - `guide`: the guide the bus was routed on (report.guides), or its entry as written when it failed. Pass it back
  *   in the phase's `bundles`, or apply a mechanical fix by replacing it.
- * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-035), of the worst part.
+ * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-036), of the worst part.
  * - `candidates` (design time, D-025): other guides the planner found for a `path: "auto"` bus that also route, each
  *   graded, best first. The router's pick is `guide`; to take a candidate, replace `guide` with its `guide`.
+ * - `candidates` and `tried` on a refused bus (design time, D-035): the other ways to route it that the router
+ *   tried against the rest of the phase (two layers, sub-buses, another layer, a planned guide), each with `what`
+ *   it changes. `candidates` routed, graded, best first: replace `guide` with one to route on it. `tried` didn't,
+ *   each with its refusal.
  * - `issues`: the bus's errors, warnings and notes, each with its fixes (src/issues.ts).
  * - `status`: "routed", "failed", or "skipped" when the phase failed as a whole before reaching it.
  * - `key`, `routes` (routed buses): its routes in tscircuit's saved-path shape and the key they replay under. Pass
@@ -33,6 +37,8 @@ export interface LanesEntry {
   quality?: BundleQuality
   /** Design time: runners-up to `guide` for a `path: "auto"` bus, each a whole guide that routes, best grade first. */
   candidates?: LanesCandidate[]
+  /** Design time, refused buses (D-035): other ways to route it that were tried and refused too. */
+  tried?: LanesTried[]
   issues: LaneIssue[]
   /** Routed buses: the key the routes replay under (`guide.pads.rules` hashes). */
   key?: string
@@ -43,8 +49,17 @@ export interface LanesEntry {
 
 /** A runner-up guide (D-025): route on it by putting it in the bus's `guide`. */
 export interface LanesCandidate {
+  /** Refused buses (D-035): what this way changes from the bus's entry (two layers, sub-buses, ...). */
+  what?: string
   guide: BundleInput
   quality: BundleQuality
+}
+
+/** A way to route a refused bus that was tried and refused (D-035), and why. */
+export interface LanesTried {
+  what: string
+  guide: BundleInput
+  refused: string
 }
 
 export interface LanesFile {
@@ -80,8 +95,10 @@ export function lanesFileOf(reports: PhaseReport[]): LanesFile {
       const quality = mine
         .flatMap((b) => (b.quality ? [b.quality] : []))
         .sort((a, b) => b.grade.localeCompare(a.grade) || a.score - b.score)[0]
-      const candidates = mine.length === 1 ? mine[0]!.candidates : undefined
-      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, ...(quality ? { quality } : {}), ...(candidates?.length ? { candidates } : {}), issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
+      const options = status === "failed" ? report.options?.[name] : undefined
+      const candidates = options ? options.candidates : mine.length === 1 ? mine[0]!.candidates : undefined
+      const tried = options?.tried
+      file.buses[name] = { status, ...(phase ? { phase } : {}), guide, ...(quality ? { quality } : {}), ...(candidates?.length ? { candidates } : {}), ...(tried?.length ? { tried } : {}), issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
     }
     const phaseIssues = (report.issues ?? []).filter((x) => x.bus === "(phase)")
     if (phaseIssues.length) file.phase = [...(file.phase ?? []), ...phaseIssues]
