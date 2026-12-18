@@ -620,7 +620,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 
 #### Later phases keep the lanes (`freeze`)
 
-The lanes go out marked fixed (`isFixed`, as tscircuit marks `pcbPath` traces and its own bus-lanes output), so a later default-router phase routes round them and never reroutes them (D-043). Without it, tscircuit's default autorouter (core 0.0.2536) rewrote every one of a phase's traces when it routed the rest: on srj13 example-20, J5_U2 went from 34 vias to 64. `freeze: false` lets the autorouter rework them.
+The lanes go out marked fixed (`isFixed`, as tscircuit marks `pcbPath` traces and its own bus-lanes output), so a later default-router phase routes round them and never reroutes them (D-044). Without it, tscircuit's default autorouter (core 0.0.2536) rewrote every one of a phase's traces when it routed the rest: on srj13 example-20, J5_U2 went from 34 vias to 64. `freeze: false` lets the autorouter rework them.
 
 On a dense board the default autorouter can't plan round fixed copper: it treats the room the copper takes as free, then fails on the whole rest of the board. Run the rest through `routeAroundLanes()`: the same solver, with fixed copper handed to it as obstacles.
 

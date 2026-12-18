@@ -22,7 +22,7 @@ export async function loadDefaultAutorouter(): Promise<UnguidedRouter> {
   const Solver = SOLVERS[DEFAULT_SOLVER]
   if (!Solver) throw new Error(`unguided: "pass" needs @tscircuit/core's ${DEFAULT_SOLVER}, which this version doesn't export`)
   return (input) => {
-    // The lanes go in as obstacles, so the solver plans round them (D-043).
+    // The lanes go in as obstacles, so the solver plans round them (D-044).
     const solver = new Solver(fixedAsObstacles(input), {})
     solver.solve()
     if (solver.failed) throw new Error(solver.error || "the default autorouter failed")
@@ -56,7 +56,7 @@ export function handOffInput(srj: SimpleRouteJsonInput, names: string[], lanes: 
 }
 
 /**
- * Fixed copper as obstacles (D-043). tscircuit's default autorouter (capacity-autorouter 0.0.1182, Pipeline9) keeps a
+ * Fixed copper as obstacles (D-044). tscircuit's default autorouter (capacity-autorouter 0.0.1182, Pipeline9) keeps a
  * fixed trace, but plans its routes as if the space it takes were free, and on a dense board then fails as a whole.
  * Obstacles shape the room it plans in. Each straight run becomes a rect on its layer; a diagonal run, a row of
  * overlapping squares as wide as the trace; a via, a square across every layer. Each is connected to its trace's
@@ -100,7 +100,7 @@ export function fixedAsObstacles(srj: SimpleRouteJsonInput): SimpleRouteJsonInpu
 type Listener = (ev: unknown) => void
 
 /**
- * The algorithmFn for the phase after ours (D-043): tscircuit's default autorouter, with fixed copper (our frozen
+ * The algorithmFn for the phase after ours (D-044): tscircuit's default autorouter, with fixed copper (our frozen
  * lanes, `pcbPath` traces) handed to it as obstacles, so on a dense board it plans round them instead of failing.
  * Put it on the board for the rest: `<board autorouter={{ algorithmFn: routeAroundLanes() }}>`, or on a later
  * `<autoroutingphase algorithmFn>`. Its output holds only the connections it routed; the fixed copper stays as it was.
