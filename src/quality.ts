@@ -28,6 +28,19 @@ import type { BundleQuality, BundleReport, QualityOptions, SimpleRouteJsonInput,
  *   dip       the longest stretch a line spends on another layer before coming back to the layer it left (mm).
  *             Under a chip is allowed, but the grade falls the longer the dip runs. good ≤ 5, gate > 50.
  *   margin    the fit check's least spare room on the guide's straights (mm), when it ran. Reported only.
+ *
+ * The copper terms (brief D-037) grade what was routed, line by line, not the guide: a split or swap fallback can
+ * route on a clean guide and still leave copper that weaves between layers or doubles back.
+ *
+ *   hops      the most layer changes on one line within any HOP_SPAN (15 mm) of its copper. A via row down and one
+ *             back up is 2; a line that stitches top, bottom, top, bottom in a few mm is 4. good ≤ 2, gate > 3.
+ *   hairpins  lines whose copper turns back on itself: the heading turns 180° or more one way within
+ *             HAIRPIN_SPAN (10 mm) of copper, with straight legs of at least HAIRPIN_LEG (2 mm) into and out of the
+ *             turn. A tuning meander's loop (its turn done within MEANDER_SPAN) and a short hook onto a pad don't
+ *             count. good 0, gate 0: any hairpin is grade C.
+ *   viasPerLine  vias over all lines / lines. Reported only (`vias` grades the worst line).
+ *   lines     the lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5),
+ *             each with its own counts and named by pin, so the copper to look at is named.
  */
 
 export const QUALITY_BOUNDS = {
@@ -37,7 +50,18 @@ export const QUALITY_BOUNDS = {
   courtesy: { good: 1, gate: 10, weight: 2 },
   vias: { good: 1, gate: 2, weight: 1 },
   dip: { good: 5, gate: 50, weight: 1.5 },
+  hops: { good: 2, gate: 3, weight: 1.5 },
+  hairpins: { good: 0, gate: 0, weight: 2 },
 } as const
+
+/** Copper (mm) within which `hops` counts a line's layer changes. */
+export const HOP_SPAN = 15
+/** Copper (mm) within which a turn of 180° or more one way is a hairpin. */
+export const HAIRPIN_SPAN = 10
+/** A 180° turn done within this much copper (mm) is a tuning meander's loop, not a hairpin. */
+export const MEANDER_SPAN = 1.5
+/** A hairpin's straight legs, into and out of the turn, are each at least this long (mm): copper that runs back. */
+export const HAIRPIN_LEG = 2
 
 type Term = keyof typeof QUALITY_BOUNDS
 
@@ -274,8 +298,105 @@ function longestDip(t: SrjTrace): number {
   return best
 }
 
+/** One line's copper, as graded by the copper terms. */
+export interface LineCopper {
+  vias: number
+  hops: number
+  hairpins: number
+  /** The first hairpin, else the first layer change of the worst hop run. */
+  at?: Pt
+}
+
+/** Wire pieces of a line in order, each a run of wire points (vias split nothing: a layer change is two points at one spot). */
+const piecesOf = (ts: SrjTrace[]) => ts.map(wiresOf).filter((w) => w.length >= 2)
+
+/** The most layer changes within any `span` mm of copper along one piece, and where the first of them is. */
+export function hopsIn(w: { x: number; y: number; layer: string }[], span = HOP_SPAN): { hops: number; at?: Pt } {
+  const at: { s: number; p: Pt }[] = []
+  let s = 0
+  for (let i = 1; i < w.length; i++) {
+    if (w[i]!.layer !== w[i - 1]!.layer) at.push({ s, p: { x: w[i]!.x, y: w[i]!.y } })
+    else s += Math.hypot(w[i]!.x - w[i - 1]!.x, w[i]!.y - w[i - 1]!.y)
+  }
+  let best = 0
+  let where: Pt | undefined
+  for (let i = 0, j = 0; j < at.length; j++) {
+    while (at[j]!.s - at[i]!.s > span + 1e-9) i++
+    if (j - i + 1 > best) [best, where] = [j - i + 1, at[i]!.p]
+  }
+  return { hops: best, ...(where ? { at: where } : {}) }
+}
+
+/**
+ * Where one piece of copper turns back on itself: a stretch whose heading turns 180° or more one way within
+ * `span` mm of copper, takes more than MEANDER_SPAN to do it, and has straight legs of at least HAIRPIN_LEG
+ * either side (a tap's short hook onto its pad, or a meander's return, isn't copper running back). Layer changes don't break the heading.
+ * Overlapping stretches count once: after a hairpin the search starts again past its last turn. Each hairpin is
+ * given by the corner where its turn completes.
+ */
+export function hairpinsIn(w: Pt[], span = HAIRPIN_SPAN): Pt[] {
+  const segs: { len: number; h: number }[] = []
+  for (let i = 1; i < w.length; i++) {
+    const len = dist(w[i - 1]!, w[i]!)
+    if (len > 1e-6) segs.push({ len, h: Math.atan2(w[i]!.y - w[i - 1]!.y, w[i]!.x - w[i - 1]!.x) })
+  }
+  const turns: { at: number; deg: number; p: Pt }[] = []
+  let s = 0
+  const corner: Pt[] = []
+  for (let i = 1; i < w.length; i++) if (dist(w[i - 1]!, w[i]!) > 1e-6) corner.push(w[i - 1]!)
+  for (let i = 1; i < segs.length; i++) {
+    s += segs[i - 1]!.len
+    let d = ((segs[i]!.h - segs[i - 1]!.h) * 180) / Math.PI
+    d = ((((d + 180) % 360) + 360) % 360) - 180
+    if (Math.abs(d) > 0.5) turns.push({ at: s, deg: d, p: corner[i]! })
+  }
+  const total = segs.reduce((n, g) => n + g.len, 0)
+  const found: Pt[] = []
+  let from = 0
+  outer: while (from < turns.length) {
+    for (let i = from; i < turns.length; i++) {
+      let sum = 0
+      for (let j = i; j < turns.length && turns[j]!.at - turns[i]!.at <= span + 1e-9; j++) {
+        // A turn the other way ends the one-way sweep from i.
+        if (j > i && Math.sign(turns[j]!.deg) !== Math.sign(turns[i]!.deg)) break
+        sum += turns[j]!.deg
+        const before = turns[i]!.at - (i > 0 ? turns[i - 1]!.at : 0)
+        const after = (j + 1 < turns.length ? turns[j + 1]!.at : total) - turns[j]!.at
+        if (Math.abs(sum) >= 179 && turns[j]!.at - turns[i]!.at > MEANDER_SPAN && before >= HAIRPIN_LEG && after >= HAIRPIN_LEG) {
+          found.push({ x: turns[j]!.p.x, y: turns[j]!.p.y })
+          from = j + 1
+          continue outer
+        }
+      }
+    }
+    break
+  }
+  return found
+}
+
+/** Each line's copper terms (vias from its route, hops, hairpins), by connection. */
+export function lineCopper(traces: SrjTrace[]): Map<string, LineCopper> {
+  const byLine = new Map<string, SrjTrace[]>()
+  for (const t of traces) byLine.set(t.connection_name ?? t.pcb_trace_id, [...(byLine.get(t.connection_name ?? t.pcb_trace_id) ?? []), t])
+  const out = new Map<string, LineCopper>()
+  for (const [line, ts] of byLine) {
+    const pieces = piecesOf(ts)
+    const hops = pieces.map((w) => hopsIn(w)).sort((a, b) => b.hops - a.hops)[0]
+    const pins = pieces.flatMap((w) => hairpinsIn(w))
+    const at = pins[0] ?? (hops && hops.hops > QUALITY_BOUNDS.hops.good ? hops.at : undefined)
+    out.set(line, {
+      vias: ts.reduce((n, t) => n + t.route.filter((r) => r.route_type === "via").length, 0),
+      hops: hops?.hops ?? 0,
+      hairpins: pins.length,
+      ...(at ? { at: { x: round(at.x), y: round(at.y) } } : {}),
+    })
+  }
+  return out
+}
+
 const badness = (term: Term, v: number) => {
   const { good, gate } = QUALITY_BOUNDS[term]
+  if (gate <= good) return v > good + 1e-9 ? 1 : 0
   return Math.max(0, Math.min(1, (v - good) / (gate - good)))
 }
 
@@ -311,6 +432,8 @@ export interface QualityInput {
    */
   branches?: Pt[][]
   tree?: boolean
+  /** How to name a line in `lines` (the report names lines by pin, src/line-names.ts); default its connection name. */
+  label?: (connection: string) => string
 }
 
 /** Measure one routed bundle's guide quality. */
@@ -401,7 +524,20 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
   const dip = Math.max(0, ...[...byLine.values()].flat().map(longestDip))
   const margin = report.fit?.slack
 
-  const values: Record<Term, number> = { detour, bends, escape, courtesy, vias, dip }
+  // Copper terms (D-037): per line, from the routed copper.
+  const perLine = lineCopper(traces)
+  const hops = Math.max(0, ...[...perLine.values()].map((l) => l.hops))
+  const hairpins = [...perLine.values()].filter((l) => l.hairpins > 0).length
+  const copperVias = [...perLine.values()].reduce((n, l) => n + l.vias, 0)
+  const viasPerLine = perLine.size ? copperVias / perLine.size : 0
+  const label = b.label ?? ((c: string) => c)
+  const lines = [...perLine.entries()]
+    .filter(([, l]) => l.vias > QUALITY_BOUNDS.vias.gate || l.hops > QUALITY_BOUNDS.hops.good || l.hairpins > 0)
+    .sort(([, a], [, b]) => b.hairpins - a.hairpins || b.hops - a.hops || b.vias - a.vias)
+    .slice(0, 5)
+    .map(([c, l]) => ({ line: label(c), ...l }))
+
+  const values: Record<Term, number> = { detour, bends, escape, courtesy, vias, dip, hops, hairpins }
   const flags: string[] = []
   let worse = false
   let sum = 0
@@ -429,6 +565,10 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
     vias,
     viaCount,
     dip: round(dip),
+    hops,
+    hairpins,
+    viasPerLine: round(viasPerLine),
+    ...(lines.length ? { lines } : {}),
     ...(margin !== undefined ? { margin: round(margin) } : {}),
     ...(flags.length ? { flags } : {}),
   }

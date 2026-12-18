@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { readFileSync } from "fs"
 import { likeness, measureQuality, solveGuidedLanes, sweepRound } from "../src"
+import { hairpinsIn, hopsIn, lineCopper } from "../src/quality"
 import type { BundleReport, SimpleRouteJsonInput, SrjTrace } from "../src/types"
 
 setDefaultTimeout(60_000)
@@ -115,3 +116,74 @@ describe("guide quality: grades", () => {
     expect(q.escape).toBeLessThan(180)
   })
 })
+
+describe("copper quality (D-037): per line, from the routed copper", () => {
+  const via = (x: number, y: number) => ({ route_type: "via" as const, x, y, from_layer: "top", to_layer: "bottom" })
+  /** A line along y = 0 that changes layer at each of `at` (x, mm), with a via route point at each. */
+  const stitched = (name: string, at: number[], end = 60) => {
+    const route: SrjTrace["route"] = [wire(0, 0)]
+    let layer = "top"
+    for (const x of at) {
+      route.push(wire(x, 0, layer))
+      route.push(via(x, 0) as never)
+      layer = layer === "top" ? "bottom" : "top"
+      route.push(wire(x, 0, layer))
+    }
+    route.push(wire(end, 0, layer))
+    return trace(name, route as ReturnType<typeof wire>[])
+  }
+
+  test("hops counts the most layer changes within 15 mm of one line's copper", () => {
+    const w = (at: number[]) => stitched("a", at).route.filter((r) => r.route_type === "wire") as ReturnType<typeof wire>[]
+    expect(hopsIn(w([])).hops).toBe(0)
+    // A dip under a chip: down at 10, up at 40.
+    expect(hopsIn(w([10, 40])).hops).toBe(1)
+    // A via row down and back within 15 mm.
+    expect(hopsIn(w([10, 20])).hops).toBe(2)
+    // Stitching: 4 changes in 7 mm, as J1_U1's swap lines did; where it starts is reported.
+    expect(hopsIn(w([20, 21.5, 24.5, 27]))).toEqual({ hops: 4, at: { x: 20, y: 0 } })
+  })
+
+  test("a U-turn with long legs is a hairpin; a meander loop and a short hook onto a pad are not", () => {
+    const u = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 22, y: 2 }, { x: 20, y: 4 }, { x: 0, y: 4 }]
+    expect(hairpinsIn(u)).toEqual([{ x: 20, y: 4 }])
+    // A tuning meander: up, a 0.3 mm top, down, along. Its 180° is done within 1.5 mm.
+    const meander = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 3 }, { x: 10.3, y: 3 }, { x: 10.3, y: 0 }, { x: 20, y: 0 }]
+    expect(hairpinsIn(meander)).toEqual([])
+    // A tap that runs past its pad and hooks 1 mm back onto it.
+    const hook = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 2 }, { x: 19, y: 2 }]
+    expect(hairpinsIn(hook)).toEqual([])
+    // A wrap round a part: 180° spread over more than 10 mm of copper.
+    const wrap = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 15 }, { x: 0, y: 15 }]
+    expect(hairpinsIn(wrap)).toEqual([])
+  })
+
+  test("lineCopper counts each line's vias from its route", () => {
+    const c = lineCopper([stitched("a", [10, 20]), stitched("b", [])])
+    expect(c.get("a")).toMatchObject({ vias: 2, hops: 2, hairpins: 0 })
+    expect(c.get("b")).toMatchObject({ vias: 0, hops: 0, hairpins: 0 })
+  })
+
+  test("stitched or doubled-back copper is grade C, its lines named; a clean dip is not", () => {
+    const guide = [{ x: 0, y: 0 }, { x: 60, y: 0 }]
+    const r = (lines: string[]) => ({ ...report(lines, 120), lanes: lines.map((connection) => ({ connection, vias: [] })) }) as unknown as BundleReport
+    const clean = measureQuality(board(), { report: r(["a", "b"]), traces: [stitched("a", [10, 40]), stitched("b", [10, 40])], guide })
+    expect(clean.hops).toBe(1)
+    expect(clean.hairpins).toBe(0)
+    expect(clean.lines).toBeUndefined()
+    expect(clean.flags ?? []).toEqual([])
+    const weave = measureQuality(board(), { report: r(["a", "b"]), traces: [stitched("a", [20, 21.5, 24.5, 27]), stitched("b", [10, 40])], guide, label: (c) => `J1.${c}` })
+    expect(weave.grade).toBe("C")
+    expect(weave.hops).toBe(4)
+    expect(weave.viasPerLine).toBe(3)
+    expect(weave.flags).toContain("hops 4 past 3")
+    expect(weave.lines).toEqual([{ line: "J1.a", vias: 4, hops: 4, hairpins: 0, at: { x: 20, y: 0 } }])
+    expect(weave.score).toBeLessThan(clean.score)
+    const u = [wire(0, 0), wire(20, 0), wire(22, 2), wire(20, 4), wire(0, 4)]
+    const back = measureQuality(board(), { report: r(["a"]), traces: [trace("a", u)], guide: u })
+    expect(back.hairpins).toBe(1)
+    expect(back.grade).toBe("C")
+    expect(back.flags).toContain("hairpins 1 past 0")
+  })
+})
+

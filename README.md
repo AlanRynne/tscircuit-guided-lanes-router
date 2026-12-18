@@ -188,7 +188,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path: "auto" }], onReport: 
 
 ## Guide quality (`report.bundles[i].quality`)
 
-Every routed bundle is graded on how a designer would judge the guide it was routed on (brief D-021, src/quality.ts). The grade only measures: it changes no routing.
+Every routed bundle is graded on how a designer would judge the guide it was routed on and the copper it got (brief D-021, D-037, src/quality.ts). The grade only measures, except that `path: "auto"` keeps the better graded of the plans it routes.
 
 | Term | Measured as | Good | C when |
 | --- | --- | --- | --- |
@@ -199,11 +199,16 @@ Every routed bundle is graded on how a designer would judge the guide it was rou
 | `courtesy` | mm of line in other pads' escape zones (one pad length in front of each pad, on its layer) or over a part's body on its pads' layer (its own chip's body too, except within 2 mm of its own pads, where inward stubs reach a via row; `quality: { overChip: false }` on the phase stops counting it) | ≤ 1 | > 10 |
 | `vias` | via rows: the most vias on one line (`viaCount` is all of them) | ≤ 1 | > 2 |
 | `dip` | longest stretch a line runs on another layer before coming back (mm). Under a chip is fine, but the grade falls the longer the dip | ≤ 5 | > 50 |
+| `hops` | the routed copper (D-037): the most layer changes on one line within any 15 mm of its copper. A via row down and back is 2 | ≤ 2 | > 3 |
+| `hairpins` | the routed copper (D-037): lines whose copper turns 180° or more one way within 10 mm, with straight legs of 2 mm or more into and out of the turn. A tuning meander's loop or a short hook onto a pad doesn't count | 0 | any |
+| `viasPerLine` | the routed copper: all vias / lines | reported | |
 | `margin` | the fit check's least spare room (`fit.slack`), when it ran | reported | |
+
+**The copper, line by line.** The guide terms judge the guide; `hops`, `hairpins` and `vias` judge what each line ended up with, so a split or swap fallback that weaves lines between layers grades as it looks. `lines` names up to 5 lines with more than 2 vias, more than 2 hops in 15 mm or a hairpin, by pin (`J1.pin3`), worst first, each with its `vias`, `hops`, `hairpins` and `at`, where its first hairpin, or its bunch of layer changes, is. A bus routed in parts is graded per part in the report; the lanes file gives the worst part's grade.
 
 **Trees.** A tap tree is graded per line: `detour` is the median line's copper over the 45° distance between its pads, and `detourWorst` the worst line's. `bends` and `shortStraight` count the trunk and branches, and `escape` is taken at the trunk's end only (the other end is many taps).
 
-`grade` is A when every term is good, C when one is past its bound (listed in `flags`), else B. `score` (0 to 100) ranks bundles within a grade: each term's distance from good to its bound, weighted (detour 3, escape 2, courtesy 2, dip 1.5, bends 1, vias 1). `likeness(a, b)` gives the distance between a planned guide and a hand-drawn one (discrete Fréchet, mm), for benchmarks.
+`grade` is A when every term is good, C when one is past its bound (listed in `flags`), else B. `score` (0 to 100) ranks bundles within a grade: each term's distance from good to its bound, weighted (detour 3, escape 2, courtesy 2, hairpins 2, dip 1.5, hops 1.5, bends 1, vias 1). `likeness(a, b)` gives the distance between a planned guide and a hand-drawn one (discrete Fréchet, mm), for benchmarks.
 
 ## Saved routes and stable output
 
