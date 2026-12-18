@@ -331,11 +331,16 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
   for (const [, ts] of byLine) {
     const pts = ts.flatMap(wiresOf)
     if (pts.length >= 2) {
-      // Pad to pad: the two wire points farthest apart (a line's traces may come in pieces, in any order).
+      // Pad to pad: the two piece ends farthest apart (a line's traces may come in pieces, in any order). Only
+      // ends count: a point out on a detour is farther from a pad than the other pad, and would hide the detour.
+      const ends = ts.flatMap((t) => {
+        const w = wiresOf(t)
+        return w.length ? [w[0]!, w[w.length - 1]!] : []
+      })
       let far = 0
       let pair: [Pt, Pt] = [pts[0]!, pts[0]!]
-      for (const p of [pts[0]!, pts[pts.length - 1]!])
-        for (const q of pts)
+      for (const p of ends)
+        for (const q of ends)
           if (dist(p, q) > far) [far, pair] = [dist(p, q), [p, q]]
       straight += far
       const o = octile(pair[0], pair[1])

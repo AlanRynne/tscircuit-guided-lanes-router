@@ -468,9 +468,13 @@ export function treeWire(plan: TreePlan, rb: ResolvedBundle): number {
   return total
 }
 
-/** Extra cost per mm in another part's pad zone (src/quality.ts courtesy), and over a part's body. The direct planner's. */
-const TREE_COURTESY_ZONE = 1
-const TREE_COURTESY_BODY = 2
+/**
+ * Extra cost per mm in another part's pad zone (src/quality.ts courtesy), and over a part's body: half the direct
+ * planner's. The tree search grows one line at a time and can't trade a detour against courtesy as one path can;
+ * at the direct planner's costs it lost a tree to OBSTACLE_COLLISION on the srj13 sample (79 buses), at half none.
+ */
+const TREE_COURTESY_ZONE = 0.5
+const TREE_COURTESY_BODY = 1
 
 /** The tree search's courtesy areas: other parts' pad zones and bodies, by plan layer index. */
 function treeCourtesy(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ownPts: Pt[], layerIx: (l: string) => number): NonNullable<Parameters<typeof planTree>[0]["courtesy"]> {

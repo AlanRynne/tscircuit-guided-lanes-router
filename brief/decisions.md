@@ -97,6 +97,11 @@ Two of stage 1's limits feed back into the planner (step D of the planner rethin
 Why: on 337 srj13 buses, C left 5 refusals at QFP corners and some 40 mm runs on the bottom layer that the grade marked down. With D, passes went from 276 to 277 with none lost, 18 grades improved and 1 dropped, and total time fell 10%.
 Code: src/pipeline.ts (planAndRoute), src/autopath.ts (EndVariant.minLead, dipCost).
 
+### D-024 · 2026-12-18 · Trees are graded, and planned on the same courtesy cost · in force
+Tap trees get `quality` like direct buses (D-021), measured per line: a tree's detour is the median line's copper over the 45° distance between its pads (the worst line is reported as `detourWorst`), bends count the trunk and branches, and escape is taken at the trunk's end only. Where `tree: "auto"` has both a comb with a moved trunk and a grid-search tree (free pins), both go through stage 1 and the better routed grade wins, instead of an estimate of copper. The grid search pays courtesy per mm in other parts' pad zones and over part bodies, at half the direct planner's rates: it grows a tree one line at a time and can't trade a detour against courtesy the way one path search can. The tree search keeps its own grid, with lines through every pad centre and guide vertex, so taps land square on their pads; the direct planner keeps its square lattice. A merged grid is to be looked at after step E2 (Alan, 18 Dec). `bendCost` is unchanged.
+Why: on 79 srj13 buses planned as trees, both tree modes kept every pass, 9 grades improved and 1 dropped, and copper in other parts' zones fell about a quarter. At the direct planner's full rates one tree was lost to OBSTACLE_COLLISION. On a board where the comb moves its trunk round an obstacle, the copper estimate had picked a search tree that stage 1 refuses.
+Code: src/quality.ts (trees), src/router.ts (gradeTree, treeCourtesy), src/tree.ts (TreeProblem.courtesy).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
