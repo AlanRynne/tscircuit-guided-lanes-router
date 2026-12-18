@@ -5,7 +5,7 @@
 Guided lanes is one stage of a tscircuit board. The flow, in order:
 
 1. **Mark the buses** a designer would bundle: `<bus>` / `<GuidedBus>`, `<differentialpair>` / `<GuidedPair>`, a single `trace`.
-2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009).
+2. **Pin assignment first.** Where pins can move, put a bus's pins on one side, in lane order. Our errors suggest this before anything else (D-009); a `path: "auto"` bus whose ends are wired in different orders says how many lanes cross and which wiring crosses none (D-033).
 3. **No room to connect directly:** a `<breakout>` stage before our phase (dogbone for BGAs, tscircuit's fanout, or our own algorithm through `autorouter={{ algorithmFn }}`). Also a deliberate choice, not only a fallback.
 4. **The guide lives in the source, as JSON**: drawn by hand, or suggested by a planner (`path: "auto"`, `suggestGuides`) and written back. Start with the planner where the bus connects directly; draw by hand where the planner can't, or where you want the bus somewhere else (the ladder below).
 5. **The guided-lanes phase** routes each bus along its guide, or refuses it with a structured fix. One bus that can't be routed doesn't blank the phase (D-005).

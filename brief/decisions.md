@@ -139,6 +139,11 @@ Code: src/pipeline.ts (blameFor, blockersOf), src/solver.ts (blockersOf, fallbac
 Why: on srj13 example-20 (bus-by-bus run), J6_U2's stub passed 0.097 mm from J2_U2's trace (0.1 mm needed), and the fix the loop took brought back the identical refusal, so the loop made no progress until a person looked.
 Code: src/lanes-file.ts (markRepeats), src/cli.ts, src/issues.ts (LaneIssue.repeated).
 
+### D-033 · 2026-12-18 · Ends wired in different orders are the designer's question · in force
+`path: "auto"` counts how many pairs of lanes must cross: on its best pair of exits, the order the lanes leave one end (left to right, looking along the exit) against the order they reach the other (looking the way they arrive). Along any strip of lanes, bends, dives and via rows included, the left lane stays on the left, so only lane swaps (or wiring) can undo that. Where swaps can't run (`swaps: "off"`, guard lanes, a one-layer board) a bus with crossings is refused before any search with LANE_ORDER_MISMATCH. Any other refusal of a bus with crossings carries `laneOrder` and a design question: rewire the far end (each of its pins and the start pin that crosses nothing), flip a part where one end is (nearly) the mirror image of the other, swap lanes where they are off, or leave the bus to the autorouter. LANE_ORDER_MISMATCH may still split a bus by pad groups, as each group may leave in order.
+Why: on srj13 example-20 (bus-by-bus run), J7_U1 and U_AUX13_U1 have one header row reversed against U1's pins (30 and 18 of 91 pairs cross); the refusals said SWAP_NO_ROOM and BUNDLE_DOES_NOT_FIT, which sent the fix loop searching for room instead of to the designer. J1_U1 is a full mirror (105 of 105) and only routed with swap vias; flipping J1 or rewiring would cross nothing.
+Code: src/autopath.ts (laneOrderCrossings), src/pipeline.ts (planAndRoute), src/errors.ts (LaneOrder, orderWords), src/issues.ts (orderQuestion), src/around.ts (AUTO_SPLIT_ON).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

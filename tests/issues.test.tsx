@@ -224,3 +224,25 @@ describe("shiftStraight", () => {
     expect(out[3]).toEqual(path[3])
   })
 })
+
+describe("ends wired in different orders (D-033)", () => {
+  const order = (crossings: number) => ({ crossings, pairs: 6, parts: ["J7", "U1"] as [string, string], start: ["J7.1", "J7.2", "J7.3", "J7.4"], end: ["U1.4", "U1.3", "U1.2", "U1.1"], wireEnd: ["J7.1", "J7.2", "J7.3", "J7.4"] })
+  const guide = { bus: "B", path: "auto" as const }
+
+  test("any refusal of a bus whose lanes must cross asks the designer: rewire, flip (a mirror), or leave it", () => {
+    const err = new GuidedLanesError("SWAP_NO_ROOM", "B", "no room")
+    err.laneOrder = order(6)
+    const q = errorIssue(err, "B", guide).fixes.find((f) => f.kind === "design" && f.question.startsWith("The two ends are wired in different orders"))! as any
+    expect(q.question).toContain("every one of the 6 pairs of lanes crosses (one end is the mirror image of the other)")
+    expect(q.options.map((o: any) => o.label)).toEqual(["Rewire U1", "Flip J7 to the other side", "Leave it to the autorouter"])
+    expect(q.options[0].consequence).toContain("U1.4, U1.3, U1.2, U1.1 (left to right as the lanes arrive) to J7.1, J7.2, J7.3, J7.4")
+  })
+
+  test("no flip when flipping wouldn't help; swaps offered where they are off; one question, not two", () => {
+    const err = new GuidedLanesError("LANE_ORDER_MISMATCH", "B", "crossed")
+    err.laneOrder = order(3)
+    const qs = errorIssue(err, "B", { ...guide, swaps: "off" }).fixes.filter((f) => f.kind === "design")
+    expect(qs.length).toBe(1)
+    expect((qs[0] as any).options.map((o: any) => o.label)).toEqual(["Rewire U1", "Swap lanes on the way", "Leave it to the autorouter"])
+  })
+})

@@ -63,6 +63,30 @@ export type Refusal =
     }
 
 /** Every failure names the bundle and where it happened. The router never returns a partial route. */
+/**
+ * How a bus's lanes leave one end against the order they must reach the other, on its best pair of exits (brief
+ * D-033): `crossings` of the `pairs` of lanes cross (all of them: one end is wired as the mirror image of the other).
+ */
+export interface LaneOrder {
+  crossings: number
+  pairs: number
+  /** The part at each end, where all its pads are one part's. */
+  parts: [string | undefined, string | undefined]
+  /** The start's pins left to right, looking the way the lanes leave. */
+  start: string[]
+  /** The far end's pins left to right, looking the way the lanes arrive. */
+  end: string[]
+  /** For each of `end`'s pins, the start pin it would take for no lane to cross. */
+  wireEnd: string[]
+}
+
+/** A lane order in words: how many pairs cross, and each end's pins as the lanes meet them (D-033). */
+export function orderWords(o: LaneOrder): string {
+  const ends = (pins: string[]) => (pins.length > 8 ? `${pins.slice(0, 4).join(", ")}, … ${pins.slice(-2).join(", ")}` : pins.join(", "))
+  const how = o.crossings === o.pairs ? `every one of the ${o.pairs} pairs of lanes crosses (one end is the mirror image of the other)` : `${o.crossings} of ${o.pairs} pairs of lanes cross`
+  return `${how}; the lanes leave ${o.parts[0] ? "" : "the start's "}${ends(o.start)} and reach ${o.parts[1] ? "" : "the far end's "}${ends(o.end)}`
+}
+
 export class GuidedLanesError extends Error {
   readonly code: GuidedLanesErrorCode
   readonly bundle: string
@@ -98,6 +122,8 @@ export class GuidedLanesError extends Error {
   snapTried?: import("./local-fix").GuideEdit
   /** AMBIGUOUS_PAD_EXIT at a round pad with no stated exit (a BGA ball, say): no grouping of the pads gives it a way out. */
   roundPad?: boolean
+  /** path: "auto": the two ends are wired in different orders, so some lanes must cross (brief D-033). */
+  laneOrder?: LaneOrder
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
     const fix = ERROR_CODES[code]
     super(`${code} in bundle "${bundle}"${at ? ` at ${at}` : ""}: ${detail}. Fix: ${fix}`)
