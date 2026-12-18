@@ -71,4 +71,4 @@ Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED
 ### In the config and the report
 
 - In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`.
-- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements.
+- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's `quality` grade (D-021).

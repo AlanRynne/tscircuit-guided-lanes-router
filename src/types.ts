@@ -191,6 +191,11 @@ export interface BundleConfig {
   /** @internal Set for `path: "auto"`: the guide is planned when the bundle is routed. */
   autoPath?: boolean
   /**
+   * @internal Set by `path: "auto"` when it also tries leaving a chip's pads inward: pads leave along their long
+   * axis towards the path even when that points into their own chip (no outward flip, src/router.ts padCrowd).
+   */
+  inwardExits?: boolean
+  /**
    * Buses with a direct guide: what to do when the bus doesn't fit its guide, or can't be routed. `true`
    * (default): the router tries, cheapest first by planned copper, taking the whole bus round what is in the way
    * (a jog in the guide where the fit check finds room) and forking it round it (the lanes split in order, part
@@ -617,8 +622,20 @@ export type BundleInput = Omit<BundleConfig, "path" | "autoPath" | "vias"> & {
   vias?: BundleConfig["vias"] | Record<string, Pt>
 }
 
+/** How guide quality is graded (src/quality.ts, D-021). */
+export interface QualityOptions {
+  /**
+   * Count copper on a chip's pad layer over its own body (beyond 2 mm of the bundle's own pads) against `courtesy`:
+   * that is where the chip's other pins need room to escape. Default true. Running under the chip on the other
+   * layer is never counted here (`dip` grades it).
+   */
+  overChip?: boolean
+}
+
 export interface GuidedLanesConfig {
   bundles: BundleInput[]
+  /** How guide quality is graded (`report.bundles[i].quality`). */
+  quality?: QualityOptions
   /**
    * What to do with a connection in the phase that belongs to no bundle (a power net, a reset line).
    * "error" (default): refuse the run with UNGUIDED_CONNECTION. "pass": route the bundles, then hand
@@ -757,6 +774,37 @@ export interface ViaRowReport {
   rowPitch: number
 }
 
+/**
+ * Guide quality (brief D-021), measured on the routed bundle; see src/quality.ts for each term's bounds. Grade A: every
+ * term good. C: a term past its gate (listed in `flags`). B: the rest. `score` 0..100 ranks within a grade.
+ */
+export interface BundleQuality {
+  grade: "A" | "B" | "C"
+  score: number
+  /** Guide length / the straight 45° distance between its ends. */
+  detour: number
+  /** Copper / the sum of each line's straight pad-to-pad distance. */
+  copper: number
+  /** Guide turning in 45° steps per 100 mm (a guide under 100 mm counts as 100 mm). */
+  bends: number
+  /** Shortest guide straight between two corners (mm). */
+  shortStraight?: number
+  /** Degrees the guide swings round an end's own part before leaving it, worst end. */
+  escape: number
+  /** Copper (mm of line) in other pads' escape zones or over a part's body (own chip: beyond 2 mm of its own pads), on their layer. */
+  courtesy: number
+  /** Via rows: the most vias on any one line. */
+  vias: number
+  /** Vias over all lines. */
+  viaCount: number
+  /** Longest stretch a line runs on another layer before returning (mm). */
+  dip: number
+  /** The fit check's least spare room on the guide's straights (mm), when it ran. */
+  margin?: number
+  /** Terms past their gate. */
+  flags?: string[]
+}
+
 export interface BundleReport {
   bundle: string
   /**
@@ -781,7 +829,7 @@ export interface BundleReport {
    * how far each end starts in front of its pads (mm), and the search states expanded. `tries`: plans that were
    * refused before this one (other exits, larger stand-offs), each with its refusal's code.
    */
-  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[] }
+  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[]; inward?: boolean }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /**
@@ -858,6 +906,8 @@ export interface BundleReport {
    * the nearest lane keeps from breaking a clearance) and `at` where; `skipped` says why a bundle wasn't checked.
    */
   fit?: { slack?: number; at?: string; skipped?: string }
+  /** Guide quality (src/quality.ts, brief D-021): how a designer would grade the guide this bundle was routed on. */
+  quality?: BundleQuality
   /** With `relax` on: what relaxing did (see RelaxReport). */
   relax?: RelaxReport
   /**

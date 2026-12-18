@@ -1628,7 +1628,7 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
     }
 
   const exits = new Map<Pad, Pt>()
-  const crowd = padCrowd(srj)
+  const crowd = cfg.inwardExits ? undefined : padCrowd(srj)
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])

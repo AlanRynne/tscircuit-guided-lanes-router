@@ -29,6 +29,7 @@ export * from "./types"
 export { GuidedLanesError, ERROR_CODES, type GuidedLanesErrorCode, type Refusal } from "./errors"
 export { GuidedLanesSolver, matchGroups, matchGroupLine, phaseOptions, type GuidedLanesSolverParams } from "./solver"
 export { traceLength, earlierLengths, routedLengths } from "./measure"
+export { measureQuality, likeness, sweepRound, QUALITY_BOUNDS, type QualityInput } from "./quality"
 export {
   routeBundle,
   planBundle,
