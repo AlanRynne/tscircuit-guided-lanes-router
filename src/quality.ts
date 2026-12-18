@@ -304,40 +304,75 @@ export interface QualityInput {
   traces: SrjTrace[]
   /** The guide the bundle was routed on (trunk for a tree). */
   guide: Pt[]
+  /**
+   * A tree's branches: then the bundle is graded as a tree. Detour is per line (its copper over the 45° distance
+   * between its pads), bends count the trunk and branches, and escape is taken at the trunk's end only (the
+   * other end is many taps, not one exit).
+   */
+  branches?: Pt[][]
+  tree?: boolean
 }
 
 /** Measure one routed bundle's guide quality. */
 export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts: QualityOptions = {}): BundleQuality {
   const { report, traces, guide } = b
+  const tree = !!b.tree || !!b.branches?.length
   const nets = new Set(report.lanes.map((l) => l.connection))
   const own = (o: SrjObstacle) => o.connectedTo.some((c) => nets.has(c))
   const guideLen = polylineLength(guide)
   const ends = guide.length >= 2 ? octile(guide[0]!, guide[guide.length - 1]!) : 0
-  const detour = ends > 1e-6 ? guideLen / ends : 1
+  let detour = ends > 1e-6 ? guideLen / ends : 1
+  let detourWorst: number | undefined
 
   const byLine = new Map<string, SrjTrace[]>()
   for (const t of traces) byLine.set(t.connection_name ?? t.pcb_trace_id, [...(byLine.get(t.connection_name ?? t.pcb_trace_id) ?? []), t])
   let straight = 0
+  const lineDetours: number[] = []
   for (const [, ts] of byLine) {
     const pts = ts.flatMap(wiresOf)
     if (pts.length >= 2) {
       // Pad to pad: the two wire points farthest apart (a line's traces may come in pieces, in any order).
       let far = 0
-      for (const p of [pts[0]!, pts[pts.length - 1]!]) for (const q of pts) far = Math.max(far, dist(p, q))
+      let pair: [Pt, Pt] = [pts[0]!, pts[0]!]
+      for (const p of [pts[0]!, pts[pts.length - 1]!])
+        for (const q of pts)
+          if (dist(p, q) > far) [far, pair] = [dist(p, q), [p, q]]
       straight += far
+      const o = octile(pair[0], pair[1])
+      let len = 0
+      for (const t of ts) {
+        const w = wiresOf(t)
+        for (let i = 1; i < w.length; i++) len += dist(w[i - 1]!, w[i]!)
+      }
+      if (o > 1e-6) lineDetours.push(len / o)
     }
   }
   const copper = straight > 1e-6 ? report.totalLength / straight : 1
+  if (tree && lineDetours.length) {
+    const sorted = [...lineDetours].sort((x, y) => x - y)
+    detour = sorted[Math.floor((sorted.length - 1) / 2)]!
+    detourWorst = sorted[sorted.length - 1]!
+  }
 
-  const { units, shortStraight } = turning(guide)
-  const bends = (units / Math.max(guideLen, 100)) * 100
+  // Bends: a tree's trunk and branches together.
+  const runs = tree ? [guide, ...(b.branches ?? [])] : [guide]
+  let units = 0
+  let shortStraight: number | undefined
+  let runLen = 0
+  for (const r of runs) {
+    const t = turning(r)
+    units += t.units
+    runLen += polylineLength(r)
+    if (t.shortStraight !== undefined) shortStraight = Math.min(shortStraight ?? Infinity, t.shortStraight)
+  }
+  const bends = (units / Math.max(runLen, 100)) * 100
 
   // Escape: the parts the bundle's own pads sit on, one per end of the guide.
   const parts = partsFor(srj)
   let escape = 0
   if (guide.length >= 2)
     for (const [from, path] of [
-      [guide[0]!, guide],
+      ...(tree ? [] : ([[guide[0]!, guide]] as const)),
       [guide[guide.length - 1]!, [...guide].reverse()],
     ] as const) {
       const part = parts
@@ -380,6 +415,7 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
     grade,
     score: Math.round(100 * (1 - sum / wsum)),
     detour: round(detour),
+    ...(detourWorst !== undefined ? { detourWorst: round(detourWorst) } : {}),
     copper: round(copper),
     bends: round(bends),
     ...(shortStraight !== undefined ? { shortStraight: round(shortStraight) } : {}),
