@@ -199,7 +199,8 @@ export interface BundleConfig {
    * Buses with a direct guide: what to do when the bus doesn't fit its guide, or can't be routed. `true`
    * (default): the router tries, cheapest first by planned copper, taking the whole bus round what is in the way
    * (a jog in the guide where the fit check finds room) and forking it round it (the lanes split in order, part
-   * on each side, and join again past it). Either is reported as a warning (`AROUND_DETOUR`, `AROUND_FORK`) whose
+   * on each side, and join again past it; with `path: "auto"`, also when no corridor holds the whole bus but its lanes
+   * fit either side of a small island, brief D-041). Either is reported as a warning (`AROUND_DETOUR`, `AROUND_FORK`) whose
    * fix is the guide it was routed on. `"split"`: also, when the bus still can't be routed, split it into 2 and
    * then 3 sub-buses of neighbouring lanes (or, with `path: "auto"`, one per group of pads at its ends): opt-in,
    * since sub-buses are slow and add vias. `false`: refuse as drawn.

@@ -50,6 +50,15 @@ export interface AutoPathResult {
   inward: boolean
   /** The search's cost of the guide (mm of guide with turns, vias, courtesy and the variants' costs). */
   cost: number
+  /** With `fork`: the islands the guide runs through, for the lanes to fork round (none when a corridor held the bus). */
+  forks?: ForkIsland[]
+}
+
+/** An island a planned guide runs through (AutoPathOptions.fork): its centre, size across, and what it is. */
+export interface ForkIsland {
+  at: Pt
+  size: number
+  what: string
 }
 
 export interface AutoPathOptions {
@@ -95,6 +104,13 @@ export interface AutoPathOptions {
    * extra (on any layer), so the search finds a guide that goes another way when one exists.
    */
   avoid?: GuidedPt[][]
+  /**
+   * Plan a spine for a fork (brief D-041): where no corridor holds the whole bus, the guide may run straight through
+   * a small island (a hole, a via, a small part's pads: obstacles no lane fits between, together no wider than the
+   * bus), provided the lanes have room to split round it, part on each side, and join again past it. Such
+   * stretches cost extra and take no turns or via rows. src/around.ts then forks the lanes round the islands.
+   */
+  fork?: boolean
 }
 
 /** Extra cost per mm near a guide in AutoPathOptions.avoid: a runner-up must differ enough to be worth showing. */
@@ -109,6 +125,8 @@ const COURTESY_BODY = 2
 const JOG_COST = 5
 /** Extra cost per mm of guide on a layer neither end's pads are on, by default (AutoPathOptions.dipCost). */
 const DIP_COST = 0.15
+/** Extra cost per mm of a spine (AutoPathOptions.fork) where the whole bus doesn't fit and its lanes fork round an island. */
+const FORK_COST = 2
 
 /** The two pad groups of a direct-entry bundle and the way each is left. */
 export interface EndGroup {
@@ -463,7 +481,32 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     rooms = fieldOver(0, 0, nx, ny)
     opts.cache?.set(key, rooms)
   }
-  const R = rooms
+  // A fork's spine (opts.fork): where the bus doesn't fit, a point may still take the guide if the bus, widened by
+  // the biggest island's room, fits with the islands left out: its lanes then split round them, in order.
+  let R = rooms
+  let pierced: Uint8Array[][] | undefined
+  let islands: Island[] = []
+  if (opts.fork && !split) {
+    islands = forkIslands(srj, rb, layers, box, 2 * halfBundle)
+    if (islands.length) {
+      const skip = new Set(islands.flatMap((x) => x.members))
+      const F = Math.max(...islands.map((x) => x.size)) / 2 + w / 2 + Math.max(rb.clearance, rb.rules.traceToHole)
+      const wide = layers.map((l) => clearanceField(srj, rb, l, { nx, ny, at, h }, dMax + F, margin, all.map((v) => v.group), all.map(P0), opts.copper ?? [], skip))
+      pierced = layers.map(() => ACROSS.map(() => new Uint8Array(nx * ny)))
+      R = rooms.map((f, l) =>
+        f.map((v, dc) => {
+          const out = new Float32Array(v)
+          for (let c = 0; c < out.length; c++)
+            if (out[c]! < 0 && wide[l]![dc]![c]! >= 0) {
+              out[c] = 0
+              pierced![l]![dc]![c] = 1
+            }
+          return out
+        }),
+      )
+    }
+  }
+  const full = rooms
 
   // Courtesy (src/quality.ts): copper in other pads' escape zones and over a chip's body on its pads' layer costs
   // extra per mm, so the guide neither hugs a chip's pins nor crosses it on top. Under it, on the other layer, is free.
@@ -610,8 +653,9 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
         if (turn && k < K) continue
         const nd = (d + turn + 8) % 8
         const room = R[l]![nd % 4]!
-        // A turn: the cross-section at the corner, in the new heading, must be clear too.
-        if (turn && room[c]! < 0) continue
+        // A turn: the cross-section at the corner, in the new heading, must be clear too. A fork's spine turns
+        // nowhere near its island: its parts jog out and back on one straight.
+        if (turn && (room[c]! < 0 || (pierced && (pierced[l]![nd % 4]![c] || pierced[l]![d % 4]![c])))) continue
         const v = DIRS[nd]!
         const ni = ci + v.x
         const nj = cj + v.y
@@ -620,7 +664,8 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
         const r = room[nc]!
         if (r < 0) continue
         const step = nd % 2 ? h * Math.SQRT2 : h
-        relax(s, sid(l, nc, nd, turn ? 1 : Math.min(K, k + 1)), step * (1 + layerCost[l]! + courtesy[l]![nc]! + nearCost * Math.max(0, 1 - r / margin)) + (turn ? turnCost : 0), nc)
+        const forked = pierced?.[l]![nd % 4]![nc] ? FORK_COST : 0
+        relax(s, sid(l, nc, nd, turn ? 1 : Math.min(K, k + 1)), step * (1 + layerCost[l]! + courtesy[l]![nc]! + forked + nearCost * Math.max(0, 1 - r / margin)) + (turn ? turnCost : 0), nc)
       }
       // A layer change: a via row on a straight ahead. Its first half runs on this layer, its second on the new one,
       // both at the row's width.
@@ -634,8 +679,8 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
           let ok = true
           for (let t = 1; t <= rowSteps && ok; t++) {
             const q = (cj + v.y * t) * nx + ci + v.x * t
-            if (2 * t <= rowSteps + 1) ok = R[l]![d % 4]![q]! >= rowExtra
-            if (ok && 2 * t >= rowSteps - 1) ok = R[l2]![d % 4]![q]! >= rowExtra
+            if (2 * t <= rowSteps + 1) ok = full[l]![d % 4]![q]! >= rowExtra
+            if (ok && 2 * t >= rowSteps - 1) ok = full[l2]![d % 4]![q]! >= rowExtra
           }
           if (!ok) continue
           const nc = ej * nx + ei
@@ -684,7 +729,22 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     if (next && next.d !== d) pts.push(at(c % nx, Math.floor(c / nx)))
   }
   pts.push(goalEnd.pt)
+  // The islands the spine runs through: those its cross-section met where the whole bus didn't fit.
+  let forks: ForkIsland[] | undefined
+  if (pierced) {
+    const hit = new Set<Island>()
+    for (const { c, d, l } of trail) {
+      if (!pierced[l]![d % 4]![c]) continue
+      const q = at(c % nx, Math.floor(c / nx))
+      const u = ACROSS[d % 4]!
+      const a = add(q, mul(u, -dMax))
+      const b = add(q, mul(u, dMax))
+      for (const x of islands) if (x.layers.includes(layers[l]!) && pointSegDist(x.at, a, b) <= x.size / 2 + halfBundle) hit.add(x)
+    }
+    forks = [...hit].map((x) => ({ at: x.at, size: x.size, what: x.what }))
+  }
   return {
+    ...(forks ? { forks } : {}),
     path: tidy(pts),
     layer: layers[first.l]!,
     step: h,
@@ -902,6 +962,71 @@ function searchBox(rb: ResolvedBundle, S: Pt, E: Pt, halfBundle: number) {
   }
 }
 
+interface Island {
+  /** srj.obstacles indices. */
+  members: number[]
+  at: Pt
+  /** Its longest side (mm). */
+  size: number
+  layers: string[]
+  what: string
+}
+
+/**
+ * The islands a fork's spine may run through (AutoPathOptions.fork): obstacles in the search window chained where
+ * no lane fits between them (gap under a lane's width plus clearance both sides), each chain no bigger than
+ * `maxSize` across (the bus's width), on the layers the planner uses. Another net's pads, holes and vias; never the
+ * bundle's own pads, pours or anything touching the window's edge (a wall, not an island).
+ */
+function forkIslands(srj: SimpleRouteJsonInput, rb: ResolvedBundle, layers: string[], box: { minX: number; maxX: number; minY: number; maxY: number }, maxSize: number): Island[] {
+  const names = rb.connections.map((c) => c.name)
+  const sameNet = netMatcher(srj)
+  const gap = rb.width + 2 * Math.max(rb.clearance, rb.rules.traceToHole)
+  const items: { i: number; x0: number; x1: number; y0: number; y1: number; layers: string[] }[] = []
+  for (const [i, o] of srj.obstacles.entries()) {
+    if (o.isCopperPour || o.connectedTo.some((n) => names.some((m) => sameNet(n, m)))) continue
+    const ls = o.isNonPlatedHole ? layers : o.layers.filter((l) => layers.includes(l))
+    if (!ls.length) continue
+    const sh = obstacleShape(o)
+    const t = ((sh.rotation ?? 0) * Math.PI) / 180
+    const hx = (Math.abs(Math.cos(t)) * sh.width + Math.abs(Math.sin(t)) * sh.height) / 2
+    const hy = (Math.abs(Math.sin(t)) * sh.width + Math.abs(Math.cos(t)) * sh.height) / 2
+    const it = { i, x0: sh.center.x - hx, x1: sh.center.x + hx, y0: sh.center.y - hy, y1: sh.center.y + hy, layers: ls }
+    if (it.x1 < box.minX - gap || it.x0 > box.maxX + gap || it.y1 < box.minY - gap || it.y0 > box.maxY + gap) continue
+    items.push(it)
+  }
+  const parent = items.map((_, k) => k)
+  const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k]!)))
+  // Sorted by left edge, so each item meets only those that start before it ends (plus the gap).
+  const order = items.map((_, k) => k).sort((a, b) => items[a]!.x0 - items[b]!.x0)
+  for (let a = 0; a < order.length; a++) {
+    const p = items[order[a]!]!
+    for (let b = a + 1; b < order.length; b++) {
+      const q = items[order[b]!]!
+      if (q.x0 > p.x1 + gap) break
+      if (q.y0 > p.y1 + gap || p.y0 > q.y1 + gap || !p.layers.some((l) => q.layers.includes(l))) continue
+      parent[find(order[a]!)] = find(order[b]!)
+    }
+  }
+  const groups = new Map<number, number[]>()
+  items.forEach((_, k) => groups.set(find(k), [...(groups.get(find(k)) ?? []), k]))
+  const out: Island[] = []
+  for (const ks of groups.values()) {
+    const g = ks.map((k) => items[k]!)
+    const x0 = Math.min(...g.map((q) => q.x0))
+    const x1 = Math.max(...g.map((q) => q.x1))
+    const y0 = Math.min(...g.map((q) => q.y0))
+    const y1 = Math.max(...g.map((q) => q.y1))
+    const size = Math.max(x1 - x0, y1 - y0)
+    if (size > maxSize || x0 < box.minX || x1 > box.maxX || y0 < box.minY || y1 > box.maxY) continue
+    const holes = g.filter((q) => srj.obstacles[q.i]!.isNonPlatedHole).length
+    const kind = holes === g.length ? "hole" : holes ? "obstacle" : "pad"
+    const what = `${g.length > 1 ? `${g.length} ${kind}s` : `a ${kind}`} ${size.toFixed(1)} mm across, at ${fmt({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 })}`
+    out.push({ members: g.map((q) => q.i), at: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, size, layers: [...new Set(g.flatMap((q) => q.layers))], what })
+  }
+  return out
+}
+
 /** Unit vectors across the bundle for each heading class (heading index mod 4: →, ↗, ↑, ↖). */
 const ACROSS: Pt[] = [
   { x: 0, y: 1 },
@@ -927,6 +1052,8 @@ function clearanceField(
   ends: EndGroup[],
   points: Pt[],
   copper: NonNullable<AutoPathOptions["copper"]>,
+  /** Obstacles (srj.obstacles indices) left out: the islands a spine may fork round. */
+  skip?: Set<number>,
 ): Float32Array[] {
   const { nx, ny, at, h } = grid
   const w = rb.width
@@ -968,8 +1095,8 @@ function clearanceField(
         }
       }
   }
-  for (const o of srj.obstacles) {
-    if (o.isCopperPour) continue
+  for (const [oi, o] of srj.obstacles.entries()) {
+    if (o.isCopperPour || skip?.has(oi)) continue
     if (!o.isNonPlatedHole && !o.layers.includes(layer)) continue
     const s = obstacleShape(o)
     const need = w / 2 + (o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance)

@@ -2,6 +2,7 @@ import { add, dir, dist, dot, lineIntersection, mul, perpLeft, polylineLength, s
 import { bundleLabel, defaultCornerLength, padsOf, resolveBundle, type Pad } from "./bundle"
 import { splitEnds } from "./autopath"
 import { checkFit, stretchBlockers, type Blocker } from "./fit"
+import type { GuidedLanesError } from "./errors"
 import type { BundleConfig, BundleReport, GuidedPt, SimpleRouteJsonInput } from "./types"
 
 /**
@@ -390,14 +391,20 @@ const evenGroups = (n: number, k: number) => Array.from({ length: k }, (_, g) =>
  * The ways round, cheapest first. "fit": the bus doesn't fit its drawn guide (detour and fork, then splits).
  * "route": it fits or has no drawn guide but couldn't be routed (splits only).
  */
-export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, why: "fit" | "route", reason: string): AroundPlan[] {
+export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, why: "fit" | "route", reason: string, spine?: GuidedLanesError["spine"]): AroundPlan[] {
   if (!aroundApplies(srj, cfg, index)) return []
   const rb = resolveBundle(srj, cfg, index)
-  const order = laneOrder(srj, cfg, index, cfg.path)
+  // path: "auto" with no corridor for the whole bus (D-041): the planner's spine through the islands in its way is
+  // the guide the lanes fork round, as round a drawn guide that doesn't fit.
+  const spun = spine && cfg.autoPath ? spineGuide(cfg, spine) : undefined
+  const drawn = spun ?? cfg
+  const order = laneOrder(srj, drawn, index, drawn.path)
   const N = order.length
   const plans: AroundPlan[] = []
   const all = (parts: (BundleConfig | undefined)[]) => (parts.every((p) => p !== undefined) ? (parts as BundleConfig[]) : undefined)
-  if (why === "fit" && cfg.path) {
+  if ((why === "fit" || spun) && drawn.path) {
+    const cfg = drawn
+    if (spun) reason = `${reason}; planned through ${spine!.forks.map((f) => f.what).join(" and ")}`
     const whole = fitByJogs(srj, { ...cfg, lines: order }, index, 0, order)
     if (whole) plans.push({ kind: "detour", parts: [whole], cost: costOf([whole]), why: reason })
     // Forks: the lanes in 2 runs (left part goes left, right part right), or 3 (the middle one through the gap
@@ -459,6 +466,12 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
     if (fitted) plans.push({ kind: "split", parts: fitted, cost: cfg.autoPath ? Infinity : costOf(fitted), why: reason })
   }
   return plans
+}
+
+/** A planned bus's spine as its guide (D-041): the plan's path, layer and exit mode, no longer planned. */
+function spineGuide(cfg: BundleConfig, spine: NonNullable<GuidedLanesError["spine"]>): BundleConfig {
+  const { autoPath: _a, ...rest } = cfg
+  return { ...rest, path: spine.path, ...(spine.layer !== (cfg.layer ?? "top") ? { layer: spine.layer } : {}), ...(spine.inward ? { inwardExits: true } : {}) }
 }
 
 /** The report's `around` for each part of a plan. */
