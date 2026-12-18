@@ -1,7 +1,8 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { crossHoleFixture } from "../examples/cross"
 import { solveGuidedLanes, type BundleInput, type SimpleRouteJsonInput } from "../src"
-import { lineNames } from "../src/line-names"
+import { lineNames, resolveLines } from "../src/line-names"
+import { applyDeclarations } from "../src/declared"
 import { renderWithLanes } from "./fixtures/harness"
 
 setDefaultTimeout(240_000)
@@ -80,5 +81,16 @@ describe("returned guides name their lines by pin, so they survive renumbered tr
     expect(named.label(c.name)).toBe(`J${k}.pin1`)
     for (const ref of [`J${k}.pin1`, `U${k}.pin2`, `J${k}.pin1>U${k}.pin2`, `U${k}.pin2>J${k}.pin1`, `.J${k} > port.pin1`, `.U${k} > .pin2`]) expect(named.resolve(ref, within)).toBe(c.name)
     expect(names.resolve("NOPE.pin1", within)).toBeUndefined()
+  })
+
+  test("vias by line in a passed-back guide resolve to their connections (MATRIX-AUTO round trip)", () => {
+    // bundleFromInput moves vias by line to plannedVias before the names are resolved; both must come out by connection.
+    const names = lineNames(srj)
+    const c = srj.connections.find((x) => names.label(x.name) !== x.name)!
+    const bus = srj.buses![0]!
+    const at = { x: 1, y: 2 }
+    const [b] = applyDeclarations(srj, { bundles: [{ bus: bus.busId, path: [at, { x: 5, y: 2 }], vias: { [names.label(c.name)]: at } }] })
+    expect(b!.plannedVias).toEqual({ [c.name]: at })
+    expect(resolveLines(srj, { bus: bus.busId, plannedVias: { [names.label(c.name)]: at } } as any, names).plannedVias).toEqual({ [c.name]: at })
   })
 })

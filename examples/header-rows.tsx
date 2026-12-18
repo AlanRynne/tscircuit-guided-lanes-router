@@ -10,8 +10,9 @@ import { PadRow, laneNames, type Fixture } from "./lib"
  * header. The upper row's two outer pins are on other nets.
  *
  * ROW2-TH-TIGHT is the same bus into a 2.0 mm header with 1.7 mm pads: its 0.3 mm gaps take no lane, so the
- * router refuses and says the pad sits behind another row (OBSTACLE_COLLISION, a `pad-row` refusal), offering a
- * breakout or other pins rather than sub-buses.
+ * router refuses and says the pad sits behind another row (a `pad-row` refusal), offering a breakout or other pins
+ * rather than sub-buses. The pad in the way is one of the bus's own (the upper row's middle pins), so the code is
+ * ENTRY_PITCH_TOO_SMALL, as README "When nothing fits" says; OBSTACLE_COLLISION is for a pad of another net.
  */
 export const HEADER_N = 6
 /** The bus's pins in lane order across the header, left to right: lower 1, lower 2, upper 2, lower 3, upper 3, lower 4. */
@@ -59,7 +60,7 @@ export const headerFixtures: (Fixture & { expect?: string })[] = [
   {
     id: "ROW2-TH-TIGHT",
     title: "A 2.0 mm header with 1.7 mm pads: no lane fits between the pads, so the router says the pad sits behind another row",
-    expect: "OBSTACLE_COLLISION",
+    expect: "ENTRY_PITCH_TOO_SMALL",
     bundles: headerBundles(),
     board: headerBoard({ pitch: 2.0, pad: 1.7 }),
   },

@@ -46,6 +46,8 @@ describe("two-row through-hole header: lanes thread between the near row's pads 
       err = e as GuidedLanesError
     }
     expect(err).toBeInstanceOf(GuidedLanesError)
+    // The pad in the way is the bus's own (an upper-row middle pin), so the code is ENTRY_PITCH_TOO_SMALL (README, "When nothing fits").
+    expect(err!.code).toBe("ENTRY_PITCH_TOO_SMALL")
     expect(err!.refusal?.kind).toBe("pad-row")
     expect(err!.refusal?.kind === "pad-row" && err!.refusal.through).toBe(true)
     const fixes = fixesFor(err!, { bus: "BUS", path: "auto", maxUncoupled: "15mm" })
