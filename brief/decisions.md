@@ -27,7 +27,7 @@ Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v
 Code: src/index.ts, src/issues.ts.
 
 ### D-007 · 2026-12-17 · Saved routes: a keyed route cache, replacing `lock` · in force
-Each routed bus comes back with its routes in tscircuit's saved-path shape and a key of three hashes, guide . pads . rules, with no router version in it. Passed back as `saved`, a matching bus is replayed; a changed one is rerouted from its guide with an info issue. Freezing for good is tscircuit's own `pcbTracePaths` / `pcbPath`, with the drift documented (upstream asks U-1 to U-3).
+Each routed bus comes back with its routes in tscircuit's saved-path shape and a key of three hashes, guide . pads . rules, with no router version in it. Passed back as `saved`, a matching bus is replayed; a changed one is rerouted from its guide with an info issue. A replayed bus is fixed copper in its phase: it routes before every other bus, and negotiation never shoves it or rips it up (18 Dec 2026: treating replayed buses as movable made each new bus plan once per slot among them, up to 290 s a run). Freezing for good is tscircuit's own `pcbTracePaths` / `pcbPath`, with the drift documented (upstream asks U-1 to U-3).
 Why: Alan: setting saved paths is what locking means; the cache must work like tscircuit's. Code: src/saved.ts, tests/saved.test.tsx.
 
 ### D-008 · 2026-12-06 · Read rules from the board · in force

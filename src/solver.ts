@@ -6,13 +6,13 @@ import { GuidedLanesError } from "./errors"
 import { checkFit, fitError, type FitResult } from "./fit"
 import { AUTO_SPLIT_ON, aroundPlans, aroundReport, SPLIT_ON, type AroundPlan } from "./around"
 import { guideOf, partsGuideOf, partsOf } from "./guide"
-import { guideHash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
+import { canonical, guideHash, hash, replaySaved, routesOf, savedKey, savedMatch, type SavedBus } from "./saved"
 import { errorIssue, IssueList, WARNING_CODES, routedIssues, type LaneIssue } from "./issues"
 import { routedLengths } from "./measure"
 import { measureQuality } from "./quality"
 import { withFanoutExits } from "./fanout"
 import { designCandidates } from "./capture"
-import { negotiate } from "./negotiate"
+import { negotiate, savedFirst } from "./negotiate"
 import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
@@ -361,8 +361,28 @@ export class GuidedLanesSolver extends BaseSolver {
     }
   }
 
+  /**
+   * Refusals already met, by bundle, config and the copper it was routed against. Negotiation, around's plans and
+   * the config-order fallback often ask for the same route again (a part of a split bus beside the same buses);
+   * routing is deterministic, so the same question gets the same refusal, and for a `path: "auto"` bundle each
+   * one is a whole plan-and-route ladder (seconds to a minute).
+   */
+  private refusals = new Map<string, Error>()
+
   /** One bundle through the pipeline (stage 1, relax, tune, recheck: see src/pipeline.ts) against `copper`. */
   private routeOne(cfg: BundleConfig, index: number, copper: CopperSeg[]) {
+    const key = `${index}|${hash(canonical(cfg))}|${copperKey(copper)}`
+    const known = this.refusals.get(key)
+    if (known) throw known
+    try {
+      return this.routeOneNew(cfg, index, copper)
+    } catch (err) {
+      if (err instanceof GuidedLanesError) this.refusals.set(key, err)
+      throw err
+    }
+  }
+
+  private routeOneNew(cfg: BundleConfig, index: number, copper: CopperSeg[]) {
     const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, index))
     const routed = routeBundleRelaxed({ srj: this.srj, routed: copper, stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, index, relax, this.pipeline)
     // With an impedance target: each wire narrowed to its layer's width (planned at the widest).
@@ -409,15 +429,20 @@ export class GuidedLanesSolver extends BaseSolver {
       this.negotiation = res.stats
     } catch (negErr) {
       // A lone bundle has no one to negotiate with: routing it again in config order repeats the same route
-      // (and, for path: "auto", its whole retry ladder) to the same refusal.
-      if (this.active.length === 1) return negErr instanceof Error ? negErr : new Error(String(negErr))
-      const routed: RoutedBundle[] = []
+      // (and, for path: "auto", its whole retry ladder) to the same refusal. Replayed buses (saved routes) are
+      // fixed and route first either way, so one bundle beside them is alone too.
+      if (this.active.filter((b) => b.replay === undefined).length <= 1) return negErr instanceof Error ? negErr : new Error(String(negErr))
+      const byIndex: RoutedBundle[] = []
       try {
-        for (const [i, cfg] of this.active.entries()) routed.push(this.routeOne(cfg, indexOf(i), routed.flatMap((r) => r.copper)))
+        const done: RoutedBundle[] = []
+        for (const i of savedFirst(this.active, this.active.map((_, k) => k))) {
+          byIndex[i] = this.routeOne(this.active[i]!, indexOf(i), done.flatMap((r) => r.copper))
+          done.push(byIndex[i]!)
+        }
       } catch (err) {
         return err instanceof Error ? err : new Error(String(err))
       }
-      this.routed = routed
+      this.routed = byIndex
       const why = negErr instanceof Error ? negErr.message : String(negErr)
       this.negotiation = this.active.map(() => ({ shoves: 0, ripUps: 0, tapShoves: 0, notes: [], fallback: `negotiation didn't route every bundle (${why}); routed in config order instead` }))
     }
@@ -742,4 +767,11 @@ export function matchGroupLine(g: MatchGroupReport): string {
     g.target ? `lengths in [${g.target.min !== undefined ? +g.target.min.toFixed(3) : "–"}, ${g.target.max !== undefined ? +g.target.max.toFixed(3) : "–"}] mm` : "",
   ].filter(Boolean)
   return `${g.bundle}: ${g.pass ? "pass" : "FAIL"}, ${rule.join(", ")} (${g.members.length} members${g.unmeasured?.length ? `, ${g.unmeasured.length} not routed yet` : ""})`
+}
+
+/** A fingerprint of copper (every segment's ends, width, layer and net, in order): equal copper, equal key. */
+function copperKey(copper: CopperSeg[]): string {
+  const parts: string[] = []
+  for (const c of copper) parts.push(`${c.a.x.toFixed(6)},${c.a.y.toFixed(6)},${c.b.x.toFixed(6)},${c.b.y.toFixed(6)},${c.width},${c.layer},${c.connection},${c.role}`)
+  return `${copper.length}:${hash(parts.join(";"))}`
 }

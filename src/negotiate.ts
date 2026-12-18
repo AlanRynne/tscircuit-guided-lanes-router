@@ -77,7 +77,16 @@ export function canonicalOrder(srj: SimpleRouteJsonInput, bundles: BundleConfig[
   const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i) }))
   // Costs are rounded so a float wobble can't swap two equal bundles.
   keyed.sort((a, b) => Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
-  return afterMatched(srj, bundles, keyed.map((k) => k.i))
+  return savedFirst(bundles, afterMatched(srj, bundles, keyed.map((k) => k.i)))
+}
+
+/**
+ * A bus replayed from its saved routes (src/saved.ts) is fixed copper: it doesn't depend on what routes before it,
+ * and everything else must route around it. So replayed buses go first (in the order given), and the rest keep theirs.
+ */
+export function savedFirst(bundles: BundleConfig[], order: number[]): number[] {
+  const fixed = (i: number) => bundles[i]!.replay !== undefined
+  return [...order.filter(fixed), ...order.filter((i) => !fixed(i))]
 }
 
 /**
@@ -158,10 +167,11 @@ export function negotiate(input: NegotiateInput): NegotiateResult {
       continue
     }
 
-    // Who blocks it: each bundle without whose copper it routes.
+    // Who blocks it: each bundle without whose copper it routes. A replayed bus (saved routes) is never shoved or
+    // ripped up, so it is never asked about: for a path: "auto" bundle each question is a whole plan-and-route.
     const blockers: { j: number; alone: RoutedBundle }[] = []
     for (const j of order) {
-      if (!routed.has(j)) continue
+      if (!routed.has(j) || cfgs[j]!.replay !== undefined) continue
       const r = tryRoute(cfgs[i]!, i, copperExcept(i, j))
       if (ok(r)) blockers.push({ j, alone: r })
     }
