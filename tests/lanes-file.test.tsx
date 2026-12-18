@@ -65,3 +65,26 @@ describe("lanes file", () => {
     expect(rounds).toBe(1)
   })
 })
+
+describe("a fix loop that makes no progress (D-032)", () => {
+  test("the same refusal after a fix is marked repeated, and the fix taken isn't offered again", async () => {
+    const { markRepeats } = await import("../src/lanes-file")
+    const err = (fixes: any[]): any => ({ id: "B-1", severity: "error", code: "OBSTACLE_COLLISION", bus: "B", at: "stub", what: "passes 0.097 mm from a trace of x (A); needs 0.1 mm", fixes })
+    const split = { kind: "mechanical", why: "split", guide: { bus: "B", path: "auto", around: "split" } }
+    const together = { kind: "mechanical", why: "together", guide: { bus: "B", path: "auto", before: ["A"] }, together: ["A"] }
+    const design = { kind: "design", question: "q", options: [] }
+    const file = (guide: any, fixes: any[]): any => ({ version: 1, buses: { B: { status: "failed", guide, issues: [err(fixes)] } } })
+    // Run 1 offered together first; the loop took it. Run 2 refuses the same way and offers it again, plus split.
+    const prev = file({ bus: "B", path: "auto" }, [together, split, design])
+    const next = markRepeats(prev, file(together.guide, [together, split, design]))
+    const issue = next.buses.B!.issues[0]!
+    expect(issue.repeated).toBe(1)
+    expect(issue.fixes.map((f: any) => f.why ?? f.question)).toEqual(["split", "q"])
+    // A different refusal isn't a repeat.
+    const other = file({ bus: "B", path: "auto" }, [split])
+    other.buses.B.issues[0].what = "something else"
+    expect(markRepeats(prev, other).buses.B!.issues[0]!.repeated).toBeUndefined()
+    // Three in a row counts up.
+    expect(markRepeats(next, file(together.guide, [split, design])).buses.B!.issues[0]!.repeated).toBe(2)
+  })
+})

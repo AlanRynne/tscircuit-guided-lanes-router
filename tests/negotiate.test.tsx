@@ -46,6 +46,42 @@ describe("canonical order", () => {
     expect(canonicalOrder(srj, [a, b])).toEqual([1, 0])
     expect(canonicalOrder(srj, [b, a])).toEqual([0, 1])
   })
+
+  test("saved routes replay first, and `before` moves a bus ahead of the bus it names (D-031)", () => {
+    const srj = twoBuses()
+    const a: BundleConfig = { bus: "A" }
+    const b: BundleConfig = { bus: "B" }
+    expect(canonicalOrder(srj, [{ ...a, replay: {} as any }, b])).toEqual([0, 1])
+    expect(canonicalOrder(srj, [{ ...a, before: ["B"] }, b])).toEqual([0, 1])
+    // A part of B counts as B; a replay can't be jumped.
+    expect(canonicalOrder(srj, [{ ...a, before: ["B"] }, { ...b, lines: ["B0"], part: "1" }])).toEqual([0, 1])
+    expect(canonicalOrder(srj, [{ ...a, before: ["B"] }, { ...b, replay: {} as any }])).toEqual([1, 0])
+  })
+
+  test("a bus routed first by `before` isn't ripped up by the bus it names", () => {
+    const srj = twoBuses()
+    const calls: string[] = []
+    // B (costlier) would normally go first; A asks to go before it. B can't route beside A's copper: with A held,
+    // B's refusal stands (no rip-up of A) instead of A being moved out of the way.
+    const res = (() => {
+      try {
+        return negotiate({
+          srj,
+          bundles: [{ bus: "A", before: ["B"] }, { bus: "B" }],
+          route: (cfg, _i, copper) => {
+            calls.push(`${cfg.bus}:${copper.length}`)
+            if (cfg.bus === "B" && copper.some((c) => c.bundle === "A")) throw collision("B")
+            return fake(cfg.bus!, String(copper.length))
+          },
+        })
+      } catch (e) {
+        return e
+      }
+    })()
+    expect(res).toBeInstanceOf(GuidedLanesError)
+    expect(calls[0]).toBe("A:0")
+    expect(calls.filter((c) => c.startsWith("A:")).length).toBe(1)
+  })
 })
 
 describe("shove geometry", () => {
@@ -129,6 +165,23 @@ describe("negotiate (injected router)", () => {
     }
     expect(() => negotiate({ srj, bundles: [A2, B], route })).toThrow(/OBSTACLE_COLLISION/)
     expect(calls).toBeLessThan(40)
+  })
+
+  test("saved routes: a replayed bus routes first and is never shoved or ripped up (no one asks it to move)", () => {
+    // B (6 lines) would route first; A is replayed from saved routes, so A goes first. B can't route beside A.
+    const saved = { key: "k", routes: [] }
+    const A2: BundleConfig = { bus: "A", replay: saved }
+    const B2: BundleConfig = { bus: "B" }
+    const calls: string[] = []
+    const route = (cfg: BundleConfig, _i: number, copper: CopperSeg[]) => {
+      calls.push(`${cfg.bus}${copper.length ? "+" : ""}`)
+      if (cfg.bus === "B" && copper.some((c) => c.bundle === "A")) throw collision("B")
+      return fake(cfg.bus!, "x")
+    }
+    expect(() => negotiate({ srj, bundles: [A2, B2], route })).toThrow(/OBSTACLE_COLLISION/)
+    // A once, B once against it: no "would B route without A?" retry, no rip-up of A.
+    expect(calls).toEqual(["A", "B+"])
+    expect(canonicalOrder(srj, [A2, B2])).toEqual([0, 1])
   })
 
   test("a failure no other bundle causes is not negotiated", () => {
@@ -216,5 +269,19 @@ describe("negotiation boards", () => {
     const f = byId("I2")
     const r = await renderWithLanes(f.board, f.bundles, { negotiate: false })
     expect(r.report!.bundles.every((b) => b.negotiation === undefined)).toBe(true)
+  })
+})
+
+describe("who is in a refused bus's way (D-031)", () => {
+  test("stage 1 names the bus whose copper it ran into; a part counts as its bus", async () => {
+    const { namedBlockers, blockersOf } = await import("../src/pipeline")
+    const { resolveBundle } = await import("../src/bundle")
+    const err = new GuidedLanesError("OBSTACLE_COLLISION", "A", "passes 0.050 mm from a trace of B0 (B/2); needs 0.1 mm")
+    expect(namedBlockers(err)).toEqual(["B"])
+    const srj = twoBuses()
+    const rb = resolveBundle(srj, { bus: "A" }, 0)
+    expect(blockersOf({ srj, routed: fake("B/2", "x").copper }, rb, err)).toEqual(["B"])
+    // Nothing else routed: nobody to blame.
+    expect(blockersOf({ srj, routed: [] }, rb, err)).toEqual([])
   })
 })

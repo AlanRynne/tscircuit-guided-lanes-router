@@ -1,8 +1,8 @@
 import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, pointSegDist, segSegDist, segShapeDist, sub } from "./geometry"
-import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
+import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf, pinLabel } from "./bundle"
 import { type Crowd, padCrowd, padExitDirection } from "./router"
 import { cornerLeads, leadEnd } from "./corner"
-import { GuidedLanesError } from "./errors"
+import { GuidedLanesError, type LaneOrder } from "./errors"
 import { pointInPolygon } from "./rules"
 import { traceIndex } from "./spatial"
 import { copperLayers, placeViaRow } from "./viarow"
@@ -324,7 +324,10 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   // Layers the search may use, and the via row a layer change takes (placeViaRow: the same geometry stage 1 lays).
   const names = copperLayers(rb.rules.layerCount)
   // Default: the outer layers (inner ones are often planes, and reaching them takes two rows from surface pads).
-  const layers = opts.layers ?? (opts.vias === false ? [rb.layer] : names.filter((l) => l === "top" || l === "bottom"))
+  // A bus split across two layers (`layers`, D-034) runs half its lanes on each along the whole guide: one search on
+  // the pads' layer, through points clear for half the bundle on both layers (stage 1 lays the via row at the ends).
+  const split = rb.layers
+  const layers = split ? [rb.layer] : (opts.layers ?? (opts.vias === false ? [rb.layer] : names.filter((l) => l === "top" || l === "bottom")))
   const L = layers.length
   const padOn = (pad: Pad, l: string) => pad.layers.includes(l) || pad.point.layer === l
   const startPads = variants[0][0]!.group.pads
@@ -360,8 +363,14 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   // same values: a point's room doesn't depend on the window). The whole field is kept in `cache` for the next plan.
   const margin = 1
   const all = [...variants[0], ...variants[1]]
-  const fieldOver = (i0: number, j0: number, wx: number, wy: number) =>
-    layers.map((l) => clearanceField(srj, rb, l, { nx: wx, ny: wy, at: (i, j) => at(i + i0, j + j0), h }, dMax, margin, all.map((v) => v.group), all.map(P0), opts.copper ?? []))
+  const dSplit = split ? ((Math.ceil(N / 2) - 1) * p) / 2 : dMax
+  const fieldOver = (i0: number, j0: number, wx: number, wy: number): Float32Array[][] => {
+    const one = (l: string) => clearanceField(srj, rb, l, { nx: wx, ny: wy, at: (i, j) => at(i + i0, j + j0), h }, dSplit, margin, all.map((v) => v.group), all.map(P0), opts.copper ?? [])
+    if (!split) return layers.map(one)
+    // Both halves along the same guide: a point's room is the smaller of the two layers'.
+    const [a, b] = [one(split[0]), one(split[1])]
+    return [a.map((f, dc) => f.map((v, c) => Math.min(v, b[dc]![c]!)))]
+  }
 
   // The ends: per variant and lateral offset, the guide's end point, its lead's far point (a lattice cell), and the cost.
   interface End {
@@ -633,7 +642,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     fail(
       "BUNDLE_DOES_NOT_FIT",
       rb,
-      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
+      `path: "auto" found no corridor ${(2 * (dSplit + w / 2)).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${split ? `${split.join(" and ")} at once (half the lanes on each)` : layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
       "path",
     )
 
@@ -1044,4 +1053,54 @@ class MinHeap {
     }
     return top
   }
+}
+
+/**
+ * How far a bus's lane order is from routable without crossings (brief D-033), over every pair of ways to leave its
+ * ends. Along any strip of lanes (bends, dives and via rows included) the lane on the left of the way they travel
+ * stays on the left, so the lanes must leave one end left to right (looking along its exit) in the order they reach
+ * the other (looking along the way they arrive): every pair the other way round must cross. Undefined when the ends
+ * have no exit pair to compare.
+ */
+export function laneOrderCrossings(srj: SimpleRouteJsonInput, rb: ResolvedBundle, variants: [EndVariant[], EndVariant[]]): LaneOrder | undefined {
+  const N = rb.connections.length
+  const orderOf = (g: EndGroup, dirAlong: Pt) => {
+    const left = perpLeft(dirAlong)
+    return rb.connections.map((_, k) => k).sort((i, j) => dot(sub(g.pads[j]!.pos, g.c), left) - dot(sub(g.pads[i]!.pos, g.c), left))
+  }
+  let best: { inv: number; a: EndGroup; b: EndGroup; oa: number[]; ob: number[] } | undefined
+  const seen = new Set<string>()
+  for (const a of variants[0])
+    for (const b of variants[1]) {
+      if (a.inward !== b.inward || a.group.pads.length !== N || b.group.pads.length !== N) continue
+      const key = `${octant(a.group.n)}|${octant(b.group.n)}|${a.inward}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const oa = orderOf(a.group, a.group.n)
+      const ob = orderOf(b.group, mul(b.group.n, -1))
+      const inv = inversions(oa, ob)
+      if (!best || inv < best.inv) best = { inv, a: a.group, b: b.group, oa, ob }
+    }
+  if (!best) return undefined
+  const { a, b, oa, ob } = best
+  const partOf = (g: EndGroup) => {
+    const names = new Set(g.pads.map((p) => pinLabel(srj, p).split(".")[0]!))
+    return names.size === 1 ? [...names][0]! : undefined
+  }
+  return {
+    crossings: best.inv,
+    pairs: (N * (N - 1)) / 2,
+    parts: [partOf(a), partOf(b)],
+    start: oa.map((k) => pinLabel(srj, a.pads[k]!)),
+    end: ob.map((k) => pinLabel(srj, b.pads[k]!)),
+    wireEnd: ob.map((_, i) => pinLabel(srj, a.pads[oa[i]!]!)),
+  }
+}
+
+/** Pairs of items in `a` that `b` holds the other way round. */
+function inversions(a: number[], b: number[]): number {
+  const rank = new Map(b.map((k, i) => [k, i]))
+  let n = 0
+  for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) if (rank.get(a[i]!)! > rank.get(a[j]!)!) n++
+  return n
 }

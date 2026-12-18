@@ -57,6 +57,7 @@ import { guardNetOf, isGuard, stitchTrace, stitchVias } from "./guard"
 import { taperCores, type TaperResult } from "./taper"
 import { planTee } from "./tee"
 import { cornerLeads, leadEnd, type CornerLead } from "./corner"
+import { threadLeads } from "./thread"
 import { copperLayers, layerChanges, placeViaRow, type LayerChange } from "./viarow"
 import { placeSwaps } from "./swap-pass"
 import { courtesyAreas, inArea, measureQuality } from "./quality"
@@ -1730,6 +1731,46 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
       if (!got) continue
       cornerEnd[end] = true
       for (const [pad, lead] of got) leads.set(pad, lead)
+    }
+  // Threaded ends (src/thread.ts): pads behind another row of pads (a two-row header's far row) leave through the
+  // gaps between that row's pads, on a lead of their own, as a corner end's side pads do.
+  const threaded: Record<"start" | "end", string[]> = { start: [], end: [] }
+  if (entry === "direct" && geometry !== "any-angle")
+    for (const [which, u, P] of [["start", u0, P0], ["end", uN, Pn]] as const) {
+      if (cornerEnd[which] || (taps && which === "start")) continue
+      const group = lanes.map((l) => l[which])
+      const laneOf = new Map(lanes.map((l) => [l[which], l]))
+      const layerHere = which === "start" ? rb.layer : endLayer
+      const xs = group.map((g) => g.pos.x)
+      const ys = group.map((g) => g.pos.y)
+      const box = { minX: Math.min(...xs) - 6, maxX: Math.max(...xs) + 6, minY: Math.min(...ys) - 6, maxY: Math.max(...ys) + 6 }
+      const sameNet = netMatcher(srj)
+      const padAt = (o: SrjObstacle) => group.find((g) => g.shape && dist(g.pos, o.center) < 1e-6 && o.connectedTo.some((c) => sameNet(c, laneOf.get(g)!.conn.name)))
+      const obstacles = srj.obstacles
+        .filter((o) => !o.isCopperPour && o.layers.includes(layerHere) && o.center.x > box.minX && o.center.x < box.maxX && o.center.y > box.minY && o.center.y < box.maxY)
+        .map((o) => {
+          const lanePad = padAt(o)
+          return {
+            shape: obstacleShape(o),
+            gap: o.isNonPlatedHole ? rb.rules.traceToHole : rb.clearance,
+            own: (k: unknown) => o.connectedTo.some((c) => sameNet(c, laneOf.get(k as Pad)!.conn.name)),
+            ...(lanePad ? { lane: lanePad } : {}),
+          }
+        })
+      // The far end's order, in this end's frame: lane a before lane b there means a on the -m side here.
+      const other = which === "start" ? "end" : "start"
+      const otherU = which === "start" ? uN : u0
+      const otherP = which === "start" ? Pn : P0
+      const farOrder = orderAtEnd(lanes.map((l) => ({ key: l.conn.name, pos: l[other].pos })), otherP, otherU).reverse()
+      const ix = (pad: unknown) => farOrder.indexOf(laneOf.get(pad as Pad)!.conn.name)
+      const got = threadLeads(
+        group.map((pad) => ({ key: pad, pos: pad.pos, e: exits.get(pad)!, half: padHalfExtent(pad, exits.get(pad)!), label: pad.label })),
+        obstacles,
+        { u, width: w, pitch: p, towards: P, order: (a, b) => (ix(a) < ix(b) ? -1 : ix(a) > ix(b) ? 1 : 0) },
+      )
+      if (!got) continue
+      cornerEnd[which] = true
+      for (const [pad, lead] of got.leads) leads.set(pad, lead), threaded[which].push(pad.label)
     }
   const orderPos = (pad: Pad) => (leads.has(pad) ? leadEnd(leads.get(pad)!) : pad.pos)
 
@@ -3611,6 +3652,16 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
   const obstacles = obstacleIndex(srj)
   const needMax = Math.max(holeClear, rb.rules.viaToPad, rb.clearance)
   const padHits: { i: number; k: number; report: () => void }[] = []
+  // A stub into a pad just in front of its own (src/thread.ts's REACH, plus both pads): the far row of a two-row part.
+  const padRow = (c: CopperSeg, o: SrjObstacle, port: string): Pick<GuidedLanesError, "refusal"> | undefined => {
+    const lane = lanes.find((l) => l?.conn?.name === c.connection)
+    const own = lane?.start && lane.end && [lane.start, lane.end].sort((a, b) => dist(a.pos, o.center) - dist(b.pos, o.center))[0]
+    if (!own?.shape) return undefined
+    const reach = Math.max(own.shape.width, own.shape.height) / 2 + Math.max(o.width, o.height) / 2 + 1.5
+    if (dist(own.pos, o.center) > reach) return undefined
+    const through = copperLayers(rb.rules.layerCount).every((l) => o.layers.includes(l))
+    return { refusal: { kind: "pad-row", pad: port, behind: own.point.pcb_port_id ?? own.label, through } }
+  }
   copper.forEach((c, k) => {
     if (!checked(c)) return
     for (const i of obstacles.querySegment(c.layer, c.a, c.b, needMax + c.width / 2 + 1e-6)) {
@@ -3630,7 +3681,11 @@ export function clearanceViolations(ctx: RouteContext, rb: ResolvedBundle, coppe
               bundlePad && c.role !== "lane" ? "ENTRY_PITCH_TOO_SMALL" : "OBSTACLE_COLLISION",
               `${d <= -c.width / 2 ? "overlaps" : `passes ${Math.max(0, d).toFixed(3)} mm from`} ${port ? `pad ${port}` : `obstacle ${o.obstacleId ?? fmt(o.center)}`}; needs ${need} mm`,
               where(c),
-              port !== undefined && c.role === "lane" ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b], padAt: o.center, short: need - d } } : undefined,
+              port !== undefined && c.role === "lane"
+                ? { refusal: { kind: "near-pad", pad: port, lane: [c.a, c.b], padAt: o.center, short: need - d } }
+                : port !== undefined && c.role === "stub"
+                  ? padRow(c, o, port)
+                  : undefined,
             ),
         })
       }

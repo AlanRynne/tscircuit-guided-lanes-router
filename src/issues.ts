@@ -1,5 +1,5 @@
 import { dir, dist, dot, sub, type Pt } from "./geometry"
-import { ERROR_CODES, GuidedLanesError } from "./errors"
+import { ERROR_CODES, GuidedLanesError, orderWords, type LaneOrder } from "./errors"
 import { shiftStraights } from "./negotiate"
 import { applyEdit, editFor } from "./local-fix"
 import { splitMayHelp } from "./around"
@@ -25,6 +25,11 @@ export interface MechanicalFix {
   why: string
   /** The bus's whole guide with the fix in: replace the bus's entry in `bundles` with it. */
   guide: BundleInput
+  /**
+   * Buses to route again together with this one (D-031): leave their saved routes out of the next run (their guides
+   * stay), so the phase routes them side by side and can make room for both.
+   */
+  together?: string[]
 }
 
 export interface DesignOption {
@@ -58,6 +63,11 @@ export interface LaneIssue {
   /** What happened, in a sentence or two. */
   what: string
   fixes: IssueFix[]
+  /**
+   * `check` only (src/lanes-file.ts markRepeats): how many runs in a row before this one ended in this same refusal
+   * (same code, place and words). The fix taken last time didn't help: it isn't offered again (D-032).
+   */
+  repeated?: number
 }
 
 /** Codes for warnings and notes on a routed bus. */
@@ -132,13 +142,56 @@ export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[
   return keeps ? out : undefined
 }
 
+/** What the phase knows about a failed bus beyond its guide, for its fixes. */
+export interface FixContext {
+  /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-030). */
+  lines?: number
+  /** Other buses whose copper is in this bus's way, and whether each was replayed from saved routes (D-031). */
+  blockedBy?: { bus: string; saved: boolean }[]
+}
+
 /** The fixes for an error, given the bus's guide as configured. */
-export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] {
+export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
+  // again in one run, where they negotiate for the room. First, before any change to this bus's own guide.
+  const saved = (ctx.blockedBy ?? []).filter((b) => b.saved).map((b) => b.bus)
+  if (saved.length)
+    fixes.push({
+      kind: "mechanical",
+      why: `route it together with ${saved.join(" and ")}, and first: their saved copper is in this bus's way; leave their saved routes out of the next run, so this bus routes before them and they plan round it (they may move)`,
+      guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] },
+      together: saved,
+    })
+  // Boxed in by a bus routed earlier in the same run: route this one first, and the other plans round it.
+  const inRun = (ctx.blockedBy ?? []).filter((b) => !b.saved && !(guide.before ?? []).includes(b.bus)).map((b) => b.bus)
+  if (inRun.length)
+    fixes.push({
+      kind: "mechanical",
+      why: `route it before ${inRun.join(" and ")}: their copper, routed first, is in this bus's way; routed after it, they plan round it (they may move)`,
+      guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...inRun])] },
+    })
   // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
   const local = localFix(err, guide)
   if (local) fixes.push(local)
+  // A stub that can't get past the row of pads in front of its own (a two-row part's far row, src/thread.ts could
+  // thread no gap): dip under the near row where its pads are on one layer (farRow), else the fix is in the board.
+  const row = err.refusal?.kind === "pad-row" ? err.refusal : undefined
+  if (row) {
+    const dip = !row.through && !guide.farRow ? { ...guide, farRow: true as const } : undefined
+    if (dip) fixes.push({ kind: "mechanical", why: "dip the far row's lanes under the near row, each coming up through an escape via beside its pad (farRow)", guide: dip })
+    fixes.push({
+      kind: "design",
+      question: `Pad ${row.behind} sits behind another row of pads (${row.pad} is in the way) and its lane can't get past ${row.through ? "between them (through-hole pins: no layer passes under)" : "them"}. How should the bus reach that row?`,
+      options: [
+        ...(dip ? [{ label: "Dip under the near row", consequence: "farRow: the far row's lanes change layer just before the part, pass under the near row and come up through escape vias", guide: dip }] : []),
+        { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase takes the far row's pins out past the near row, and the bus starts at its exits" },
+        { label: "Reassign pins to the near row", consequence: "connect the bus to the row facing the guide, in lane order (where the part lets you choose); then every lane leaves its pad straight" },
+        { label: "Reach the part from the other side", consequence: "bring the guide in on the side this row faces, so it is the near row (a drawn path; the planner picks its side by the other end)" },
+      ],
+    })
+  }
   switch (err.code) {
     case "BUNDLE_DOES_NOT_FIT": {
       const spot = err.fit
@@ -152,13 +205,18 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
           fixes.push({ kind: "mechanical", why: `move the guide's straight ${k} by ${spot.shift.toFixed(2)} mm (+ is left, looking along the guide), where the lanes fit`, guide: { ...guide, path: moved } })
       }
       if (guide.around === false) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
+      // path "auto" found no corridor for the whole bus: half the lanes on each layer need half the room (D-034).
+      // Not when the pads themselves leave no room: the ends run at full width either way.
+      const twoLayers: [string, string] = [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"]
+      if (guide.path === "auto" && !guide.layers && !/leave the .*pads/.test(err.message) && !(ctx.lines !== undefined && ctx.lines < 4))
+        fixes.push({ kind: "mechanical", why: "plan the bus on two layers, half the lanes on each, where half its width fits (layers)", guide: { ...guide, layers: twoLayers } })
       fixes.push({
         kind: "design",
         question: "The lanes don't fit beside this stretch. How should the bus make room?",
         options: [
           { label: "Draw the guide where there is room", consequence: "the bus takes another way past what's in the way" },
           { label: "Narrow the bus", consequence: "a smaller pitch or fewer lanes on this guide (the rest as another bus)" },
-          { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"] as [string, string] } } : {}) },
+          { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: twoLayers } } : {}) },
           { label: "Move what's in the way", consequence: `move ${spot?.blockers.slice(0, 3).join(", ") || "the blocking part"} on the board` },
         ],
       })
@@ -213,6 +271,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (guide.snap === false) fixes.push({ kind: "mechanical", why: "let the router shift the guide's ends onto the pads (snap)", guide: { ...guide, snap: true } })
       break
     case "LANE_ORDER_MISMATCH":
+      if (err.laneOrder) break
       fixes.push({
         kind: "design",
         question: "The far end is wired in another order than the lanes arrive in. Rewire, or cross the lanes?",
@@ -226,12 +285,27 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
+  // Ends wired in different orders (D-033): whatever the refusal, lanes that must cross are the designer's to sort out.
+  if (err.laneOrder && err.laneOrder.crossings > 0) fixes.push(orderQuestion(err.laneOrder, guide))
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
   // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
-  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad))
+  // Nor at a pad behind another row of pads: every sub-bus has the same row in its way.
+  // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-030).
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !row && !(ctx.lines !== undefined && ctx.lines < 3))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
+  // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-030). Lone lines each taking
+  // their own way are the autorouter's job, not a split of this bus.
+  if (guide.around === "split" && !guide.parts)
+    fixes.push({
+      kind: "design",
+      question: "Not even sub-buses of 2 or more neighbouring lines could be routed. How should this bus go?",
+      options: [
+        { label: "Draw a guide", consequence: "draw the way the bus should take (or route it together with the buses beside it)" },
+        { label: "Leave it to the autorouter", consequence: "take the bus out of this phase's bundles; with unguided: \"pass\" its lines go to the autorouter after this phase" },
+      ],
+    })
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
   // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
@@ -269,12 +343,20 @@ function localFix(err: GuidedLanesError, guide: BundleInput): IssueFix | undefin
 }
 
 /** An error as an issue (not yet numbered). */
-export function errorIssue(err: Error, bus: string, guide?: BundleInput): Omit<LaneIssue, "id"> {
+export function errorIssue(err: Error, bus: string, guide?: BundleInput, ctx: FixContext = {}): Omit<LaneIssue, "id"> {
   if (!(err instanceof GuidedLanesError)) return { severity: "error", code: "INTERNAL", bus, what: err.message, fixes: [] }
   // A part of a bus (a bus in parts, or the router's own sub-buses) is named in `at`, so the fix goes to the right part.
   const part = err.bundle.startsWith(`${bus}/`) ? err.bundle.slice(bus.length + 1) : undefined
   const at = [part !== undefined && `part ${part}`, err.at].filter(Boolean).join(", ")
-  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide) : [] }
+  const by = ctx.blockedBy?.length ? `; in its way: ${ctx.blockedBy.map((b) => `${b.bus}'s copper${b.saved ? " (saved)" : ""}`).join(", ")}` : ""
+  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err) + by, fixes: guide ? fixesFor(err, guide, ctx) : [] }
+}
+
+/** A split's share of lines kept together, in words (D-030). */
+function togetherNote(a: NonNullable<BundleReport["around"]>): string {
+  if (a.kind !== "split" || a.together === undefined) return ""
+  if (a.together >= 1) return "; every line stays in a sub-bus of 2 or more"
+  return `; ${Math.round(a.together * 100)}% of its lines stay in sub-buses of 2 or more, the rest each run on their own`
 }
 
 /** The warnings and notes on a routed bundle (not yet numbered). `guide` is the guide it was routed on. */
@@ -288,7 +370,7 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
       severity: "warning",
       code,
       bus,
-      what: `${WARNING_CODES[code]} (${r.around.parts} part(s)): ${r.around.why}`,
+      what: `${WARNING_CODES[code]} (${r.around.parts} part(s)): ${r.around.why}${togetherNote(r.around)}`,
       fixes: [
         ...accept("accept the way round as drawn: write the guide it was routed on into the source"),
         { kind: "design", question: "The bus went round something. Keep that, or make room for it as drawn?", options: [{ label: "Keep the way round", guide }, { label: "Make room on the board", consequence: "move what's in the way, then route as drawn (around: false refuses instead)" }] },
@@ -308,4 +390,27 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
     out.push({ severity: "warning", code, bus, what: w, fixes: [] })
   }
   return out
+}
+
+/**
+ * The design question for a bus whose ends are wired in different orders (brief D-033): rewire one end so no lane
+ * crosses, flip a part when one end is (nearly) the mirror image of the other, cross the lanes in swap blocks where
+ * swaps are off, or leave the bus to the autorouter.
+ */
+function orderQuestion(o: LaneOrder, guide: BundleInput): IssueFix {
+  const [a, b] = o.parts
+  const far = b ?? "the far end"
+  const flip = a ?? "the start's part"
+  const short = (pins: string[]) => (pins.length > 6 ? `${pins.slice(0, 3).join(", ")}, …, ${pins.at(-1)}` : pins.join(", "))
+  const flipped = o.pairs - o.crossings
+  return {
+    kind: "design",
+    question: `The two ends are wired in different orders: ${orderWords(o)}. Rewire, flip a part, or leave it?`,
+    options: [
+      { label: `Rewire ${far}`.slice(0, 40), consequence: `wire ${far}'s pins ${short(o.end)} (left to right as the lanes arrive) to ${short(o.wireEnd)}: no lane crosses, no vias` },
+      ...(flipped * 4 <= o.crossings ? [{ label: `Flip ${flip} to the other side`.slice(0, 40), consequence: `mounting ${flip} on the other side mirrors its pins: ${flipped ? `${flipped} pair(s)` : "no lanes"} cross instead of ${o.crossings}` }] : []),
+      ...(guide.swaps === "off" ? [{ label: "Swap lanes on the way", consequence: "the lanes cross under on another layer in swap blocks (vias on every crossing lane)", guide: { ...guide, swaps: "auto" as const } }] : []),
+      { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' },
+    ],
+  }
 }
