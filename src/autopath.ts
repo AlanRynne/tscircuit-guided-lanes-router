@@ -81,6 +81,8 @@ export interface AutoPathOptions {
   cache?: PlanCache
   /** Search only variants that leave a chip's pins this way (true: inward); both when unset. */
   mode?: boolean
+  /** Extra cost per mm on a layer neither end's pads are on (default 0.15). */
+  dipCost?: number
   /** How guide quality is graded: the search avoids what `courtesy` counts. */
   quality?: QualityOptions
 }
@@ -92,6 +94,8 @@ const COURTESY_ZONE = 1
 const COURTESY_BODY = 2
 /** Extra cost (mm) of a start whose lanes sit a sliver to the side of their pads (badJog in planOnce). */
 const JOG_COST = 5
+/** Extra cost per mm of guide on a layer neither end's pads are on, by default (AutoPathOptions.dipCost). */
+const DIP_COST = 0.15
 
 /** The two pad groups of a direct-entry bundle and the way each is left. */
 export interface EndGroup {
@@ -156,6 +160,11 @@ export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, op
  */
 export interface EndVariant {
   id: string
+  /**
+   * Shortest first straight (mm) from this end before the guide may turn: stage 1's stubs join the lane this far
+   * out (learnt from its SEGMENT_TOO_SHORT refusal, which says how much longer the straight must be).
+   */
+  minLead?: number
   group: EndGroup
   /** Leaves a chip's pins inward (no outward flip): stage 1 routes it with `inwardExits`, so both ends must agree. */
   inward: boolean
@@ -363,7 +372,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     for (let o = -M; o <= M; o++) {
       const off = o * h
       if (off < lo - 1e-9 || off > hi + 1e-9) continue
-      const len = lead(g) + Math.abs(off)
+      const len = Math.max(lead(g) + Math.abs(off), v.minLead ?? 0)
       const far = add(add(Pv, mul(lat, off)), mul(g.n, len))
       const cell = cellOf(far)
       if (cell < 0) continue
@@ -470,7 +479,9 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const nearCost = 0.6
   // A layer neither end's pads are on costs a little more per mm, so the guide comes back once it is past what
   // it went under.
-  const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : 0.15))
+  // A layer neither end's pads are on costs a little more per mm, so the bus comes back once it's past what it
+  // dived under. planAndRoute plans again at a higher cost when the route dips far, and keeps the better grade.
+  const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : (opts.dipCost ?? DIP_COST)))
   const k0 = Math.max(0, K - halfK)
   let expanded = 0
 

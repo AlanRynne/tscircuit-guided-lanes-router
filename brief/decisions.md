@@ -96,6 +96,11 @@ The planner no longer fixes each end's exit by rule and retries other rules afte
 Why: step C of the planner rethink (Alan "lets do A to F", 17 Dec). The retry ladder replanned the whole field per try and chose exits by a fixed order, which made QFP buses wrap round the chip (PR 68) and needed the inward-exit stopgap (PR 91).
 Code: src/autopath.ts (endVariants, planOnce), src/pipeline.ts (planAndRoute).
 
+### D-023 · 2026-12-18 · `path: "auto"` learns from stage 1 and picks between dips by grade · in force
+Two of stage 1's limits feed back into the planner (step D of the planner rethink). When the stubs join a lane past the guide's first or last bend, stage 1's refusal says how much longer that straight must be, and the end is planned again with a lead at least that long instead of being banned. When a route dips far onto a layer neither end's pads are on (more than the `dip` term's good value), the planner plans once more with dips costing as much as the length they save, routes both, and keeps the better grade. No single dip cost fits both cases: a dive under a big part is often worth it, but a long run on the other layer beside the parts rarely is.
+Why: on 337 srj13 buses, C left 5 refusals at QFP corners and some 40 mm runs on the bottom layer that the grade marked down. With D, passes went from 276 to 277 with none lost, 18 grades improved and 1 dropped, and total time fell 10%.
+Code: src/pipeline.ts (planAndRoute), src/autopath.ts (EndVariant.minLead, dipCost).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
