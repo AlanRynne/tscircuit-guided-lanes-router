@@ -2,6 +2,7 @@ import { add, dir, dist, dot, lineIntersection, mul, perpLeft, polylineLength, s
 import { bundleLabel, defaultCornerLength, padsOf, resolveBundle, type Pad } from "./bundle"
 import { splitEnds } from "./autopath"
 import { checkFit, stretchBlockers, type Blocker } from "./fit"
+import type { GuidedLanesError } from "./errors"
 import type { BundleConfig, BundleReport, GuidedPt, SimpleRouteJsonInput } from "./types"
 
 /**
@@ -263,6 +264,11 @@ function fitByJogs(
   ownNets: string[],
   /** Parts already planned either side (left, right): a shift may not take this part past them. */
   between?: [{ path: GuidedPt[]; half: number }, { path: GuidedPt[]; half: number }],
+  /**
+   * A part already planned beside this one (D-043): where it jogs towards this part, this part makes room, jogging
+   * away from it as from anything else in its way, so the two keep the bus's pitch.
+   */
+  neighbour?: { path: GuidedPt[]; half: number },
 ): BundleConfig | undefined {
   let cur = cfg
   const rb = resolveBundle(srj, cfg, index)
@@ -275,13 +281,21 @@ function fitByJogs(
   for (let t = 0; t <= MAX_JOGS; t++) {
     const fit = checkFit(srj, cur, index)
     if (fit.skipped !== undefined) return t === 0 ? undefined : cur
-    if (!fit.misfits.length) return cur
+    // A neighbour jogging into this part's lanes is in its way too (the fit check doesn't see other parts).
+    const crowded = () => {
+      const P = cur.path!
+      for (let k = 0; k + 1 < P.length; k++)
+        if (neighbourBlockers(neighbour!, P[k]!, P[k + 1]!, rb.pitch).some((b) => b.hi > lo + 1e-6 && b.lo < hi - 1e-6)) return true
+      return false
+    }
+    if (!fit.misfits.length && !(neighbour && crowded())) return cur
     if (t === MAX_JOGS) return undefined
     const path = cur.path!
     let next: GuidedPt[] | undefined
     let found = false
     for (let k = 0; k + 1 < path.length && !found; k++) {
       const bl = stretchBlockers(srj, cur, index, path[k]!, path[k + 1]!, [layerOf(path, k, rb.layer)], ownNets)
+      if (neighbour) bl.push(...neighbourBlockers(neighbour, path[k]!, path[k + 1]!, rb.pitch))
       const hits = bl.filter((b) => b.hi > lo + 1e-6 && b.lo < hi - 1e-6 && Number.isFinite(b.lo) && Number.isFinite(b.hi)).sort((a, b) => a.s0 - b.s0)
       if (!hits.length) continue
       found = true
@@ -310,6 +324,33 @@ function fitByJogs(
     cur = { ...cur, path: next }
   }
   return undefined
+}
+
+/**
+ * A neighbouring part as things in the way along stretch A→B (D-043): each piece of its guide, widened by its half
+ * width and the bus's pitch, where no lane centre of this part may go. Where the two run side by side at the bus's
+ * pitch, the interval ends exactly at this part's nearest lane, which isn't a hit.
+ */
+function neighbourBlockers(nb: { path: GuidedPt[]; half: number }, A: Pt, B: Pt, pitch: number): Blocker[] {
+  const u = dir(A, B)
+  const n = perpLeft(u)
+  const L = dist(A, B)
+  const out: Blocker[] = []
+  for (let i = 0; i + 1 < nb.path.length; i++) {
+    const p = nb.path[i]!
+    const q = nb.path[i + 1]!
+    const sp = dot(sub(p, A), u)
+    const sq = dot(sub(q, A), u)
+    const s0 = Math.max(Math.min(sp, sq), 0)
+    const s1 = Math.min(Math.max(sp, sq), L)
+    if (s1 - s0 < 1e-9) continue
+    const lp = dot(sub(p, A), n)
+    const lq = dot(sub(q, A), n)
+    const at = (s: number) => (Math.abs(sq - sp) < 1e-12 ? lp : lp + ((lq - lp) * (s - sp)) / (sq - sp))
+    const [a, b] = [at(s0), at(s1)].sort((x, y) => x - y)
+    out.push({ lo: a! - nb.half - pitch + 1e-6, hi: b! + nb.half + pitch - 1e-6, s0, s1, label: "the neighbouring part" })
+  }
+  return out
 }
 
 const costOf = (parts: BundleConfig[]) => parts.reduce((s, p) => s + (p.lines?.length ?? 0) * polylineLength(p.path ?? []), 0)
@@ -390,14 +431,20 @@ const evenGroups = (n: number, k: number) => Array.from({ length: k }, (_, g) =>
  * The ways round, cheapest first. "fit": the bus doesn't fit its drawn guide (detour and fork, then splits).
  * "route": it fits or has no drawn guide but couldn't be routed (splits only).
  */
-export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, why: "fit" | "route", reason: string): AroundPlan[] {
+export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number, why: "fit" | "route", reason: string, spine?: GuidedLanesError["spine"]): AroundPlan[] {
   if (!aroundApplies(srj, cfg, index)) return []
   const rb = resolveBundle(srj, cfg, index)
-  const order = laneOrder(srj, cfg, index, cfg.path)
+  // path: "auto" with no corridor for the whole bus (D-042): the planner's spine through the islands in its way is
+  // the guide the lanes fork round, as round a drawn guide that doesn't fit.
+  const spun = spine && cfg.autoPath ? spineGuide(cfg, spine) : undefined
+  const drawn = spun ?? cfg
+  const order = laneOrder(srj, drawn, index, drawn.path)
   const N = order.length
   const plans: AroundPlan[] = []
   const all = (parts: (BundleConfig | undefined)[]) => (parts.every((p) => p !== undefined) ? (parts as BundleConfig[]) : undefined)
-  if (why === "fit" && cfg.path) {
+  if ((why === "fit" || spun) && drawn.path) {
+    const cfg = drawn
+    if (spun) reason = `${reason}; planned through ${spine!.forks.map((f) => f.what).join(" and ")}`
     const whole = fitByJogs(srj, { ...cfg, lines: order }, index, 0, order)
     if (whole) plans.push({ kind: "detour", parts: [whole], cost: costOf([whole]), why: reason })
     // Forks: the lanes in 2 runs (left part goes left, right part right), or 3 (the middle one through the gap
@@ -418,8 +465,25 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
       const cost = costOf(fitted)
       if (!fork || cost < fork.cost - 1e-6) fork = { kind: "fork", parts: fitted, cost, why: reason }
     }
+    // Three ways, the other order (D-043): the middle part first, round what's in its way, then each outer part
+    // round that and whatever is in its own way, making room where the middle jogs towards it. So the lanes can
+    // split differently at two things in the way (8 | 8 at one, 3 | 13 at the next: 3 + 5 + 8).
+    const tryMiddleFirst = (sizes: number[]) => {
+      const parts = partsOn(cfg, order, sizes, rb.pitch)
+      const half = (s: number) => ((s - 1) * rb.pitch) / 2
+      const mid = fitByJogs(srj, parts[1]!, index, 0, order)
+      if (!mid) return
+      const nb = { path: mid.path!, half: half(sizes[1]!) }
+      const left = fitByJogs(srj, parts[0]!, index, 1, order, undefined, nb)
+      const right = left && fitByJogs(srj, parts[2]!, index, -1, order, undefined, nb)
+      if (!left || !right) return
+      const fitted = [left, mid, right]
+      const cost = costOf(fitted)
+      if (!fork || cost < fork.cost - 1e-6) fork = { kind: "fork", parts: fitted, cost, why: reason }
+    }
     for (let k = 1; k < N; k++) tryFork([k, N - k])
     if (N >= 3 && N <= MAX_THREE_WAY) for (let k1 = 1; k1 < N - 1; k1++) for (let k2 = 1; k1 + k2 < N; k2++) tryFork([k1, k2, N - k1 - k2])
+    if (!fork && N >= 3 && N <= MAX_THREE_WAY) for (let k1 = 1; k1 < N - 1; k1++) for (let k2 = 1; k1 + k2 < N; k2++) tryMiddleFirst([k1, k2, N - k1 - k2])
     if (fork) plans.push(fork)
     plans.sort((a, b) => a.cost - b.cost)
   }
@@ -459,6 +523,12 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
     if (fitted) plans.push({ kind: "split", parts: fitted, cost: cfg.autoPath ? Infinity : costOf(fitted), why: reason })
   }
   return plans
+}
+
+/** A planned bus's spine as its guide (D-042): the plan's path, layer and exit mode, no longer planned. */
+function spineGuide(cfg: BundleConfig, spine: NonNullable<GuidedLanesError["spine"]>): BundleConfig {
+  const { autoPath: _a, ...rest } = cfg
+  return { ...rest, path: spine.path, ...(spine.layer !== (cfg.layer ?? "top") ? { layer: spine.layer } : {}), ...(spine.inward ? { inwardExits: true } : {}) }
 }
 
 /** The report's `around` for each part of a plan. */

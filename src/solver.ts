@@ -326,7 +326,7 @@ export class GuidedLanesSolver extends BaseSolver {
     const g = this.groups[this.activeGroup[i]!]!
     if (!(g.cfg.autoPath ? AUTO_SPLIT_ON : SPLIT_ON).has(err.code)) return false
     if (!g.plans) {
-      g.plans = stage("around", () => aroundPlans(this.srj, g.cfg, g.index, "route", `couldn't be routed as drawn (${err.code})`))
+      g.plans = stage("around", () => aroundPlans(this.srj, g.cfg, g.index, "route", err.spine ? err.message.replace(/^BUNDLE_DOES_NOT_FIT in bundle "[^"]*" at [^:]*: /, "").replace(/; draw a path.*$/s, "") : `couldn't be routed as drawn (${err.code})`, err.spine))
       g.at = -1
     }
     // A sub-bus that can't route beside its siblings' copper goes first, once per part, before the next plan.
