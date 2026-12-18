@@ -259,3 +259,23 @@ describe("lane swaps on a split bus (which lanes drop)", () => {
     expect(r.errors[0]?.message).toMatch(/^LANE_ORDER_MISMATCH in bundle "DATA".*no choice of lanes for top and bottom/)
   })
 })
+
+describe('path: "auto" plans a bus split across two layers (D-034)', () => {
+  test("the planner finds the gap that holds half the lanes on each layer, and the split bus routes through it", async () => {
+    const r = await render("split-auto", [{ bus: "DATA", path: "auto", layers: ["top", "bottom"] }])
+    expectClean(r)
+    const b = r.report!.bundles[0]!
+    expect(b.split!.layers).toEqual(LAYERS)
+    // The guide crosses the holes' line inside the gap (holes 4.4 mm apart, centred on y = 0).
+    const path = b.autoPath!.path as { x: number; y: number }[]
+    const k = path.findIndex((q, i) => i > 0 && path[i - 1]!.x < 0 && q.x >= 0)
+    const y = path[k - 1]!.y + ((path[k]!.y - path[k - 1]!.y) * (0 - path[k - 1]!.x)) / (path[k]!.x - path[k - 1]!.x)
+    expect(Math.abs(y)).toBeLessThan(0.5)
+  })
+
+  test("the planned guide, passed back with its layers, routes the same", async () => {
+    const auto = await render("split-auto", [{ bus: "DATA", path: "auto", layers: ["top", "bottom"] }])
+    const drawn = await render("split-auto-drawn", [{ bus: "DATA", path: auto.report!.bundles[0]!.autoPath!.path, layers: ["top", "bottom"] }])
+    expect(drawn.traces.map((t: any) => t.route)).toEqual(auto.traces.map((t: any) => t.route))
+  })
+})

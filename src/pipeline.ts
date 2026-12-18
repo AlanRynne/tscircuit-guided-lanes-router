@@ -156,8 +156,8 @@ const TRY_BUDGET_MS = 15_000
  */
 function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions) {
   const rb = resolveBundle(ctx.srj, cfg, index)
-  if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length || rb.layers)
-    throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree, branches or split layers); draw a path for this one')
+  if ((cfg.entry ?? "direct") !== "direct" || cfg.tree || cfg.branches?.length)
+    throw new GuidedLanesError("CONFIG_INVALID", rb.label, 'path: "auto" plans direct-entry bundles only (no taps, fanout, tree or branches); draw a path for this one')
   const t0 = performance.now()
   const variants = endVariants(ctx.srj, rb)
   // Ends wired in different orders (D-033): lanes must cross, which only lane swaps do on the way. Where they can't

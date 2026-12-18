@@ -30,7 +30,7 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 The fixes on a refusal climb from the cheapest approach to the most involved, so an agent that takes the first mechanical fix climbs too:
 
 1. The planner's guide as written (`path: "auto"`). A failed bus's guide in the lanes file keeps `path: "auto"`.
-2. The planner with sub-buses: a planner refusal offers `around: "split"` as its mechanical fix. A split keeps at least one sub-bus of 2 or more lines (a 2-line bus isn't offered it); when sub-buses fail too, the refusal asks the designer to draw a guide or leave the bus to the autorouter (D-030).
+2. The planner on two layers, then with sub-buses: where the planner finds no corridor for the whole bus (4 lines or more), its first mechanical fix is `layers` (half the lanes on each layer along one guide, which the planner then plans, D-034); a planner refusal offers `around: "split"` as its mechanical fix. A split keeps at least one sub-bus of 2 or more lines (a 2-line bus isn't offered it); when sub-buses fail too, the refusal asks the designer to draw a guide or leave the bus to the autorouter (D-030).
 3. A drawn guide. When one fails, a design option carries the planner's guide (`path: "auto"`): the user's call, never a mechanical fix, since a drawn guide is the user's intent (D-001). A drawn guide's `SEGMENT_TOO_SHORT` doesn't offer `around: "split"`: every sub-bus inherits the short segment.
    A drawn guide's local refusals carry the router's own edit of its points as the first mechanical fix (D-019), so the loop fixes small misses without the user: a via row with no room moves along its straight to where it fits (or the refusal says it fits nowhere on that straight); a first or last straight too short for the stubs is lengthened; a lane a little too close to a pad moves its straight away by the shortfall; a short jog at an end that snap can't route is shifted anyway, and the next run shows what comes after it. On a bus in parts, `at` starts with the part (`part 2, …`) and the fix edits that part only.
    A stub longer than `maxUncoupled` (`UNCOUPLED_TOO_LONG`) is a design question whose first option carries the exact limit that would route (the longest stub, rounded up to 0.5 mm): how far lanes may run apart is the designer's call, so the loop never raises it alone.
@@ -51,7 +51,7 @@ Each entry in `buses`:
 | `status` | `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it) |
 | `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
 | `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
-| `quality` | Routed buses: its guide's and its copper's grade (D-021, D-034); `quality.lines` names the lines whose copper stitches between layers or doubles back. A bus routed in parts: its worst part |
+| `quality` | Routed buses: its guide's and its copper's grade (D-021, D-035); `quality.lines` names the lines whose copper stitches between layers or doubles back. A bus routed in parts: its worst part |
 | `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. To take one, put its `guide` in the bus's `guide` |
 | `issues` | Its errors, warnings and notes, each with fixes (below) |
 | `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
@@ -76,4 +76,4 @@ Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED
 ### In the config and the report
 
 - In: `bundles` (guides; a `report.guides` list goes straight back in), `saved` (by bus name; a lanes file's `buses` as they are), `strict` (all or nothing), `relax` (set `false` to take a guide exactly), `name`, `candidates` (runners-up per `path: "auto"` bus; `check` asks for 2).
-- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's and copper's `quality` grade (D-021, D-034) and, when asked, its `candidates` (D-025).
+- Out (`onReport`, and `report` from `solveGuidedLanes`): `guides`, `issues`, `failed`, `saved`, and per bus `bundles[i]` with its measurements, including its guide's and copper's `quality` grade (D-021, D-035) and, when asked, its `candidates` (D-025).
