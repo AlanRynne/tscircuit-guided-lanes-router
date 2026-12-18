@@ -6,7 +6,7 @@ Measures the workflow guided lanes is pitched for: a designer (or an agent) pick
 bun run bench:designer                    # fetch the dataset boards, then run every case
 bun --no-install bench/designer/run.ts srj13-04 MEM32     # some cases
 bun --no-install bench/designer/run.ts --seeded           # also the seeded mistakes (group E)
-bun --no-install bench/designer/run.ts --handoff          # also whole boards (long: run it in the evening slot)
+bun --no-install bench/designer/run.ts --handoff          # also the hand-off, per srj13 bus neighbourhood (--whole: whole boards, hours)
 bun --no-install bench/designer/run.ts --reuse            # keep finished results in runs/; delete runs/<case>/ to redo one
 ```
 
@@ -28,7 +28,7 @@ The dataset boards render through tscircuit itself (`fetch.ts` pins their commit
 
 - **Intent kept**, for a bus that routes: every line routed, no DRC errors on its copper, no lanes crossing, at least 80% of its copper within 1 mm of another of its lanes, and no more vias than the default router on the same bus.
 - **Refusal quality**, for a bus that doesn't: its error code and fixes; then the agent's fix loop (swap in the first mechanical fix, route again, at most 8 runs; `--rounds N`). Verdicts: fixed by the loop, the fix fails, asks the user (design questions only), no fix.
-- **Hand-off** (`--handoff`), per srj13 board: the default autorouter on the whole board, against our phase first and the default on the rest.
+- **Hand-off** (`--handoff`), per srj13 bus: the bus plus every other trace on its two parts (`NEAR_BUS`); the default autorouter on all of it, against our phase first and the default on the rest. `--whole` uses the whole board instead (hours). The nightly workflow's manual `designer-handoff` job runs it on GitHub Actions.
 
 ## Worker variants (worker.tsx)
 
