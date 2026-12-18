@@ -74,6 +74,8 @@ export class GuidedLanesError extends Error {
   fit?: import("./fit").FitSpot
   /** A local fix the router worked out: moves of the drawn guide's points (src/local-fix.ts, brief D-019). */
   guideEdit?: import("./local-fix").GuideEdit
+  /** UNCOUPLED_TOO_LONG: the longest stub's length (mm), the maxUncoupled that would allow every lane's. */
+  needUncoupled?: number
   /** SEGMENT_TOO_SHORT where the stubs join past the path's first bend: which end, and how much longer its straight must be. */
   lengthen?: { end: 0 | 1; by: number }
   /** SEGMENT_TOO_SHORT that snap couldn't route: the shift that cleared the short jog, though the guide then failed on something else. */

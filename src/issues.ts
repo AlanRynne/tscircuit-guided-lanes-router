@@ -195,6 +195,20 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput): IssueFix[] 
       if (err.hint?.suggestMaxUncoupled)
         fixes.push({ kind: "mechanical", why: `give the taps more room to reach the guide (maxUncoupled ${err.hint.suggestMaxUncoupled})`, guide: { ...guide, maxUncoupled: err.hint.suggestMaxUncoupled } })
       break
+    case "UNCOUPLED_TOO_LONG":
+      // Longer stubs are a signal-integrity call, so it's the designer's: a question, with the exact limit one tap away.
+      if (err.needUncoupled !== undefined) {
+        const mm = `${Math.ceil(err.needUncoupled * 2 - 1e-6) / 2}mm`
+        fixes.push({
+          kind: "design",
+          question: `A lane's stub runs ${err.needUncoupled.toFixed(2)} mm before it joins the bus, over the ${guide.maxUncoupled ?? "default"} limit. Allow longer stubs, or bring the guide closer?`,
+          options: [
+            { label: `Allow ${mm} stubs`, consequence: `maxUncoupled: "${mm}" on this bus: the lanes run apart that far before they join`, guide: { ...guide, maxUncoupled: mm } },
+            { label: "Bring the guide closer to the pads", consequence: "end the guide nearer the pads (or start it between pad groups), so every stub is shorter" },
+          ],
+        })
+      }
+      break
     case "SEGMENT_TOO_SHORT":
       if (guide.snap === false) fixes.push({ kind: "mechanical", why: "let the router shift the guide's ends onto the pads (snap)", guide: { ...guide, snap: true } })
       break

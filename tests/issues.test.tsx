@@ -1,10 +1,12 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { RootCircuit } from "@tscircuit/core"
+import { autoPathBundles, autoPathRowsBoard } from "../examples/auto-path"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
 import { fixesFor, issueTag, shiftStraight } from "../src/issues"
 import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
+import { solveGuidedLanes } from "../src"
 import { renderWithLanes } from "./fixtures/harness"
 
 setDefaultTimeout(120_000)
@@ -82,6 +84,28 @@ describe("issues: each with its fixes", () => {
     const fix = w[0]!.fixes[0]!
     expect(fix.kind).toBe("mechanical")
     if (fix.kind === "mechanical") expect(fix.guide).toEqual(r.report!.guides![0]!)
+  })
+
+  test("UNCOUPLED_TOO_LONG asks before allowing longer stubs, with the exact limit as a guide that routes", async () => {
+    // Bus pins in two rows on J5: a direct bus over U3 needs the far row's stubs 7 mm long; the default is 5 mm.
+    const guide = autoPathBundles({ path: "auto" })[0]!
+    const r = await renderWithLanes(autoPathRowsBoard, [guide])
+    let err: unknown
+    try {
+      solveGuidedLanes(r.srj!, { bundles: [guide], strict: true })
+    } catch (e) {
+      err = e
+    }
+    if (!(err instanceof GuidedLanesError)) throw err
+    expect(err.code).toBe("UNCOUPLED_TOO_LONG")
+    const d = fixesFor(err, guide).find((f) => f.kind === "design")!
+    if (d.kind !== "design") throw new Error("no design fix")
+    const allow = d.options[0]!
+    expect(allow.label).toBe("Allow 7mm stubs")
+    expect(allow.guide).toMatchObject({ bus: "BUS", path: "auto", maxUncoupled: "7mm" })
+    const again = await renderWithLanes(autoPathRowsBoard, [allow.guide!])
+    expect(again.report!.failed).toBeUndefined()
+    expect(again.report!.bundles[0]!.lanes).toHaveLength(8)
   })
 
   test("AMBIGUOUS_PAD_EXIT asks about pin assignment first, then a breakout, then fanout entry", () => {
