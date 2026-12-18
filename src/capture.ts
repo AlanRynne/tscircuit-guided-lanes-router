@@ -22,6 +22,8 @@ export type CaptureHook = (srj: SimpleRouteJsonInput, config: GuidedLanesConfig,
  * doesn't set its own (D-025): how many runners-up to plan per `path: "auto"` bus. A global symbol, as REPORT.
  */
 export const DESIGN = Symbol.for("guided-lanes.design")
-export type DesignOptions = { candidates?: number }
+export type DesignOptions = { candidates?: number; circuit?: { getCircuitJson(): unknown[] } }
 /** The design-time candidates count `check` asked for, else undefined. */
 export const designCandidates = () => (globalThis as { [DESIGN]?: DesignOptions })[DESIGN]?.candidates
+/** The circuit `check` is rendering: its part names name a guide's lines (src/line-names.ts) when the config has no `circuit`. */
+export const designCircuit = () => (globalThis as { [DESIGN]?: DesignOptions })[DESIGN]?.circuit

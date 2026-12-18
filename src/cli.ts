@@ -38,9 +38,9 @@ export async function checkBoard(element: ReactElement, opts: { candidates?: num
   const before = g[REPORT]
   const design = g[DESIGN]
   g[REPORT] = (report, config) => void reports.push({ ...(config.name ? { phase: config.name } : {}), report })
-  g[DESIGN] = { candidates: opts.candidates ?? CHECK_CANDIDATES }
+  const circuit = new RootCircuit()
+  g[DESIGN] = { candidates: opts.candidates ?? CHECK_CANDIDATES, circuit: circuit as never }
   try {
-    const circuit = new RootCircuit()
     circuit.schematicDisabled = true
     circuit.add(element)
     await circuit.renderUntilSettled()
