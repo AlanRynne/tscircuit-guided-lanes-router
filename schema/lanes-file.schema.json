@@ -481,6 +481,58 @@
           ],
           "type": "string"
         },
+        "hairpins": {
+          "description": "Copper (D-033): lines whose copper turns back on itself (180° one way within 10 mm).",
+          "type": "number"
+        },
+        "hops": {
+          "description": "Copper (D-033): the most layer changes on one line within any 15 mm of its copper.",
+          "type": "number"
+        },
+        "lines": {
+          "description": "Copper (D-033): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "additionalProperties": false,
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "hairpins": {
+                "type": "number"
+              },
+              "hops": {
+                "type": "number"
+              },
+              "line": {
+                "type": "string"
+              },
+              "vias": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "line",
+              "vias",
+              "hops",
+              "hairpins"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "margin": {
           "description": "The fit check's least spare room on the guide's straights (mm), when it ran.",
           "type": "number"
@@ -499,6 +551,10 @@
         "vias": {
           "description": "Via rows: the most vias on any one line.",
           "type": "number"
+        },
+        "viasPerLine": {
+          "description": "Copper (D-033): vias over all lines / lines.",
+          "type": "number"
         }
       },
       "required": [
@@ -511,7 +567,10 @@
         "courtesy",
         "vias",
         "viaCount",
-        "dip"
+        "dip",
+        "hops",
+        "hairpins",
+        "viasPerLine"
       ],
       "type": "object"
     },
@@ -820,7 +879,7 @@
         },
         "quality": {
           "$ref": "#/definitions/BundleQuality",
-          "description": "Routed buses: the guide's grade (src/quality.ts): of the bus's first part when it was routed in parts."
+          "description": "Routed buses: the guide's and copper's grade (src/quality.ts): of the bus's worst part when it was routed in parts."
         },
         "routes": {
           "items": {
