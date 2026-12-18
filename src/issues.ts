@@ -153,6 +153,8 @@ export interface FixContext {
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
+  // BUNDLE_DOES_NOT_FIT's "make room" question: a split is one more way to make room, so it goes in there (D-036).
+  let makeRoom: DesignFix | undefined
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
   // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
   // again in one run, where they negotiate for the room. First, before any change to this bus's own guide.
@@ -210,7 +212,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       const twoLayers: [string, string] = [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"]
       if (guide.path === "auto" && !guide.layers && !/leave the .*pads/.test(err.message) && !(ctx.lines !== undefined && ctx.lines < 4))
         fixes.push({ kind: "mechanical", why: "plan the bus on two layers, half the lanes on each, where half its width fits (layers)", guide: { ...guide, layers: twoLayers } })
-      fixes.push({
+      makeRoom = {
         kind: "design",
         question: "The lanes don't fit beside this stretch. How should the bus make room?",
         options: [
@@ -219,7 +221,8 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
           { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: twoLayers } } : {}) },
           { label: "Move what's in the way", consequence: `move ${spot?.blockers.slice(0, 3).join(", ") || "the blocking part"} on the board` },
         ],
-      })
+      }
+      fixes.push(makeRoom)
       break
     }
     case "AMBIGUOUS_PAD_EXIT":
@@ -285,8 +288,10 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
+  let splitQuestion = false
   // Ends wired in different orders (D-033): whatever the refusal, lanes that must cross are the designer's to sort out.
-  if (err.laneOrder && err.laneOrder.crossings > 0) fixes.push(orderQuestion(err.laneOrder, guide))
+  const order = err.laneOrder && err.laneOrder.crossings > 0 ? (orderQuestion(err.laneOrder, guide) as DesignFix) : undefined
+  if (order) fixes.push(order)
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
@@ -294,7 +299,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // Nor at a pad behind another row of pads: every sub-bus has the same row in its way.
   // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-030).
   if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !row && !(ctx.lines !== undefined && ctx.lines < 3))
-    fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
+    splitQuestion = true
   // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-030). Lone lines each taking
   // their own way are the autorouter's job, not a split of this bus.
   if (guide.around === "split" && !guide.parts)
@@ -306,6 +311,27 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
         { label: "Leave it to the autorouter", consequence: "take the bus out of this phase's bundles; with unguided: \"pass\" its lines go to the autorouter after this phase" },
       ],
     })
+  // A split changes the bus's shape (sub-buses on their own ways, more vias, slower), so it is the designer's call
+  // (D-036): a question whose first option is the guide with `around: "split"`, never a fix the loop takes alone.
+  // One question per issue where it can: where the error already asks how to make room, sub-buses are its first option (the ladder, D-018: sub-buses
+  // before redrawing), and leaving the bus to the autorouter its last; elsewhere it is a question of its own, after
+  // the error's own questions, which name the exact change for that code.
+  const splitOption: DesignOption = {
+    label: "Split it into sub-buses",
+    consequence: 'around: "split": the router picks 2 or 3 sub-buses of neighbouring lines, each on its own way; the bus\'s shape changes, it takes more vias and the run is slower',
+    guide: { ...guide, around: "split" },
+  }
+  const autorouterOption: DesignOption = { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' }
+  // The lane-order question (D-033) already ends with the autorouter: the split (by pad groups) goes just before it.
+  if (splitQuestion && makeRoom) makeRoom.options = [splitOption, ...makeRoom.options, autorouterOption]
+  else if (splitQuestion && order) order.options = [...order.options.slice(0, -1), splitOption, ...order.options.slice(-1)]
+  else if (splitQuestion) {
+    fixes.push({
+      kind: "design",
+      question: "The bus can't be routed as one. Split it into sub-buses of neighbouring lines?",
+      options: [splitOption, { label: "Keep it one bus", consequence: "draw a guide with room for the whole bus, or move what's in its way, and route again" }, autorouterOption],
+    })
+  }
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
   // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the
