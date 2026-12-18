@@ -170,6 +170,23 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
   const local = localFix(err, guide)
   if (local) fixes.push(local)
+  // A stub that can't get past the row of pads in front of its own (a two-row part's far row, src/thread.ts could
+  // thread no gap): dip under the near row where its pads are on one layer (farRow), else the fix is in the board.
+  const row = err.refusal?.kind === "pad-row" ? err.refusal : undefined
+  if (row) {
+    const dip = !row.through && !guide.farRow ? { ...guide, farRow: true as const } : undefined
+    if (dip) fixes.push({ kind: "mechanical", why: "dip the far row's lanes under the near row, each coming up through an escape via beside its pad (farRow)", guide: dip })
+    fixes.push({
+      kind: "design",
+      question: `Pad ${row.behind} sits behind another row of pads (${row.pad} is in the way) and its lane can't get past ${row.through ? "between them (through-hole pins: no layer passes under)" : "them"}. How should the bus reach that row?`,
+      options: [
+        ...(dip ? [{ label: "Dip under the near row", consequence: "farRow: the far row's lanes change layer just before the part, pass under the near row and come up through escape vias", guide: dip }] : []),
+        { label: "Fan out first (breakout)", consequence: "a <breakout> before this phase takes the far row's pins out past the near row, and the bus starts at its exits" },
+        { label: "Reassign pins to the near row", consequence: "connect the bus to the row facing the guide, in lane order (where the part lets you choose); then every lane leaves its pad straight" },
+        { label: "Reach the part from the other side", consequence: "bring the guide in on the side this row faces, so it is the near row (a drawn path; the planner picks its side by the other end)" },
+      ],
+    })
+  }
   switch (err.code) {
     case "BUNDLE_DOES_NOT_FIT": {
       const spot = err.fit
@@ -261,8 +278,9 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
   // Nor at a round pad that states no exit (a BGA ball): no sub-bus can leave it either, the ball needs a breakout.
+  // Nor at a pad behind another row of pads: every sub-bus has the same row in its way.
   // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-030).
-  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !(ctx.lines !== undefined && ctx.lines < 3))
+  if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !row && !(ctx.lines !== undefined && ctx.lines < 3))
     fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
   // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-030). Lone lines each taking
   // their own way are the autorouter's job, not a split of this bus.

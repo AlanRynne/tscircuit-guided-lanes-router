@@ -73,19 +73,28 @@ export function bundleCost(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: 
 }
 
 /**
- * The order bundles route in: saved routes replayed first (their copper can't move, so it is there before anything
- * plans round it, brief D-031), then costliest first, then by label, then by config index. Independent of listing order.
+ * The order bundles route in: saved routes replayed first (savedFirst), then costliest first, then by label, then by
+ * config index, with `before` moving a bus ahead of those it names (D-031). Independent of listing order.
  */
 export function canonicalOrder(srj: SimpleRouteJsonInput, bundles: BundleConfig[]): number[] {
-  const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i), fixed: b.replay !== undefined ? 0 : 1 }))
+  const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i) }))
   // Costs are rounded so a float wobble can't swap two equal bundles.
-  keyed.sort((a, b) => a.fixed - b.fixed || Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
-  return beforeHints(bundles, afterMatched(srj, bundles, keyed.map((k) => k.i)))
+  keyed.sort((a, b) => Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
+  return savedFirst(bundles, beforeHints(bundles, afterMatched(srj, bundles, keyed.map((k) => k.i))))
 }
 
 /**
- * `before` on a bus (brief D-031): it moves just ahead of the first bus it names. A replayed bus stays where it is
- * (saved copper goes first), and so does a bus that names one already behind it.
+ * A bus replayed from its saved routes (src/saved.ts) is fixed copper: it doesn't depend on what routes before it,
+ * and everything else must route around it. So replayed buses go first (in the order given), and the rest keep theirs.
+ */
+export function savedFirst(bundles: BundleConfig[], order: number[]): number[] {
+  const fixed = (i: number) => bundles[i]!.replay !== undefined
+  return [...order.filter(fixed), ...order.filter((i) => !fixed(i))]
+}
+
+/**
+ * `before` on a bus (brief D-031): it moves just ahead of the first bus it names (a part `BUS/2` counts as its bus).
+ * A bus that names one already behind it stays where it is. Saved routes still go first (savedFirst).
  */
 export function beforeHints(bundles: BundleConfig[], order: number[]): number[] {
   const out = order.slice()
@@ -94,7 +103,6 @@ export function beforeHints(bundles: BundleConfig[], order: number[]): number[] 
     const names = bundles[i]!.before
     if (!names?.length || bundles[i]!.replay !== undefined) continue
     const at = out.indexOf(i)
-    // A part of a bus (`BUS/2`) counts as its bus.
     const first = Math.min(...out.flatMap((j, k) => (names.includes(label(j).replace(/\/\d+$/, "")) && bundles[j]!.replay === undefined ? [k] : [])))
     if (!Number.isFinite(first) || first > at) continue
     out.splice(at, 1)
@@ -181,10 +189,11 @@ export function negotiate(input: NegotiateInput): NegotiateResult {
       continue
     }
 
-    // Who blocks it: each bundle without whose copper it routes.
+    // Who blocks it: each bundle without whose copper it routes. A replayed bus (saved routes) is never shoved or
+    // ripped up, so it is never asked about: for a path: "auto" bundle each question is a whole plan-and-route.
     const blockers: { j: number; alone: RoutedBundle }[] = []
     for (const j of order) {
-      if (!routed.has(j)) continue
+      if (!routed.has(j) || cfgs[j]!.replay !== undefined) continue
       const r = tryRoute(cfgs[i]!, i, copperExcept(i, j))
       if (ok(r)) blockers.push({ j, alone: r })
     }
