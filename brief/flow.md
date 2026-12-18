@@ -21,7 +21,7 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 ```
 
 1. Run `guided-lanes check board.tsx` (src/cli.ts). It renders the board and writes `board.lanes.json`.
-2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user. A fix with `together` also names buses to route again in the same run: drop them from `saved` (a planned one goes back to `path: "auto"`), D-031.
+2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user. A fix with `together` also names buses to route again in the same run: drop them from `saved` (a planned one goes back to `path: "auto"`), D-031. It names every bus in the way at once, not one per run (D-041).
 3. Run `check` again. An error that comes back unchanged after its fix is marked `repeated`, and the fix that didn't help is no longer offered (D-032). Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
 4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
 
@@ -52,8 +52,8 @@ Each entry in `buses`:
 | `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
 | `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
 | `quality` | Routed buses: its guide's and its copper's grade (D-021, D-037); `quality.lines` names the lines whose copper stitches between layers or doubles back. A bus routed in parts: its worst part |
-| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. For a refused bus (D-035), the other ways to route it that did route, each `{ what, guide, quality }`. To take one, put its `guide` in the bus's `guide` |
-| `tried` | Design time, refused buses (D-035): the other ways to route it that were refused too, each `{ what, guide, refused }` |
+| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. For a refused bus, or one routed in parts (D-035), the other ways to route it that did route, each `{ what, guide, quality }`; a bus routed in parts is itself its best-graded split (D-039). To take one, put its `guide` in the bus's `guide` |
+| `tried` | Design time, refused buses and buses routed in parts (D-035): the other ways to route it that were refused too, each `{ what, guide, refused }` |
 | `issues` | Its errors, warnings and notes, each with fixes (below) |
 | `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
 | `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
@@ -72,7 +72,7 @@ Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v
 
 Error codes: `UNKNOWN_BUNDLE`, `CONFIG_INVALID`, `UNGUIDED_CONNECTION`, `UNSUPPORTED_ANGLE`, `LANE_ORDER_MISMATCH`, `SWAP_NO_ROOM`, `SWAP_ACROSS_GUARD`, `MULTI_DROP_NET`, `SEGMENT_TOO_SHORT`, `AMBIGUOUS_PAD_EXIT`, `ENTRY_PITCH_TOO_SMALL`, `ROWS_TOO_CLOSE`, `PITCH_TOO_SMALL`, `LAYER_MISMATCH`, `UNKNOWN_LAYER`, `MISSING_PAIR_GAP`, `UNCOUPLED_TOO_LONG`, `OBSTACLE_COLLISION`, `SKEW_EXCEEDED`, `SKEW_UNCORRECTABLE`, `PAIR_POLARITY_SWAP`, `TREE_NO_ROUTE`, `TAP_OFF_PATH`, `LENGTH_OUT_OF_BOUNDS`, `BUNDLE_DOES_NOT_FIT`, `INVALID_STACKUP`, `FANOUT_EXITS_CROSS`, `GUARD_NOT_CONNECTED`, `CROSSTALK_EXCEEDED`, `TUNE_ZONE_UNSUPPORTED`, `NO_STACKUP_FOR_DELAY`, `DELAY_SKEW_EXCEEDED`, `NO_STACKUP_FOR_IMPEDANCE`, `IMPEDANCE_UNREACHABLE`, `CONFIG_CONFLICT`.
 
-Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED`, `SLID`, `RELAX_KEPT_STAGE1`, `PLANE_GAP`, `CROSSTALK`, `NOTE`, `SAVED_STALE`, `SAVED_CLASH`.
+Warning and note codes: `AROUND_DETOUR`, `AROUND_FORK`, `AROUND_SPLIT`, `SNAPPED`, `SHALLOW_JOGS`, `SLID`, `RELAX_KEPT_STAGE1`, `PLANE_GAP`, `CROSSTALK`, `NOTE`, `SAVED_STALE`, `SAVED_CLASH`.
 
 ### In the config and the report
 

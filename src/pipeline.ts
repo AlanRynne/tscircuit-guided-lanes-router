@@ -305,11 +305,24 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   throw first
 }
 
+/** A bus in a refused bus's way (D-031), and where its copper sits in that way (D-041). */
+export interface Blocker {
+  bus: string
+  /**
+   * The stretch of this bus's copper that the refused bus, routed without it, would have run into: the layer it is
+   * on and its two ends. Moving that stretch to another layer (via rows at both ends) would leave room. Known when
+   * the refused bus routed once every blocker's copper was left out.
+   */
+  stretch?: { layer: string; from: Pt; to: Pt }
+}
+
 /**
- * The buses in a failed bus's way (brief D-031), worked out once the phase is done (not on every try negotiation
- * makes): `routed` is the copper of every bus the phase kept, saved replays included.
+ * Every bus in a failed bus's way (brief D-031, D-041), worked out once the phase is done (not on every try
+ * negotiation makes): `routed` is the copper of every bus the phase kept, saved replays included. `retry` routes the
+ * bus again against other copper (the phase's own routing, without relax): with it, the blockers found are left
+ * out and the bus is routed again, and whoever is in its way next is added, until it routes or no other bus is named.
  */
-export function blameFor(srj: RouteContext["srj"], routed: RouteContext["routed"], cfg: BundleConfig, index: number, err: GuidedLanesError, quality?: PipelineOptions["quality"]): string[] {
+export function blameFor(srj: RouteContext["srj"], routed: RouteContext["routed"], cfg: BundleConfig, index: number, err: GuidedLanesError, quality?: PipelineOptions["quality"], retry?: Retry): Blocker[] {
   let rb: ResolvedBundle
   try {
     rb = resolveBundle(srj, cfg, index)
@@ -317,17 +330,71 @@ export function blameFor(srj: RouteContext["srj"], routed: RouteContext["routed"
     return []
   }
   const ctx = { srj, routed }
-  if (!cfg.autoPath) return blockersOf(ctx, rb, err)
-  const variants = endVariants(srj, rb)
-  return blockersOf(ctx, rb, err, (copper) => {
-    try {
-      planDirectPath(srj, rb, { copper, variants, quality })
-      return true
-    } catch (e) {
-      if (!(e instanceof GuidedLanesError)) throw e
-      return false
-    }
+  const variants = cfg.autoPath ? endVariants(srj, rb) : undefined
+  const plans = variants
+    ? (copper: RouteContext["routed"]) => {
+        try {
+          planDirectPath(srj, rb, { copper, variants, quality })
+          return true
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+          return false
+        }
+      }
+    : undefined
+  const { names, routed: through } = everyBlocker(ctx, rb, err, plans, retry)
+  return names.map((bus) => {
+    const stretch = through && stretchOf(routed.filter((c) => busOfLabel(c.bundle) === bus), through.copper, rb.clearance)
+    return stretch ? { bus, stretch } : { bus }
   })
+}
+
+/** Route a bus (every part of a bus in parts) again against other copper: its copper, or the refusal it gets. */
+export type Retry = (copper: RouteContext["routed"]) => { copper: RouteContext["routed"] } | GuidedLanesError
+
+/** Most times a refused bus is routed again, each time without one more set of blockers (D-041). */
+const MAX_BLAME_ROUNDS = 4
+
+/**
+ * Every bus in a refused bus's way (D-041): the first blockers (blockersOf), then, with `retry`, the bus routed again
+ * without them, adding whoever it runs into next, until it routes (`routed`: that route) or nobody new is named.
+ * Stage 1 names only the first copper it runs into, so one blocker at a time sent the fix loop round once per blocker
+ * (srj13 example-20: U_AUX8_U3 named J13_U3, then J2_U2).
+ */
+export function everyBlocker(ctx: Pick<RouteContext, "srj" | "routed">, rb: ResolvedBundle, err: GuidedLanesError, plans?: (copper: RouteContext["routed"]) => boolean, retry?: Retry): { names: string[]; routed?: { copper: RouteContext["routed"] } } {
+  const names = blockersOf(ctx, rb, err, plans)
+  if (!retry || !names.length) return { names }
+  const without = (bs: string[]) => ctx.routed.filter((c) => !bs.includes(busOfLabel(c.bundle)))
+  for (let k = 0; k < MAX_BLAME_ROUNDS; k++) {
+    const r = retry(without(names))
+    if (!(r instanceof GuidedLanesError)) return { names, routed: r }
+    const more = blockersOf({ ...ctx, routed: without(names) }, rb, r, plans).filter((b) => !names.includes(b))
+    if (!more.length) break
+    names.push(...more)
+  }
+  return { names }
+}
+
+/**
+ * The stretch of a blocker's copper that a route (made without it) comes too close to, on the route's layers: the
+ * layer with the most such copper, and the two farthest-apart ends of it along that copper's run. Undefined when
+ * none comes close (the blocker was only in the way of a plan, not of this route).
+ */
+export function stretchOf(blocker: RouteContext["routed"], route: RouteContext["routed"], clearance: number): Blocker["stretch"] {
+  const hits = blocker.filter((c) => c.role !== "via" && route.some((r) => r.layer === c.layer && segSegDist(c.a, c.b, r.a, r.b) < (c.width + r.width) / 2 + clearance - 1e-6))
+  if (!hits.length) return undefined
+  const count = new Map<string, number>()
+  for (const h of hits) count.set(h.layer, (count.get(h.layer) ?? 0) + 1)
+  const layer = [...count.entries()].sort((a, b) => b[1] - a[1])[0]![0]
+  const mine = hits.filter((h) => h.layer === layer)
+  const longest = mine.reduce((a, b) => (dist(b.a, b.b) > dist(a.a, a.b) ? b : a))
+  const d = dist(longest.a, longest.b) > 1e-9 ? dir(longest.a, longest.b) : { x: 1, y: 0 }
+  const pts = mine.flatMap((h) => [h.a, h.b])
+  const along = (p: Pt) => p.x * d.x + p.y * d.y
+  const round = (p: Pt) => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 })
+  const from = pts.reduce((a, b) => (along(b) < along(a) ? b : a))
+  const to = pts.reduce((a, b) => (along(b) > along(a) ? b : a))
+  return { layer, from: round(from), to: round(to) }
 }
 
 /** Most other buses the planner is tried without, one at a time, to find which one is in the way. */

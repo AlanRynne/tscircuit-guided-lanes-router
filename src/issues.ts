@@ -76,6 +76,7 @@ export const WARNING_CODES = {
   AROUND_FORK: "The bus didn't fit its guide; it was forked round what was in the way and joined again",
   AROUND_SPLIT: "The bus couldn't be routed as one; it was split into sub-buses",
   SNAPPED: "An end of the guide was shifted sideways onto its pads",
+  SHALLOW_JOGS: "Some stubs join their lanes at a shallow angle, not 45°, because the bus's pitch differs from its pads'",
   RELAX_KEPT_STAGE1: "Relaxing the guide didn't give a better route; the guide was kept as routed",
   PLANE_GAP: "A lane crosses a gap in its reference plane",
   CROSSTALK: "Lanes of two bundles run side by side over the crosstalk budget",
@@ -147,7 +148,17 @@ export interface FixContext {
   /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-030). */
   lines?: number
   /** Other buses whose copper is in this bus's way, and whether each was replayed from saved routes (D-031). */
-  blockedBy?: { bus: string; saved: boolean }[]
+  blockedBy?: BlockedBy[]
+}
+
+/**
+ * A bus in a failed bus's way (D-031): whether it was replayed from saved routes, and the stretch of its copper in
+ * the way (D-041), when the failed bus routed once every blocker was left out.
+ */
+export interface BlockedBy {
+  bus: string
+  saved: boolean
+  stretch?: { layer: string; from: { x: number; y: number }; to: { x: number; y: number } }
 }
 
 /** The fixes for an error, given the bus's guide as configured. */
@@ -166,6 +177,24 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] },
       together: saved,
     })
+  // Or keep a blocker where it is and move its stretch in this bus's way to another layer (D-041; Alan's idea, 18 Dec):
+  // known where this bus routed once every blocker was left out, so the stretch is exactly what it would cross.
+  const moves = (ctx.blockedBy ?? []).filter((b) => b.stretch).slice(0, 3)
+  if (moves.length) {
+    const pt = (p: { x: number; y: number }) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`
+    const other = (l: string) => (l === "top" ? "bottom" : l === "bottom" ? "top" : "another layer")
+    fixes.push({
+      kind: "design",
+      question: `${moves.map((b) => b.bus).join(", ")} ${moves.length > 1 ? "run" : "runs"} across this bus's way. Re-route ${moves.length > 1 ? "them" : "it"} with this bus first, or move ${moves.length > 1 ? "one" : "it"} to another layer where it crosses?`,
+      options: [
+        ...(saved.length ? [{ label: "Route them together, this one first", consequence: `leave the saved routes of ${saved.join(", ")} out of the next run; this bus routes first and they plan round it (they may move)`, guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] } }] : []),
+        ...moves.map((b) => ({
+          label: `Move ${b.bus} to ${other(b.stretch!.layer)} there`,
+          consequence: `${b.bus}'s copper on ${b.stretch!.layer} from ${pt(b.stretch!.from)} to ${pt(b.stretch!.to)} is in this bus's way: give ${b.bus}'s guide a layer change before and after that stretch (via rows at both ends), so it passes under this bus, then route both again`,
+        })),
+      ],
+    })
+  }
   // Boxed in by a bus routed earlier in the same run: route this one first, and the other plans round it.
   const inRun = (ctx.blockedBy ?? []).filter((b) => !b.saved && !(guide.before ?? []).includes(b.bus)).map((b) => b.bus)
   if (inRun.length)
@@ -405,6 +434,10 @@ export function routedIssues(r: BundleReport, bus: string, guide: BundleInput | 
   }
   if (r.snapped && (r.snapped.start || r.snapped.end))
     out.push({ severity: "info", code: "SNAPPED", bus, what: `the guide's start moved ${r.snapped.start} mm and its end ${r.snapped.end} mm sideways onto the pads`, fixes: accept("write the snapped guide into the source") })
+  if (r.shallowJogs?.length) {
+    const list = r.shallowJogs.length > 4 ? `${r.shallowJogs.slice(0, 4).join(", ")} and ${r.shallowJogs.length - 4} more` : r.shallowJogs.join(", ")
+    out.push({ severity: "info", code: "SHALLOW_JOGS", bus, what: `${WARNING_CODES.SHALLOW_JOGS}: a 45° jog would be under the minimum segment, so these join at a shallower angle, the minimum long: ${list}. For 45° jogs everywhere, set the bus's pitch (pcbTraceSpacing) to its pads' pitch`, fixes: [] })
+  }
   if (r.slid)
     out.push({ severity: "info", code: "SLID", bus, what: `pads beside the trunk sat inside the band, so the trunk was routed ${Math.abs(r.slid.by)} mm to the ${r.slid.by > 0 ? "left" : "right"} of the drawn line, back onto it by one 45° jog before its end`, fixes: accept("write the slid guide into the source") })
   if (r.relax?.kept === "stage1" && r.relax.backedOff)

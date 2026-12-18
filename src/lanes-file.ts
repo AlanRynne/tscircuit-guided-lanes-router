@@ -12,7 +12,7 @@ import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
  * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-037), of the worst part.
  * - `candidates` (design time, D-025): other guides the planner found for a `path: "auto"` bus that also route, each
  *   graded, best first. The router's pick is `guide`; to take a candidate, replace `guide` with its `guide`.
- * - `candidates` and `tried` on a refused bus (design time, D-035): the other ways to route it that the router
+ * - `candidates` and `tried` on a refused bus or one routed in parts (design time, D-035): the other ways to route it that the router
  *   tried against the rest of the phase (two layers, sub-buses, another layer, a planned guide), each with `what`
  *   it changes. `candidates` routed, graded, best first: replace `guide` with one to route on it. `tried` didn't,
  *   each with its refusal.
@@ -37,7 +37,7 @@ export interface LanesEntry {
   quality?: BundleQuality
   /** Design time: runners-up to `guide` for a `path: "auto"` bus, each a whole guide that routes, best grade first. */
   candidates?: LanesCandidate[]
-  /** Design time, refused buses (D-035): other ways to route it that were tried and refused too. */
+  /** Design time, refused buses and buses routed in parts (D-035): other ways to route it that were tried and refused. */
   tried?: LanesTried[]
   issues: LaneIssue[]
   /** Routed buses: the key the routes replay under (`guide.pads.rules` hashes). */
@@ -95,8 +95,8 @@ export function lanesFileOf(reports: PhaseReport[]): LanesFile {
       const quality = mine
         .flatMap((b) => (b.quality ? [b.quality] : []))
         .sort((a, b) => b.grade.localeCompare(a.grade) || a.score - b.score)[0]
-      const options = status === "failed" ? report.options?.[name] : undefined
-      const candidates = options ? options.candidates : mine.length === 1 ? mine[0]!.candidates : undefined
+      const options = status !== "skipped" ? report.options?.[name] : undefined
+      const candidates = mine.length === 1 && mine[0]!.candidates?.length ? mine[0]!.candidates : options?.candidates
       const tried = options?.tried
       file.buses[name] = { status, ...(phase ? { phase } : {}), guide, ...(quality ? { quality } : {}), ...(candidates?.length ? { candidates } : {}), ...(tried?.length ? { tried } : {}), issues, ...(saved ? { key: saved.key, ...(saved.written ? { written: saved.written } : {}), routes: saved.routes } : {}) }
     }
