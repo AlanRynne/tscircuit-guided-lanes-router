@@ -108,6 +108,11 @@ A drawn guide that starts inside a chip's pin ring now leaves those pins inward,
 Why: the planner's grade and the router's first passing plan don't always agree (on 30 srj13 path: "auto" passes, 28 got runners-up and 7 had one grading higher than the pick; the pick stayed the same on all 30; check took a median 2.1x as long), and the choice of where a bus goes is the designer's (D-001, D-012).
 Code: src/pipeline.ts (planAndRoute candidatesOf), src/autopath.ts (AutoPathOptions.avoid), src/router.ts (insideChip), src/lanes-file.ts, src/cli.ts (`--candidates`).
 
+### D-026 · 2026-12-18 · Round and square pads in an off-grid row leave by the nearest 45° · in force
+Pads with no long axis (round, or square: through-hole pads reach a phase as squares) take their exit from the normal of the row their group forms. Where that row is turned off the 45° grid (a few pins of a two-row header, say), the exit now snaps to the 45° direction nearest the normal instead of refusing with `AMBIGUOUS_PAD_EXIT` ("the pad exits at 102.9°"). Such a pad can be left in any direction, so the snap is no guess. Long pads turned off the grid are still refused (their axis says how they're left), and so are clusters with no row (D-020).
+Why: srj13 example-20's J13_U3 (four lower-row and two upper-row pins of a 2x4 header) was refused at the pad before anything was tried. It now gets to stage 1, where its lower-row lanes meet the upper-row pins (a two-row entry, still to come).
+Code: src/router.ts (padExitDirection), examples/tilted-row.tsx, tests/tilted-row.test.tsx.
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
