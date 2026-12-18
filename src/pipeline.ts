@@ -151,6 +151,8 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   // different reasons, and the tries shouldn't all go to one.
   let mode: boolean | undefined
   const lastMessage = new Map<boolean, string>()
+  // A variant's exit without its stand-off: "← offset +1" → "← offset".
+  const family = (id: string) => id.replace(/ \+\d+$/, "")
   // Each way of leaving has its own budget of plans, so one that stage 1 keeps refusing can't starve the other.
   const plans = new Map<boolean, number>([[false, 0], [true, 0]])
   const budget = (inward: boolean) => (inward ? INWARD_TRIES : MAX_TRIES)
@@ -176,6 +178,22 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e
       tries.push(`${key}: ${e.code}`)
+      // Stubs that join the lane past the guide's first (or last) bend: stage 1 says how much longer that straight
+      // must be. The same end is planned again with a lead at least that long, before anything is banned.
+      if (e.lengthen && planned.path.length >= 2) {
+        const k = e.lengthen.end
+        const P = planned.path
+        const seg = k === 0 ? dist(P[0]!, P[1]!) : dist(P[P.length - 2]!, P[P.length - 1]!)
+        const v = variants[k].find((x) => x.id === planned.variants[k])
+        const need = seg + e.lengthen.by
+        if (v && need > (v.minLead ?? 0) + 1e-3) {
+          // The stubs join at the same place whatever the stand-off: every stand-off of this exit learns it (less
+          // the extra stand-off it starts with).
+          for (const x of variants[k]) if (family(x.id) === family(v.id)) x.minLead = Math.max(x.minLead ?? 0, need - (x.extra - v.extra))
+          mode = planned.inward
+          continue
+        }
+      }
       // Ban what the refusal names: the far end's variant, the start's, or both. When the same refusal comes back
       // after a change at one end, that end wasn't the cause: ban the other end's too. When the named end has
       // nothing left to try, try the other.
@@ -188,7 +206,6 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       const before = banned.size
       // A stub that can't take the exit (AMBIGUOUS_PAD_EXIT) won't take it at another stand-off either: ban the
       // direction at every stand-off. Other refusals ban just the variant tried.
-      const family = (id: string) => id.replace(/ \+\d+$/, "")
       const ban = (k: 0 | 1) => {
         const id = planned.variants[k]!
         const hit = e.code === "AMBIGUOUS_PAD_EXIT" ? variants[k]!.filter((v) => family(v.id) === family(id)).map((v) => v.id) : [id]
