@@ -65,7 +65,7 @@ Code: bench/designer/run.ts, scripts/bench.ts.
 
 ### D-016 · 2026-12-17 · The designer benchmark: what it holds and grades · in force
 About 30 buses a designer would bundle, staged as a designer would: real boards first (tscircuit's srj12 and srj13 datasets, MIT, rendered through tscircuit itself with our phase and the board's own rules), then our own boards for what the datasets lack (a `<fanout>` stage, matched groups, pairs). Each bus has a guide as written: hand-drawn, or suggested by `path: "auto"` (a planner at design time, D-012). Three grades: **intent kept** (every line routed, DRC 0, no lanes crossing, at least 80% of the copper parallel, no more vias than the default router on the same bus); **refusal quality** (a code and a fix; the agent's fix loop, first mechanical fix per bus for at most 2 rounds, gets it routed with intent kept; a refusal with only design questions counts as asking the user); **hand-off** (the default router on the rest of the board after our phase, against the default on the whole board). Seeded mistakes (a shifted guide, a tiny jog, a straight line through parts) test the loop on buses that route. Results always come with side-by-side pictures, guides drawn.
-Why: Alan approved the plan 17 Dec ([plan doc](https://claude.ai/artifact/FjQXt1qyifpGrVMhyAnYfr)). The hand-off board and the fix-loop length are narrowed by D-023. Code: bench/designer/cases.ts, bench/designer/grade.ts.
+Why: Alan approved the plan 17 Dec ([plan doc](https://claude.ai/artifact/FjQXt1qyifpGrVMhyAnYfr)). The hand-off board and the fix-loop length are narrowed by D-024. Code: bench/designer/cases.ts, bench/designer/grade.ts.
 
 ### D-017 · 2026-12-17 · A tap tree's trunk band may slide off its drawn line · in force
 Lanes centred on the trunk guide are refused where keys a millimetre or so beside the trunk sit inside the band. Instead the router slides the trunk sideways, as little as clears those pads (or as lines up a key's own lane with its pad, which then joins end-on, straight out of the pad), and brings it back onto the drawn line by one 45° jog before its end. It only acts on such refusals, so a bus that routes on its drawn trunk never moves. It is reported (`slid`, info issue `SLID`) and the returned guide is the slid one (D-003). `slide: false` refuses instead.
@@ -115,7 +115,7 @@ Things decided against. They must not come back without a new decision; `tests/b
 | Ready-to-paste JSX in errors | 2026-12-17 | JSON fixes (D-002) | `absent: src/issues.ts /jsx\s*:/` |
 | Our own whole-phase route export | 2026-12-17 | per-bus saved routes; tscircuit's own `pcbTracePaths` to freeze (D-007) | none |
 
-### D-023 · 2026-12-18 · Designer benchmark: hand-off on a bus's neighbourhood; fix loop to 8 runs · in force
+### D-024 · 2026-12-18 · Designer benchmark: hand-off on a bus's neighbourhood; fix loop to 8 runs · in force
 The hand-off grade runs on each bus's neighbourhood: that bus staged for our phase, plus every other trace on its two parts for the default router (54-139 traces on srj13), and on small whole boards (MIXED-4L). The whole board stays available (`--whole`). The fix loop takes the first mechanical fix for up to 8 runs (`--rounds`), not 2.
 Why: a whole srj13 board took the default router 235 min and still failed (srj13-04: 373/451 routed, 5,016 DRC), so the comparison was noise; Alan chose "shrink to small boards" (18 Dec). Router-built local fixes (D-019) can take several runs.
 Code: bench/designer/run.ts, bench/designer/srj13.tsx.
