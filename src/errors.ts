@@ -87,6 +87,11 @@ export class GuidedLanesError extends Error {
   guideEdit?: import("./local-fix").GuideEdit
   /** UNCOUPLED_TOO_LONG: the longest stub's length (mm), the maxUncoupled that would allow every lane's. */
   needUncoupled?: number
+  /**
+   * The other buses whose copper, routed earlier in the phase or replayed from saved routes, is in this bus's way:
+   * without it, the planner finds room (path: "auto"), or stage 1 named it (src/pipeline.ts blockersOf, brief D-031).
+   */
+  blockedBy?: string[]
   /** SEGMENT_TOO_SHORT where the stubs join past the path's first bend: which end, and how much longer its straight must be. */
   lengthen?: { end: 0 | 1; by: number }
   /** SEGMENT_TOO_SHORT that snap couldn't route: the shift that cleared the short jog, though the guide then failed on something else. */

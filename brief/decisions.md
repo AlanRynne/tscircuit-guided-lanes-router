@@ -123,6 +123,17 @@ At a direct end, a pad whose straight exit runs into a pad just in front of it (
 Why: on srj13 example-20, J13_U3 takes four pins of a 2.54 mm through-hole header's lower row and two of its upper row. Every lower-row stub ran straight into an upper-row pad (`OBSTACLE_COLLISION` with only "Move the centerline"), and `farRow` can't help a through-hole part (its pads are on every layer) and refused `path: "auto"`. A person threads the 1.04 mm gaps, two lanes to a gap. Alan: "take a holistic view and route things differently" (18 Dec).
 Code: src/thread.ts, src/router.ts (threaded ends, `pad-row` refusals), src/issues.ts, src/dualrow.ts (expandPlanned), src/index.ts.
 
+### D-030 · 2026-12-18 · A split keeps lines together, or the bus is refused · in force
+`around: "split"` never splits a bus into lone lines only: every split it tries keeps at least one sub-bus of 2 or more neighbouring lines (3 lines split 1+2, never 1+1+1; a 2-line bus doesn't split, and isn't offered `around: "split"`). A bus routed in parts reports `around.together`, the share of its lines in sub-buses of 2 or more, and its `AROUND_SPLIT` warning says it. A bus that sub-buses couldn't route either is refused with a design question: draw a guide (or route it with the buses beside it), or leave it to the autorouter.
+Why: on srj13 example-20 (bus-by-bus run, 18 Dec) J6_U3's 3 lines were split into 3 one-line parts, each planning its own way: 15% of the copper ran together, it took 13 minutes, and it still counted as routed. Lone lines each taking their own way are the autorouter's job (D-001).
+Code: src/around.ts (aroundPlans, aroundReport), src/issues.ts (fixesFor), src/solver.ts (linesOf).
+
+### D-031 · 2026-12-18 · A boxed-in bus names who is in its way, and can route first · in force
+When a bus is refused and another bus's copper is in its way, the refusal says whose (`in its way: J1_U1's copper (saved)`): stage 1 names the copper it ran into; a `path: "auto"` refusal (no room to leave an end, no corridor) is planned again without each nearby bus (the 3 nearest), and a bus without which the planner finds room is named. Worked out once the phase is done, not on every negotiation try. Its first fix is mechanical: blocked by saved routes, "route together, and first" (`together: [names]`: leave their saved routes out of the next run, and `before: [names]` on this bus); blocked by a bus routed earlier in the same run, "route first" (`before`). `before` on a bus moves it ahead of the buses it names in the phase's order, and they can't rip it up: they plan round it. Saved routes still replay first (D-007): `before` orders the buses that route.
+Taking `together`: drop the named buses from `saved`; a named bus that was planned should go back to its entry as written (`path: "auto"`), so it can plan round this one.
+Why: on srj13 example-20, routed bus by bus widest first, J2_U1, J7_U1 and U_AUX13_U1 were boxed in by wider buses locked before them, and the refusal only offered a split. With J2_U1 routed before J1_U1 in one run (J1_U1 unsaved, `path: "auto"`), both route: J2_U1 4/4, J1_U1 15/15 with 44 vias instead of 46.
+Code: src/pipeline.ts (blameFor, blockersOf), src/solver.ts (blockersOf, fallback order), src/negotiate.ts (beforeHints, rip-up), src/issues.ts (fixesFor, MechanicalFix.together), src/types.ts (`before`).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

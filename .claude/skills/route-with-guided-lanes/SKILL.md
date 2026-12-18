@@ -18,7 +18,7 @@ The flow and the contract are in brief/flow.md. Guided lanes routes only the bus
 1. `bun run check board.tsx` (or `bunx guided-lanes check board.tsx`). It writes `board.lanes.json`; exit code 1 means a bus isn't routed.
 2. Read each bus in `buses`:
    - `status: "routed"` with no issues: done.
-   - an `error` issue: take its first `mechanical` fix and replace the bus's entry in the source with `fix.guide` (the whole guide). If it has none, go to step 3.
+   - an `error` issue: take its first `mechanical` fix and replace the bus's entry in the source with `fix.guide` (the whole guide). If the fix also has `together` (other buses whose saved copper is in its way), drop those buses from `saved` for the next run, and put a planned one back to `path: "auto"`. If it has none, go to step 3.
    - a `warning` (e.g. `AROUND_FORK`): it routed with a compromise. Its mechanical fix writes the way round into the source; ask the user whether to keep it.
    - `info` (e.g. `SNAPPED`, `SAVED_STALE`): nothing to do.
 3. A `design` fix is the user's call: put its `question` and `options` (with each `consequence`) to them. Pin assignment comes first when it is offered.

@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { crossBundles, crossHoleEdgeFixture, crossHoleFixture, crossHoleMatchFixture, crossHolePairFixture, crossHolesFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { laneOrder, offsetPath, padGroups } from "../src/around"
+import { aroundPlans, aroundReport, laneOrder, offsetPath, padGroups } from "../src/around"
 import { resolveBundle } from "../src/bundle"
 import { renderWithLanes } from "./fixtures/harness"
 
@@ -120,5 +120,31 @@ describe("around's geometry", () => {
   test("pad groups: two rows a long way apart are two groups; a row with a skipped pin stays one", () => {
     const P = (x: number, y: number) => ({ pos: { x, y }, shape: { width: 0.3, height: 1.2 } }) as any
     expect(padGroups([P(0, 0), P(0.5, 0), P(1.5, 0), P(2, 0), P(10, 0), P(10.5, 0)])).toEqual([0, 0, 0, 0, 1, 1])
+  })
+})
+
+describe("a split keeps lines together (D-030)", () => {
+  const pad = (name: string, y: number) => ({ name, pointsToConnect: [{ x: -10, y, layer: "top" }, { x: 10, y, layer: "top" }] })
+  const board = (n: number): any => ({
+    layerCount: 2,
+    minTraceWidth: 0.15,
+    obstacles: [],
+    bounds: { minX: -20, maxX: 20, minY: -20, maxY: 20 },
+    connections: Array.from({ length: n }, (_, i) => pad(`c${i}`, i - (n - 1) / 2)),
+    buses: [{ busId: "B", connectionNames: Array.from({ length: n }, (_, i) => `c${i}`), traceWidth: 0.2 }],
+  })
+  const guide = { bus: "B", path: [{ x: -8, y: 0 }, { x: 8, y: 0 }], around: "split" as const }
+  const sizes = (n: number) => aroundPlans(board(n), guide, 0, "route", "x").filter((p) => p.kind === "split").map((p) => p.parts.map((q) => q.lines!.length).join("+"))
+
+  test("no split leaves only lone lines: 3 lines split 1+2, never 1+1+1; 2 lines don't split at all", () => {
+    expect(sizes(3)).toEqual(["1+2"])
+    expect(sizes(2)).toEqual([])
+    expect(sizes(6)).toEqual(["3+3", "2+2+2"])
+  })
+
+  test("the report says how much of a split bus stays together", () => {
+    const [plan] = aroundPlans(board(3), guide, 0, "route", "x").filter((p) => p.kind === "split")
+    const notes = aroundReport(plan!, guide, 0)
+    expect(notes.map((a) => a.together)).toEqual([0.67, 0.67])
   })
 })
