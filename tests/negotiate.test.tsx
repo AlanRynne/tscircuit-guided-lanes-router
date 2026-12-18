@@ -131,6 +131,23 @@ describe("negotiate (injected router)", () => {
     expect(calls).toBeLessThan(40)
   })
 
+  test("saved routes: a replayed bus routes first and is never shoved or ripped up (no one asks it to move)", () => {
+    // B (6 lines) would route first; A is replayed from saved routes, so A goes first. B can't route beside A.
+    const saved = { key: "k", routes: [] }
+    const A2: BundleConfig = { bus: "A", replay: saved }
+    const B2: BundleConfig = { bus: "B" }
+    const calls: string[] = []
+    const route = (cfg: BundleConfig, _i: number, copper: CopperSeg[]) => {
+      calls.push(`${cfg.bus}${copper.length ? "+" : ""}`)
+      if (cfg.bus === "B" && copper.some((c) => c.bundle === "A")) throw collision("B")
+      return fake(cfg.bus!, "x")
+    }
+    expect(() => negotiate({ srj, bundles: [A2, B2], route })).toThrow(/OBSTACLE_COLLISION/)
+    // A once, B once against it: no "would B route without A?" retry, no rip-up of A.
+    expect(calls).toEqual(["A", "B+"])
+    expect(canonicalOrder(srj, [A2, B2])).toEqual([0, 1])
+  })
+
   test("a failure no other bundle causes is not negotiated", () => {
     const route = (cfg: BundleConfig) => {
       if (cfg.bus === "A") throw new GuidedLanesError("LANE_ORDER_MISMATCH", "A", "crossed")
