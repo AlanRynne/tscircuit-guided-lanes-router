@@ -81,6 +81,8 @@ export interface AutoPathOptions {
   cache?: PlanCache
   /** Search only variants that leave a chip's pins this way (true: inward); both when unset. */
   mode?: boolean
+  /** Extra cost per mm on a layer neither end's pads are on (default 0.15). */
+  dipCost?: number
   /** How guide quality is graded: the search avoids what `courtesy` counts. */
   quality?: QualityOptions
 }
@@ -92,8 +94,8 @@ const COURTESY_ZONE = 1
 const COURTESY_BODY = 2
 /** Extra cost (mm) of a start whose lanes sit a sliver to the side of their pads (badJog in planOnce). */
 const JOG_COST = 5
-/** Extra cost per mm of guide on a layer neither end's pads are on (was 0.15 before quality grading). */
-const DIP_COST = 0.25
+/** Extra cost per mm of guide on a layer neither end's pads are on, by default (AutoPathOptions.dipCost). */
+const DIP_COST = 0.15
 
 /** The two pad groups of a direct-entry bundle and the way each is left. */
 export interface EndGroup {
@@ -477,10 +479,9 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const nearCost = 0.6
   // A layer neither end's pads are on costs a little more per mm, so the guide comes back once it is past what
   // it went under.
-  // A layer neither end's pads are on costs half as much again per mm, so the guide dips only where that buys half
-  // the dip in length (D-021: a dip's grade falls the longer it stays on the other layer). Short dives under a chip
-  // still win; a 40 mm run on the other layer to save 80 mm doesn't.
-  const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : DIP_COST))
+  // A layer neither end's pads are on costs a little more per mm, so the bus comes back once it's past what it
+  // dived under. planAndRoute plans again at a higher cost when the route dips far, and keeps the better grade.
+  const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : (opts.dipCost ?? DIP_COST)))
   const k0 = Math.max(0, K - halfK)
   let expanded = 0
 

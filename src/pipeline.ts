@@ -5,6 +5,7 @@ import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSeg
 import { parseLength } from "./units"
 import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, type ResolvedBundle, type RoutedBundle } from "./bundle"
 import { cleanPath } from "./path"
+import { QUALITY_BOUNDS, measureQuality } from "./quality"
 import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
@@ -128,6 +129,8 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
 /** At most this many plans per bundle leaving outward, and this many leaving inward; no new one after this long (ms). */
 const MAX_TRIES = 6
 const INWARD_TRIES = 4
+/** The dip cost of the second plan made when a route dips far (AutoPathOptions.dipCost). */
+const ALT_DIP_COST = 1
 const TRY_BUDGET_MS = 15_000
 
 /**
@@ -173,6 +176,21 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}), ...(planned.inward ? { inwardExits: true } : {}) }
       const routed = routeAndRelax(ctx, used, index, relax, opts)
       if (planned.inward && !endsOnPadLayers(ctx, routed)) throw new GuidedLanesError("LAYER_MISMATCH", rb.label, "a lane ends on the wrong layer at its pad")
+      // A long dip onto another layer: plan once more with dips costing as much as the length they save, and keep
+      // whichever route grades better (D-021). One cost can't do both: a dive under a big part is often worth it,
+      // a long run beside the parts on the other layer rarely is.
+      const q = measureQuality(ctx.srj, { report: routed.report, traces: routed.traces, guide: planned.path }, opts.quality)
+      if (q.dip > QUALITY_BOUNDS.dip.good) {
+        try {
+          const alt = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned, cache, quality: opts.quality, dipCost: ALT_DIP_COST }))
+          const altCfg: BundleConfig = { ...cfg, autoPath: false, path: alt.path, ...(alt.layer !== rb.layer ? { layer: alt.layer } : {}), ...(alt.inward ? { inwardExits: true } : {}) }
+          const altRouted = routeAndRelax(ctx, altCfg, index, relax, opts)
+          const qa = measureQuality(ctx.srj, { report: altRouted.report, traces: altRouted.traces, guide: alt.path }, opts.quality)
+          if (qa.score > q.score && (!alt.inward || endsOnPadLayers(ctx, altRouted))) return { routed: altRouted, planned: alt, cfg: altCfg, tries }
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+        }
+      }
       return { routed, planned, cfg: used, tries }
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
