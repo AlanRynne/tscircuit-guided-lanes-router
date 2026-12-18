@@ -63,6 +63,11 @@ export interface AutoPathOptions {
   inward?: boolean
   /** Lattice step (mm). Default a third of the corner length, within 0.2–0.5 mm, then half that if nothing fits. */
   step?: number
+  /**
+   * Most states one search may expand (default unbounded). The half-step retry is bounded: a search that finds
+   * nothing expands every state it can reach, which on a fine lattice over a whole board takes most of a minute.
+   */
+  maxExpand?: number
   /** Extra stand-off (mm) at both ends. */
   standoff?: number
   /** Layers the guide may run on. Default every copper layer (one, the bundle's, with `vias: false`). */
@@ -139,6 +144,12 @@ const DIRS: Pt[] = [
 /** Snap a direction to the nearest of the eight octilinear ones; returns its index. */
 const octant = (d: Pt) => (((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 8) + 8) % 8)
 
+/**
+ * The half-step retry's search bound, in states expanded (about 1 s per million). Fine searches that found a guide
+ * on the designer benchmark's bus-by-bus runs expanded at most 8M states; ones that found nothing, up to 45M (~50 s).
+ */
+const FINE_MAX_EXPAND = 12_000_000
+
 /** Lattice step for a bundle whose corners take `c0` of straight: a third of it, within 0.2–0.5 mm. */
 const defaultStep = (c0: number) => Math.min(0.5, Math.max(0.2, c0 / 3))
 
@@ -156,7 +167,7 @@ export function planDirectPath(srj: SimpleRouteJsonInput, rb: ResolvedBundle, op
     const c0 = defaultCornerLength(((N - 1) * rb.pitch) / 2, rb.width)
     const fine = defaultStep(c0) / 2
     if (fine < 0.1) throw e
-    return planOnce(srj, rb, { ...opts, step: fine })
+    return planOnce(srj, rb, { ...opts, step: fine, maxExpand: opts.maxExpand ?? FINE_MAX_EXPAND })
   }
 }
 
@@ -511,6 +522,8 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
   const layerCost = layers.map((_, l) => (startLayers.includes(l) || endLayers.has(l) ? 0 : (opts.dipCost ?? DIP_COST)))
   const k0 = Math.max(0, K - halfK)
   let expanded = 0
+  /** A search stopped at its bound (maxExpand) before it found a guide or ran out of states. */
+  let stopped = false
 
   const search = (inward: boolean) => {
     const sm = starts.map((m) => new Map([...m].filter(([, e]) => e.v.inward === inward)))
@@ -558,7 +571,13 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
       }
     }
     // A goal reached is pushed once more as a terminal (id -1 - s) with its end's cost added; the first terminal popped wins.
+    const budget = opts.maxExpand ?? Infinity
+    const e0 = expanded
     while (heap.size) {
+      if (expanded - e0 >= budget) {
+        stopped = true
+        return undefined
+      }
       const top = heap.peekPriority()
       const s = heap.pop()
       if (s < 0) {
@@ -633,7 +652,7 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
     fail(
       "BUNDLE_DOES_NOT_FIT",
       rb,
-      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}; draw a path`,
+      `path: "auto" found no corridor ${(2 * halfBundle).toFixed(2)} mm wide (plus ${rb.clearance} mm clearance each side) from ${fmt(S0)} to ${fmt(E0)} on ${layers.join(" or ")}${L > 1 ? ", with or without a via row" : ""}${stopped ? ` (the ${+h.toFixed(3)} mm search stopped after ${opts.maxExpand} states)` : ""}; draw a path`,
       "path",
     )
 
