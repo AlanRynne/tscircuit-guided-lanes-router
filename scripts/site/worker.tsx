@@ -151,8 +151,8 @@ if (variant === "unrouted") {
       layer: bs[0]?.layer,
       warnings: bs.flatMap((b) => b.warnings).slice(0, 3),
       hasTree: bs.some((b) => !!b.tree),
-      // D-021: each bundle's guide grade, for the benchmark's quality gate.
-      quality: bs.flatMap((b) => (b.quality ? [{ bundle: b.bundle, grade: b.quality.grade, score: b.quality.score, length: b.totalLength }] : [])),
+      // D-021, D-037: each bundle's guide and copper grade, for the benchmark's quality gate.
+      quality: bs.flatMap((b) => (b.quality ? [{ bundle: b.bundle, grade: b.quality.grade, score: b.quality.score, length: b.totalLength, hops: b.quality.hops, hairpins: b.quality.hairpins, viasPerLine: b.quality.viasPerLine, ...(b.quality.flags ? { flags: b.quality.flags } : {}) }] : [])),
       viaRows: bs.map((b) => viaRowsOf(b, bundles)),
       matchGroups: matchGroupsOf(report),
       // Phase 4 N: any tuning zone.

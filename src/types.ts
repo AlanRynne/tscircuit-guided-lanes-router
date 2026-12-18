@@ -814,6 +814,14 @@ export interface BundleQuality {
   viaCount: number
   /** Longest stretch a line runs on another layer before returning (mm). */
   dip: number
+  /** Copper (D-037): the most layer changes on one line within any 15 mm of its copper. */
+  hops: number
+  /** Copper (D-037): lines whose copper turns back on itself (180° one way within 10 mm). */
+  hairpins: number
+  /** Copper (D-037): vias over all lines / lines. */
+  viasPerLine: number
+  /** Copper (D-037): lines with more than 2 vias, more than 2 hops in 15 mm, or a hairpin, worst first (at most 5), named by pin; `at` is its first hairpin, else where its layer changes bunch. */
+  lines?: { line: string; vias: number; hops: number; hairpins: number; at?: { x: number; y: number } }[]
   /** The fit check's least spare room on the guide's straights (mm), when it ran. */
   margin?: number
   /** Terms past their gate. */

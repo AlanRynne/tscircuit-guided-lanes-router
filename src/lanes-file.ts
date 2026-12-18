@@ -9,7 +9,7 @@ import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
  *
  * - `guide`: the guide the bus was routed on (report.guides), or its entry as written when it failed. Pass it back
  *   in the phase's `bundles`, or apply a mechanical fix by replacing it.
- * - `quality` (routed buses): the guide's grade (src/quality.ts, D-021).
+ * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-037), of the worst part.
  * - `candidates` (design time, D-025): other guides the planner found for a `path: "auto"` bus that also route, each
  *   graded, best first. The router's pick is `guide`; to take a candidate, replace `guide` with its `guide`.
  * - `candidates` and `tried` on a refused bus or one routed in parts (design time, D-035): the other ways to route it that the router
@@ -33,7 +33,7 @@ export interface LanesEntry {
   /** The routing phase the bus is in, as the board names it (`<autoroutingphase name>`), when known. */
   phase?: string
   guide: BundleInput
-  /** Routed buses: the guide's grade (src/quality.ts): of the bus's first part when it was routed in parts. */
+  /** Routed buses: the guide's and copper's grade (src/quality.ts): of the bus's worst part when it was routed in parts. */
   quality?: BundleQuality
   /** Design time: runners-up to `guide` for a `path: "auto"` bus, each a whole guide that routes, best grade first. */
   candidates?: LanesCandidate[]
@@ -91,7 +91,10 @@ export function lanesFileOf(reports: PhaseReport[]): LanesFile {
       const status = failed.has(name) ? "failed" : routed.has(name) || report.bundles.some((b) => b.bundle.split("/")[0] === name || b.bundle.startsWith(`${name}~`)) ? "routed" : "skipped"
       const saved = status === "routed" ? report.saved?.[name] : undefined
       const mine = status === "routed" ? report.bundles.filter((b) => b.bundle === name || b.bundle.split("/")[0] === name || b.bundle.startsWith(`${name}~`) || b.around?.of === name) : []
-      const quality = mine[0]?.quality
+      // A bus routed in parts is as good as its worst part (lowest grade, then lowest score).
+      const quality = mine
+        .flatMap((b) => (b.quality ? [b.quality] : []))
+        .sort((a, b) => b.grade.localeCompare(a.grade) || a.score - b.score)[0]
       const options = status !== "skipped" ? report.options?.[name] : undefined
       const candidates = mine.length === 1 && mine[0]!.candidates?.length ? mine[0]!.candidates : options?.candidates
       const tried = options?.tried

@@ -869,7 +869,8 @@ export class GuidedLanesSolver extends BaseSolver {
     if (!guide || guide.length < 2 || !report.lanes.length) return undefined
     const branches = Array.isArray(used) ? (r.used?.branches as { x: number; y: number }[][] | undefined) : undefined
     const tree = !!(branches?.length || (r.used?.tapPoints && Object.keys(r.used.tapPoints).length))
-    return measureQuality(this.srj, { report, traces: r.traces, guide, ...(branches?.length ? { branches } : {}), tree }, this.params.quality)
+    const names = namesOf(this.srj)
+    return measureQuality(this.srj, { report, traces: r.traces, guide, ...(branches?.length ? { branches } : {}), tree, label: (c) => names.label(c) }, this.params.quality)
   }
 
   getReport(): GuidedLanesReport {
