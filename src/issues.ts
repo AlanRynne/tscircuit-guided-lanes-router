@@ -274,6 +274,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
       if (guide.around === false && path) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
       break
   }
+  let splitQuestion = false
   // Sub-buses are opt-in (brief D-011): offer them where they might route what the whole bus couldn't. Not for a
   // drawn guide's SEGMENT_TOO_SHORT: the short segment is in the guide itself, and every sub-bus inherits it (brief
   // D-018: on the designer benchmark and srj12-007 that fix never routed).
@@ -281,7 +282,7 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // Nor at a pad behind another row of pads: every sub-bus has the same row in its way.
   // Nor for a bus of 2 lines: its only split is two lone lines, which isn't a bus (D-030).
   if (splitMayHelp(guide as BundleConfig, err.code) && !(path && err.code === "SEGMENT_TOO_SHORT") && !(err.code === "AMBIGUOUS_PAD_EXIT" && err.roundPad) && !row && !(ctx.lines !== undefined && ctx.lines < 3))
-    fixes.push({ kind: "mechanical", why: 'let the router split the bus into 2 or 3 sub-buses of neighbouring lanes if it still can\'t be routed as one (around: "split"; slower, and more vias)', guide: { ...guide, around: "split" } })
+    splitQuestion = true
   // Sub-buses were allowed and didn't route it either: what's left is the designer's (D-030). Lone lines each taking
   // their own way are the autorouter's job, not a split of this bus.
   if (guide.around === "split" && !guide.parts)
@@ -293,6 +294,24 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
         { label: "Leave it to the autorouter", consequence: "take the bus out of this phase's bundles; with unguided: \"pass\" its lines go to the autorouter after this phase" },
       ],
     })
+  // A split changes the bus's shape (sub-buses on their own ways, more vias, slower), so it is the designer's call
+  // (D-032): a question whose first option is the guide with `around: "split"`, never a fix the loop takes alone.
+  // It follows the error's own questions, which name the exact change for that code.
+  if (splitQuestion) {
+    fixes.push({
+      kind: "design",
+      question: "The bus can't be routed as one. Split it into sub-buses of neighbouring lines?",
+      options: [
+        {
+          label: "Split it into sub-buses",
+          consequence: 'around: "split": the router picks 2 or 3 sub-buses of neighbouring lines, each on its own way; the bus\'s shape changes, it takes more vias and the run is slower',
+          guide: { ...guide, around: "split" },
+        },
+        { label: "Keep it one bus", consequence: "draw a guide with room for the whole bus, or move what's in its way, and route again" },
+        { label: "Leave it to the autorouter", consequence: 'take the bus out of this phase\'s bundles; with unguided: "pass" its lines go to the autorouter after this phase' },
+      ],
+    })
+  }
   // Every error keeps its one-line fix as a design choice, so no issue is left without one.
   if (!fixes.some((f) => f.kind === "design")) fixes.push({ kind: "design", question: `How do you want to fix ${err.code}?`, options: [{ label: ERROR_CODES[err.code] }] })
   // The ladder (brief D-018): a drawn guide that fails may try the planner's guide instead. A drawn guide is the

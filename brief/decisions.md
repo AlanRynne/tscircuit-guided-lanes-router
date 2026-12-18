@@ -43,7 +43,7 @@ Escaping dense parts is a breakout stage before our phase (dogbone, tscircuit's 
 Code: src/fanout.ts (reads breakout exits today).
 
 ### D-011 · 2026-12-17 · `around`: loud, sub-buses opt-in, a forked bus matched as one group · in force
-Forks and detours stay on by default and are reported loudly: an `AROUND_DETOUR` / `AROUND_FORK` warning that says what was in the way and where, whose mechanical fix is the guide the bus was routed on. Sub-bus splits are opt-in (`around: "split"`); a refusal they might fix offers `around: "split"` as a mechanical fix. A bus routed in parts is one match group: its `maxLengthSkew` holds across all its parts (parts are re-tuned against the settled ones), else the bus fails with `SKEW_EXCEEDED`.
+Forks and detours stay on by default and are reported loudly: an `AROUND_DETOUR` / `AROUND_FORK` warning that says what was in the way and where, whose mechanical fix is the guide the bus was routed on. Sub-bus splits are opt-in (`around: "split"`); a refusal they might fix asks the designer whether to split, with `around: "split"` as that option's guide (D-032). A bus routed in parts is one match group: its `maxLengthSkew` holds across all its parts (parts are re-tuned against the settled ones), else the bus fails with `SKEW_EXCEEDED`.
 Why: Alan approved the way-forward plan and this step (17 Dec 15:10). On 31 sampled no-room buses all 11 wins came from sub-buses, at ~47 s each with more vias than default: too costly to happen unasked. Per-part matching let a forked bus pass its parts' checks while the bus broke its rule.
 Code: src/around.ts, src/solver.ts (matchParts, checkLengthMatch, matchGroups), src/issues.ts.
 
@@ -69,7 +69,7 @@ Why: Alan's dragged keyboard board (17 Dec): a straight trunk through the column
 Code: src/slide.ts, src/router.ts (slideAndRetry, end-on join in stage 1's taps, `endOnTrunk` in the guides planner).
 
 ### D-018 · 2026-12-17 · The fix loop climbs a ladder · in force
-A refusal's fixes go from the planner's guide, to the planner with sub-buses, to a drawn guide, to a breakout or a pin change ([flow.md](flow.md#the-ladder-d-018)). A planned bus that fails returns its entry as written (`path: "auto"`), so it loops back to the same plan and its refusal offers `around: "split"`. A drawn guide that fails offers the planner's guide as a design option, decided by Alan. Split is not offered for a drawn guide's `SEGMENT_TOO_SHORT`.
+A refusal's fixes go from the planner's guide, to the planner with sub-buses, to a drawn guide, to a breakout or a pin change ([flow.md](flow.md#the-ladder-d-018)). A planned bus that fails returns its entry as written (`path: "auto"`), so it loops back to the same plan and its refusal asks whether to split it (`around: "split"`, a design option since D-032). A drawn guide that fails offers the planner's guide as a design option, decided by Alan. Split is not offered for a drawn guide's `SEGMENT_TOO_SHORT`.
 Why: run as-is on srj12-007, the fix loop never routed the bus: the planner's switch was dropped from the failed bus's guide, so split was never offered and the guide looped back as a straight line. With it, srj12 007-010 route in two runs each. Split on a drawn guide's short segment failed on every try (designer benchmark, srj12-007). Plan: [errors that steer the fix loop](https://claude.ai/artifact/E9WXnCWKzi9SvNrNxzgNAd).
 Code: src/guide.ts, src/issues.ts.
 
@@ -134,6 +134,11 @@ Taking `together`: drop the named buses from `saved`; a named bus that was plann
 Why: on srj13 example-20, routed bus by bus widest first, J2_U1, J7_U1 and U_AUX13_U1 were boxed in by wider buses locked before them, and the refusal only offered a split. With J2_U1 routed before J1_U1 in one run (J1_U1 unsaved, `path: "auto"`), both route: J2_U1 4/4, J1_U1 15/15 with 44 vias instead of 46.
 Code: src/pipeline.ts (blameFor, blockersOf), src/solver.ts (blockersOf, fallback order), src/negotiate.ts (beforeHints, rip-up), src/issues.ts (fixesFor, MechanicalFix.together), src/types.ts (`before`).
 
+### D-032 · 2026-12-18 · Splitting a bus into sub-buses is the designer's call · in force
+A refusal that sub-buses might route no longer carries `around: "split"` as a mechanical fix. It asks a design question, "The bus can't be routed as one. Split it into sub-buses of neighbouring lines?", with three options: "Split it into sub-buses" (its guide is the bus's guide with `around: "split"`: one edit, the router still picks the parts), "Keep it one bus" (draw a guide with room, or move what's in the way) and "Leave it to the autorouter". The question follows the error's own questions and is offered where the mechanical fix was (same codes and exclusions, D-018, D-020, D-030). The fix loop therefore stops at a split and asks; a user or agent that already wants sub-buses sets `around: "split"` in the source, and the bus then splits by itself as before (D-011). Once routed in parts, the `AROUND_SPLIT` warning's mechanical fix still writes the parts into the source, since the user chose the split.
+Why: PCB-designer review (18 Dec): a split changes the bus's shape and adds vias (J1_U1: 46 vias on 15 lines; some lines change layer 4 times in 15 mm), yet the loop applied it on its own and graded the result as fixed. Alan agreed 18 Dec 15:03 CET.
+Code: src/issues.ts (fixesFor).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.
@@ -147,3 +152,4 @@ Things decided against. They must not come back without a new decision; `tests/b
 | `onPadMoved` | 2026-12-17 | the key's pads hash reroutes (D-007) | `absent: src/types.ts /onPadMoved/` |
 | Ready-to-paste JSX in errors | 2026-12-17 | JSON fixes (D-002) | `absent: src/issues.ts /jsx\s*:/` |
 | Our own whole-phase route export | 2026-12-17 | per-bus saved routes; tscircuit's own `pcbTracePaths` to freeze (D-007) | none |
+| `around: "split"` as a mechanical fix | 2026-12-18 | a design question whose first option carries it (D-032) | `absent: src/issues.ts /kind: "mechanical".*around: "split"/` |
