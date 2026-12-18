@@ -56,11 +56,12 @@ jobs:
           name: bench-latest
           path: bench/latest.json
   # The designer benchmark's hand-off test (D-016): the default autorouter on a whole srj13 board, alone and after
-  # our phase. A board takes the default router about an hour or more, so this runs by hand only, one board a runner.
+  # our phase, on each bus's neighbourhood (the bus and its two parts' other nets; --whole for the whole board).
+  # Runs by hand only, one board a runner.
   designer-handoff:
     if: inputs.only == 'designer-handoff'
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -70,7 +71,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun bench/designer/fetch.ts
-      - run: bun --no-install bench/designer/run.ts ${{ matrix.board }} --handoff --jobs 2 --handoff-timeout 19200
+      - run: bun --no-install bench/designer/run.ts ${{ matrix.board }} --handoff --jobs 2 --handoff-timeout 3000
       - uses: actions/upload-artifact@v4
         if: always()
         with:
