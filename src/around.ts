@@ -45,7 +45,7 @@ const MAX_GROUP_PARTS = 8
 /** Refusals a narrower bus might not meet: on these, a bus moves to its next way round (src/solver.ts). */
 export const SPLIT_ON = new Set(["BUNDLE_DOES_NOT_FIT", "OBSTACLE_COLLISION", "SEGMENT_TOO_SHORT"])
 /** With `path: "auto"` also these: a sub-bus per pad group leaves its pads one way, and needs no swap. */
-export const AUTO_SPLIT_ON = new Set([...SPLIT_ON, "AMBIGUOUS_PAD_EXIT", "UNCOUPLED_TOO_LONG", "SWAP_NO_ROOM", "LAYER_MISMATCH", "TAP_OFF_PATH"])
+export const AUTO_SPLIT_ON = new Set([...SPLIT_ON, "AMBIGUOUS_PAD_EXIT", "UNCOUPLED_TOO_LONG", "SWAP_NO_ROOM", "LANE_ORDER_MISMATCH", "LAYER_MISMATCH", "TAP_OFF_PATH"])
 
 /**
  * Whether sub-buses (`around: "split"`) are worth offering as a fix for a refusal, from the guide alone: a bus on a

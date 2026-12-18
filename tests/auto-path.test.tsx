@@ -6,6 +6,8 @@ import { dir, isMultipleOf45, type Pt } from "../src/geometry"
 import { readFileSync } from "fs"
 import { formatGuides, solveGuidedLanes, suggestGuides } from "../src"
 import { splitEnds } from "../src/autopath"
+import { Pads } from "../examples/lib"
+import type { ReactElement } from "react"
 
 setDefaultTimeout(30_000)
 
@@ -142,5 +144,33 @@ describe("splitting a bundle's pads into its two ends", () => {
     expect(A.map((q) => q.pos.x)).toEqual(Array(17).fill(A[0]!.pos.x))
     expect(B.map((q) => q.pos.x)).toEqual(Array(17).fill(B[0]!.pos.x))
     expect(A[0]).toBe(listed[0]![0])
+  })
+})
+
+describe('lane order (path: "auto", brief D-033)', () => {
+  // J1's pin k wired to J2's pin N+1-k: one end the mirror image of the other, so every pair of lanes crosses.
+  const mirrorBoard = (phase: ReactElement) => (
+    <board width="60mm" height="36mm">
+      {phase}
+      <Pads name="J1" x={-24} y={1} pads={mirrorHeader} />
+      <Pads name="J2" x={24} y={1} pads={mirrorHeader} />
+      {Array.from({ length: AUTO_N }, (_, i) => (
+        <trace key={i} name={`A${i + 1}`} from={`.J1 > .pin${i + 1}`} to={`.J2 > .pin${AUTO_N - i}`} routingPhaseIndex={1} />
+      ))}
+      <bus name="BUS" routingPhaseIndex={1} pcbTraceWidth="0.15mm" connections={Array.from({ length: AUTO_N }, (_, i) => `A${i + 1}`)} />
+    </board>
+  )
+  const mirrorHeader = Array.from({ length: AUTO_N }, (_, k) => ({ x: 0, y: (AUTO_N - 1) / 2 - k, w: 1.5, h: 0.6 }))
+
+  test("with lane swaps off, a mirrored pin order is refused before any search", async () => {
+    const r = await renderWithLanes(mirrorBoard, autoPathBundles({ path: "auto", swaps: "off" }))
+    expect(r.errors[0]?.message ?? "").toMatch(/^LANE_ORDER_MISMATCH .*every one of the 28 pairs of lanes crosses .*lane swaps are off/)
+    // The order: J1's pins leave top to bottom, J2's are reached the other way round.
+    expect(r.errors[0]?.message ?? "").toMatch(/leave the start's pin1, pin2, .* and reach the far end's pin1, pin2/)
+  })
+
+  test("pins in the same order at both ends cross nothing, and the bus routes with swaps off", async () => {
+    const r = await renderWithLanes(autoPathBoard, autoPathBundles({ path: "auto", swaps: "off" }))
+    expect(r.errors).toEqual([])
   })
 })
