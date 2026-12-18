@@ -434,6 +434,87 @@
       ],
       "type": "object"
     },
+    "BundleQuality": {
+      "additionalProperties": false,
+      "description": "Guide quality (brief D-021), measured on the routed bundle; see src/quality.ts for each term's bounds. Grade A: every term good. C: a term past its gate (listed in `flags`). B: the rest. `score` 0..100 ranks within a grade.",
+      "properties": {
+        "bends": {
+          "description": "Guide turning in 45° steps per 100 mm (a guide under 100 mm counts as 100 mm).",
+          "type": "number"
+        },
+        "copper": {
+          "description": "Copper / the sum of each line's straight pad-to-pad distance.",
+          "type": "number"
+        },
+        "courtesy": {
+          "description": "Copper (mm of line) in other pads' escape zones or over a part's body (own chip: beyond 2 mm of its own pads), on their layer.",
+          "type": "number"
+        },
+        "detour": {
+          "description": "Guide length / the straight 45° distance between its ends. A tree: each line's copper / the 45° distance between its pads, the median line's.",
+          "type": "number"
+        },
+        "detourWorst": {
+          "description": "A tree: the worst line's detour.",
+          "type": "number"
+        },
+        "dip": {
+          "description": "Longest stretch a line runs on another layer before returning (mm).",
+          "type": "number"
+        },
+        "escape": {
+          "description": "Degrees the guide swings round an end's own part before leaving it, worst end.",
+          "type": "number"
+        },
+        "flags": {
+          "description": "Terms past their gate.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "grade": {
+          "enum": [
+            "A",
+            "B",
+            "C"
+          ],
+          "type": "string"
+        },
+        "margin": {
+          "description": "The fit check's least spare room on the guide's straights (mm), when it ran.",
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        },
+        "shortStraight": {
+          "description": "Shortest guide straight between two corners (mm).",
+          "type": "number"
+        },
+        "viaCount": {
+          "description": "Vias over all lines.",
+          "type": "number"
+        },
+        "vias": {
+          "description": "Via rows: the most vias on any one line.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "grade",
+        "score",
+        "detour",
+        "copper",
+        "bends",
+        "escape",
+        "courtesy",
+        "vias",
+        "viaCount",
+        "dip"
+      ],
+      "type": "object"
+    },
     "DeclaredRules": {
       "additionalProperties": false,
       "properties": {
@@ -693,9 +774,33 @@
       ],
       "type": "object"
     },
+    "LanesCandidate": {
+      "additionalProperties": false,
+      "description": "A runner-up guide (D-025): route on it by putting it in the bus's `guide`.",
+      "properties": {
+        "guide": {
+          "$ref": "#/definitions/BundleInput"
+        },
+        "quality": {
+          "$ref": "#/definitions/BundleQuality"
+        }
+      },
+      "required": [
+        "guide",
+        "quality"
+      ],
+      "type": "object"
+    },
     "LanesEntry": {
       "additionalProperties": false,
       "properties": {
+        "candidates": {
+          "description": "Design time: runners-up to `guide` for a `path: \"auto\"` bus, each a whole guide that routes, best grade first.",
+          "items": {
+            "$ref": "#/definitions/LanesCandidate"
+          },
+          "type": "array"
+        },
         "guide": {
           "$ref": "#/definitions/BundleInput"
         },
@@ -712,6 +817,10 @@
         "phase": {
           "description": "The routing phase the bus is in, as the board names it (`<autoroutingphase name>`), when known.",
           "type": "string"
+        },
+        "quality": {
+          "$ref": "#/definitions/BundleQuality",
+          "description": "Routed buses: the guide's grade (src/quality.ts): of the bus's first part when it was routed in parts."
         },
         "routes": {
           "items": {

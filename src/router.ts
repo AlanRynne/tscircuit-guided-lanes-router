@@ -258,6 +258,37 @@ export function padCrowd(srj: SimpleRouteJsonInput): Crowd {
   }
 }
 
+/**
+ * Whether P lies inside the chip a pad belongs to, seen from the pad facing inward along e: past the pad, flanked on
+ * both sides by the chip's pins turned across e (its two neighbouring sides), and no deeper than they reach.
+ */
+export function insideChip(srj: SimpleRouteJsonInput, pad: Pad, e: Pt, P: Pt): boolean {
+  const sh = pad.shape
+  if (!sh) return false
+  const m = perpLeft(e)
+  const s = dot(sub(P, pad.pos), e)
+  if (s <= padHalfExtent(pad, e)) return false
+  const t = dot(sub(P, pad.pos), m)
+  const own = Math.max(sh.width, sh.height)
+  let left = -Infinity
+  let right = Infinity
+  let lo = false
+  let hi = false
+  for (const o of srj.obstacles) {
+    if (o.isCopperPour || o.type !== "rect" || Math.max(o.width, o.height) >= 6) continue
+    const r = sub(o.center, pad.pos)
+    const so = dot(r, e)
+    if (so <= 0 || so > own + 30) continue
+    // Pins turned across e: their long axis runs along m.
+    const along = Math.abs(m.x) > 0.5 ? o.width >= 1.25 * o.height : o.height >= 1.25 * o.width
+    if (!along) continue
+    const to = dot(r, m)
+    if (to < t) (lo = lo || so >= s - 1), (left = Math.max(left, to))
+    else (hi = hi || so >= s - 1), (right = Math.min(right, to))
+  }
+  return lo && hi && left < t && t < right
+}
+
 /** Corner cuts of the lanes: a cut of c on the centerline is c - 2·tan(θ/4)·d on a lane d inside a turn of θ. */
 export const innerCutFactor = (turnDeg: number) =>
   Math.abs(Math.abs(turnDeg) - 90) < 1e-6 ? 2 * TAN_22_5 : 2 * Math.tan((Math.abs(turnDeg) * Math.PI) / 720)
@@ -1673,7 +1704,11 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
   for (const [end, u, towards] of [["start", u0, P0], ["end", uN, Pn]] as const) {
     if (taps && end === "start") continue
     const group = lanes.map((l) => l[end])
-    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", crowd))
+    // A guide that starts on the inner side of a chip's pins (as a returned path: "auto" guide that left inward does)
+    // leaves them inward there: the outward flip would turn the pads away from their own guide.
+    const turned = crowd ? group.filter((pad) => dot(padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", crowd), padExitDirection(pad, group, u, towards, rb, geometry === "any-angle")) < 0) : []
+    const inner = turned.length > 0 && turned.every((pad) => insideChip(srj, pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle"), towards))
+    for (const pad of group) exits.set(pad, padExitDirection(pad, group, u, towards, rb, geometry === "any-angle", inner ? undefined : crowd))
   }
   // Corner ends (src/corner.ts): at a plain end whose pads face more than one way, each pad that doesn't face
   // along the path gets a lead of its own (out of its pad, then turned along the path) before its stub.

@@ -887,6 +887,7 @@ A **mechanical** fix is the bus's whole replacement guide: swap it in for the bu
 ```sh
 bunx guided-lanes check board.tsx            # writes board.lanes.json beside it
 bunx guided-lanes check board.tsx --json     # also prints the file
+bunx guided-lanes check board.tsx --candidates 0   # no runners-up (one route per bus)
 ```
 
 `check` renders the board (its default export: a component or an element) and writes one file with everything an agent needs after a run, one entry per bus, pair or trace:
@@ -901,6 +902,8 @@ bunx guided-lanes check board.tsx --json     # also prints the file
 
 - `status`: `routed`, `failed`, or `skipped` (the phase failed as a whole before reaching it).
 - `guide`: the guide it was routed on (`report.guides`), or its entry as written when it failed. `guidesOf(file)` gives them back as a phase's `bundles`.
+- `quality` (routed buses): the guide's grade (see [Guide quality](#guide-quality-reportbundlesiquality)).
+- `candidates` (`path: "auto"` buses): up to 2 runners-up, other guides the planner found that also route, each `{ guide, quality }`, best grade first. The router keeps its own pick in `guide`; to route on a runner-up instead, put its `guide` there. `check` prints each one's grade and says when it grades higher than the guide. They cost a route each, so only `check` asks for them; a phase can too with `candidates: n` (they come back in `report.bundles[i].candidates`).
 - `issues`: as in the report, each with its fixes. Issues about the phase as a whole (connections in no bundle) are under `phase`.
 - `key`, `routes` (routed buses): its saved routes and the key they replay under (see [Saved routes](#saved-routes-and-stable-output)). Pass the file's `buses` back as the phase's `saved`.
 

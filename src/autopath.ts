@@ -1,4 +1,4 @@
-import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, segSegDist, segShapeDist, sub } from "./geometry"
+import { type Pt, type RectShape, EPS, add, cross, dist, dot, mul, norm, perpLeft, pointInShape, pointSegDist, segSegDist, segShapeDist, sub } from "./geometry"
 import { type Pad, type ResolvedBundle, centroid, defaultCornerLength, fail, minSegmentLength, netMatcher, obstacleShape, padsOf } from "./bundle"
 import { type Crowd, padCrowd, padExitDirection } from "./router"
 import { cornerLeads, leadEnd } from "./corner"
@@ -85,7 +85,15 @@ export interface AutoPathOptions {
   dipCost?: number
   /** How guide quality is graded: the search avoids what `courtesy` counts. */
   quality?: QualityOptions
+  /**
+   * Guides already found (design time, D-025): copper within the bundle's width of one costs `AVOID_COST` per mm
+   * extra (on any layer), so the search finds a guide that goes another way when one exists.
+   */
+  avoid?: GuidedPt[][]
 }
+
+/** Extra cost per mm near a guide in AutoPathOptions.avoid: a runner-up must differ enough to be worth showing. */
+const AVOID_COST = 2
 
 /** What a 45° turn costs beyond its length (mm), on top of half a lattice step: bends are a quality term (D-021). */
 const TURN_COST = 0.6
@@ -458,6 +466,25 @@ function planOnce(srj: SimpleRouteJsonInput, rb: ResolvedBundle, opts: AutoPathO
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (inArea(at(i, j), a)) courtesy[l]![j * nx + i] = Math.max(courtesy[l]![j * nx + i]!, cost)
       }
     }
+
+  // Runners-up (opts.avoid): the cells near a guide already found cost extra, on every layer. Not its first and last
+  // straights, nor near its ends: every guide leaves the pads there, and a lead pushed sideways only makes long stubs.
+  if (opts.avoid?.length) {
+    const near = halfBundle + 1
+    const free = 2 * halfBundle + 3
+    for (const P of opts.avoid)
+      for (let q = 1; q + 2 < P.length; q++) {
+        const a = P[q]!
+        const b = P[q + 1]!
+        const i0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - near - O.x) / h) - ix0)
+        const i1 = Math.min(nx - 1, Math.ceil((Math.max(a.x, b.x) + near - O.x) / h) - ix0)
+        const j0 = Math.max(0, Math.floor((Math.min(a.y, b.y) - near - O.y) / h) - iy0)
+        const j1 = Math.min(ny - 1, Math.ceil((Math.max(a.y, b.y) + near - O.y) / h) - iy0)
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0; i <= i1; i++)
+            if (pointSegDist(at(i, j), a, b) <= near && dist(at(i, j), P[0]!) > free && dist(at(i, j), P[P.length - 1]!) > free) for (const c of courtesy) c[j * nx + i] = Math.max(c[j * nx + i]!, AVOID_COST)
+      }
+  }
 
   // A* over (layer, cell, heading, steps since the last turn), once per exit mode (outward, inward): a variant's
   // start and goal must leave the pads by the same rule, as stage 1 routes the whole bundle by one.
