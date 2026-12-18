@@ -178,10 +178,13 @@ describe("issues: each with its fixes", () => {
     expect(errorIssue(err, "S", guide, { blockedBy: [{ bus: "W", saved: true }] }).what).toMatch(/in its way: W's copper \(saved\)/)
   })
 
-  test("the ladder: a planner refusal offers split first; a drawn guide's refusal offers the planner as a design option", () => {
+  test("the ladder: a planner refusal offers two layers (no corridor) or split first; a drawn guide's refusal offers the planner as a design option", () => {
     const err = (code: string) => new GuidedLanesError(code as any, "BUS", "x")
     const auto = fixesFor(err("BUNDLE_DOES_NOT_FIT"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
-    expect(auto.find((f) => f.kind === "mechanical")).toMatchObject({ guide: { bus: "BUS", path: "auto", around: "split" } })
+    // A corridor that doesn't hold the whole bus: two layers first (half the room, the bus kept whole, D-034), then split.
+    expect(auto.filter((f) => f.kind === "mechanical").map((f: any) => f.guide.layers ?? f.guide.around)).toEqual([["top", "bottom"], "split"])
+    const other = fixesFor(err("OBSTACLE_COLLISION"), { bus: "BUS", path: "auto", maxUncoupled: "15mm" } as any)
+    expect(other.find((f) => f.kind === "mechanical")).toMatchObject({ guide: { bus: "BUS", path: "auto", around: "split" } })
     const drawn = { bus: "BUS", path: [{ x: 0, y: 0 }, { x: 9, y: 0 }] }
     for (const code of ["BUNDLE_DOES_NOT_FIT", "SEGMENT_TOO_SHORT", "OBSTACLE_COLLISION"]) {
       const fixes = fixesFor(err(code), drawn as any)
@@ -244,5 +247,16 @@ describe("ends wired in different orders (D-033)", () => {
     const qs = errorIssue(err, "B", { ...guide, swaps: "off" }).fixes.filter((f) => f.kind === "design")
     expect(qs.length).toBe(1)
     expect((qs[0] as any).options.map((o: any) => o.label)).toEqual(["Rewire U1", "Swap lanes on the way", "Leave it to the autorouter"])
+  })
+})
+
+describe("two layers for a planned bus (D-034)", () => {
+  test("path auto with no corridor for the whole bus is offered `layers` first; not when the pads leave no room, nor for 3 lines", () => {
+    const err = new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "B", 'path: "auto" found no corridor 6.45 mm wide (plus 0.1 mm clearance each side) from (0, 0) to (9, 9) on top or bottom')
+    const fix = errorIssue(err, "B", { bus: "B", path: "auto" }, { lines: 15 }).fixes.find((f) => f.kind === "mechanical")! as any
+    expect(fix.guide).toEqual({ bus: "B", path: "auto", layers: ["top", "bottom"] })
+    const pads = new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "B", 'path: "auto": no room for the bundle to leave the start end\'s pads straight on any layer they are on')
+    expect(errorIssue(pads, "B", { bus: "B", path: "auto" }, { lines: 15 }).fixes.some((f) => f.kind === "mechanical" && (f as any).guide.layers)).toBe(false)
+    expect(errorIssue(err, "B", { bus: "B", path: "auto" }, { lines: 3 }).fixes.some((f) => f.kind === "mechanical" && (f as any).guide.layers)).toBe(false)
   })
 })

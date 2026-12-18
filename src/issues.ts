@@ -205,13 +205,18 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
           fixes.push({ kind: "mechanical", why: `move the guide's straight ${k} by ${spot.shift.toFixed(2)} mm (+ is left, looking along the guide), where the lanes fit`, guide: { ...guide, path: moved } })
       }
       if (guide.around === false) fixes.push({ kind: "mechanical", why: "let the router go round what's in the way (around), and return the guide it used", guide: { ...guide, around: true } })
+      // path "auto" found no corridor for the whole bus: half the lanes on each layer need half the room (D-034).
+      // Not when the pads themselves leave no room: the ends run at full width either way.
+      const twoLayers: [string, string] = [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"]
+      if (guide.path === "auto" && !guide.layers && !/leave the .*pads/.test(err.message) && !(ctx.lines !== undefined && ctx.lines < 4))
+        fixes.push({ kind: "mechanical", why: "plan the bus on two layers, half the lanes on each, where half its width fits (layers)", guide: { ...guide, layers: twoLayers } })
       fixes.push({
         kind: "design",
         question: "The lanes don't fit beside this stretch. How should the bus make room?",
         options: [
           { label: "Draw the guide where there is room", consequence: "the bus takes another way past what's in the way" },
           { label: "Narrow the bus", consequence: "a smaller pitch or fewer lanes on this guide (the rest as another bus)" },
-          { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: [guide.layer ?? "top", (guide.layer ?? "top") === "bottom" ? "top" : "bottom"] as [string, string] } } : {}) },
+          { label: "Split it across two layers", consequence: "half the lanes on another layer along the same guide (`layers`)", ...(path ? { guide: { ...guide, layers: twoLayers } } : {}) },
           { label: "Move what's in the way", consequence: `move ${spot?.blockers.slice(0, 3).join(", ") || "the blocking part"} on the board` },
         ],
       })
