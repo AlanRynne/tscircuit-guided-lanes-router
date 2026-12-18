@@ -188,7 +188,7 @@ const lanes = guidedLanes({ bundles: [{ bus: "DATA", path: "auto" }], onReport: 
 
 ## Guide quality (`report.bundles[i].quality`)
 
-Every routed bundle is graded on how a designer would judge the guide it was routed on and the copper it got (brief D-021, D-036, src/quality.ts). The grade only measures, except that `path: "auto"` keeps the better graded of the plans it routes.
+Every routed bundle is graded on how a designer would judge the guide it was routed on and the copper it got (brief D-021, D-037, src/quality.ts). The grade only measures, except that `path: "auto"` keeps the better graded of the plans it routes.
 
 | Term | Measured as | Good | C when |
 | --- | --- | --- | --- |
@@ -199,8 +199,8 @@ Every routed bundle is graded on how a designer would judge the guide it was rou
 | `courtesy` | mm of line in other pads' escape zones (one pad length in front of each pad, on its layer) or over a part's body on its pads' layer (its own chip's body too, except within 2 mm of its own pads, where inward stubs reach a via row; `quality: { overChip: false }` on the phase stops counting it) | ≤ 1 | > 10 |
 | `vias` | via rows: the most vias on one line (`viaCount` is all of them) | ≤ 1 | > 2 |
 | `dip` | longest stretch a line runs on another layer before coming back (mm). Under a chip is fine, but the grade falls the longer the dip | ≤ 5 | > 50 |
-| `hops` | the routed copper (D-036): the most layer changes on one line within any 15 mm of its copper. A via row down and back is 2 | ≤ 2 | > 3 |
-| `hairpins` | the routed copper (D-036): lines whose copper turns 180° or more one way within 10 mm, with straight legs of 2 mm or more into and out of the turn. A tuning meander's loop or a short hook onto a pad doesn't count | 0 | any |
+| `hops` | the routed copper (D-037): the most layer changes on one line within any 15 mm of its copper. A via row down and back is 2 | ≤ 2 | > 3 |
+| `hairpins` | the routed copper (D-037): lines whose copper turns 180° or more one way within 10 mm, with straight legs of 2 mm or more into and out of the turn. A tuning meander's loop or a short hook onto a pad doesn't count | 0 | any |
 | `viasPerLine` | the routed copper: all vias / lines | reported | |
 | `margin` | the fit check's least spare room (`fit.slack`), when it ran | reported | |
 
@@ -396,7 +396,7 @@ Along the guide, each cluster of things in the way gets its own jog, so a part c
 
 Neither happens silently: each is a warning in `report.issues` (`AROUND_DETOUR`, `AROUND_FORK`) that says what was in the way and where, and whose mechanical fix is the guide the bus was routed on, ready to write into the source.
 
-**Sub-buses are opt-in** (`around: "split"`): they are slow (tens of seconds on a big bus) and add vias. With it, when the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. No split leaves lone lines only: at least one sub-bus keeps 2 or more lines (3 lines split 1+2, never 1+1+1; a 2-line bus doesn't split), and the report's `around.together` (and the `AROUND_SPLIT` warning) says what share of the lines stayed in sub-buses (D-030). If nothing routes, the bus's first refusal is the error, with a question: draw a guide, or leave the bus to the autorouter. Without it, a bus refused with one of those codes gets `around: "split"` as a mechanical fix in its error, so an agent can opt in with one edit.
+**Sub-buses are opt-in** (`around: "split"`): they are slow (tens of seconds on a big bus) and add vias. With it, when the bus (or the plan picked) still can't be routed (`BUNDLE_DOES_NOT_FIT`, `OBSTACLE_COLLISION` or `SEGMENT_TOO_SHORT`), the last resort splits it into 2, then 3, sub-buses of neighbouring lanes, each on its slots' offset of the guide (or its own `path: "auto"`), routed together. No split leaves lone lines only: at least one sub-bus keeps 2 or more lines (3 lines split 1+2, never 1+1+1; a 2-line bus doesn't split), and the report's `around.together` (and the `AROUND_SPLIT` warning) says what share of the lines stayed in sub-buses (D-030). If nothing routes, the bus's first refusal is the error, with a question: draw a guide, or leave the bus to the autorouter. Without it, a bus refused with one of those codes asks a design question in its error (on `BUNDLE_DOES_NOT_FIT`, as the first option of "How should the bus make room?"): split it into sub-buses (the option's guide has `around: "split"`, one edit), keep it one bus, or leave it to the autorouter. A split changes the bus's shape and adds vias, so it is the designer's call: the fix loop never takes it alone (D-036).
 
 With `around: "split"`, a `path: "auto"` bus also takes this fallback on `AMBIGUOUS_PAD_EXIT`, `UNCOUPLED_TOO_LONG`, `SWAP_NO_ROOM`, `LAYER_MISMATCH` and `TAP_OFF_PATH`, and tries one split before the even ones: by the **pad groups** at its ends (pads chained within 2.5× the end's typical pitch whose long axes run the same way, so a row with a skipped pin stays one group and the two sides of a chip corner are two). Each pair of groups (start group, far group) becomes a sub-bus that plans its own guide; at most 8. When a sub-bus can't route beside its siblings' copper, it is routed first and the rest tried again (once per part) before the next plan. Each part's refusal names it as `B/1`, `B/2`, …. On the 64 multi-drop benchmark buses this takes `path: "auto"` from 0 to 5 passes.
 

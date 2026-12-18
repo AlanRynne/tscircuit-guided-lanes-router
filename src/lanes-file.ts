@@ -9,7 +9,7 @@ import type { BundleInput, BundleQuality, GuidedLanesReport } from "./types"
  *
  * - `guide`: the guide the bus was routed on (report.guides), or its entry as written when it failed. Pass it back
  *   in the phase's `bundles`, or apply a mechanical fix by replacing it.
- * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-036), of the worst part.
+ * - `quality` (routed buses): the guide's and copper's grade (src/quality.ts, D-021, D-037), of the worst part.
  * - `candidates` (design time, D-025): other guides the planner found for a `path: "auto"` bus that also route, each
  *   graded, best first. The router's pick is `guide`; to take a candidate, replace `guide` with its `guide`.
  * - `candidates` and `tried` on a refused bus (design time, D-035): the other ways to route it that the router

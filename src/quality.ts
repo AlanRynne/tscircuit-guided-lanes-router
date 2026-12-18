@@ -29,7 +29,7 @@ import type { BundleQuality, BundleReport, QualityOptions, SimpleRouteJsonInput,
  *             Under a chip is allowed, but the grade falls the longer the dip runs. good ≤ 5, gate > 50.
  *   margin    the fit check's least spare room on the guide's straights (mm), when it ran. Reported only.
  *
- * The copper terms (brief D-036) grade what was routed, line by line, not the guide: a split or swap fallback can
+ * The copper terms (brief D-037) grade what was routed, line by line, not the guide: a split or swap fallback can
  * route on a clean guide and still leave copper that weaves between layers or doubles back.
  *
  *   hops      the most layer changes on one line within any HOP_SPAN (15 mm) of its copper. A via row down and one
@@ -524,7 +524,7 @@ export function measureQuality(srj: SimpleRouteJsonInput, b: QualityInput, opts:
   const dip = Math.max(0, ...[...byLine.values()].flat().map(longestDip))
   const margin = report.fit?.slack
 
-  // Copper terms (D-036): per line, from the routed copper.
+  // Copper terms (D-037): per line, from the routed copper.
   const perLine = lineCopper(traces)
   const hops = Math.max(0, ...[...perLine.values()].map((l) => l.hops))
   const hairpins = [...perLine.values()].filter((l) => l.hairpins > 0).length
