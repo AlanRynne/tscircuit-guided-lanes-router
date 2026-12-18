@@ -177,7 +177,7 @@ The router changes the guide you draw: relaxing pulls it taut, `path: "auto"` an
 - `report.guides`: one entry per configured bundle, in config order. Pass the list back as `bundles` with `relax: false` and the same copper comes out, with no planning or relaxing (CI checks this on every fixture: `tests/roundtrip-*.test.tsx`).
 - `report.bundles[i].guide`: the same entry for the bus that bundle belongs to.
 
-A guide is the entry as you wrote it, with the geometry the router decided put in: `path` (with `layer` on its vertices), `layer`, `branches`, `tapPoints`, `approach`, tap `vias` by connection name, and `maxUncoupled` when a planner widened it. Planner switches that are done (`tree: "auto"`, `path: "auto"`) are left out. A `tree` with `mergeNets` is kept, as the guides planner, because it joins each net's other pads to the lane. A guide never holds a rule read from the board or a `<GuidedBus>` (width, pitch, clearance, stackup), so writing one back into your source adds no drift from tscircuit.
+A guide is the entry as you wrote it, with the geometry the router decided put in: `path` (with `layer` on its vertices), `layer`, `branches`, `tapPoints`, `approach`, tap `vias` by line, and `maxUncoupled` when a planner widened it. Planner switches that are done (`tree: "auto"`, `path: "auto"`) are left out. A `tree` with `mergeNets` is kept, as the guides planner, because it joins each net's other pads to the lane. Lines (`parts[].lines`, `order`, `tapPoints`, tap `vias`) are named by a pin they connect, `J5.pin3` when the circuit is known (`circuit` in the config, or `guided-lanes check`), else the pad's port id (`pcb_port_16`): tscircuit's trace ids (`source_trace_7`) change whenever a trace or bus is added or removed, pin names don't. Any of those names, a tscircuit selector (`.J5 > port.pin3`), both ends (`J5.pin3>U2.pin7`) or the trace id is read back. A guide never holds a rule read from the board or a `<GuidedBus>` (width, pitch, clearance, stackup), so writing one back into your source adds no drift from tscircuit.
 
 A bus that `around` forked or split comes back in parts: `{ bus: "H", parts: [{ lines: [...], path: [...] }, ...] }`, each part with its connections in lane order and its own guide. Given in parts, a bus routes each part as drawn, and it stays one bus in the report's match groups.
 
@@ -218,7 +218,7 @@ report.saved.DATA = {
 }
 ```
 
-The routes are in tscircuit's own saved-path shape (`<autoroutingphase pcbTracePaths>`: a port selector and its wire/via route, in board coordinates). Ports are named as tscircuit's selectors when `circuit` is in the config; without it, by connection name, which only this router reads back.
+The routes are in tscircuit's own saved-path shape (`<autoroutingphase pcbTracePaths>`: a port selector and its wire/via route, in board coordinates). Ports are named as tscircuit's selectors when `circuit` is in the config; without it, by the line's pin name (as guides name lines), which only this router reads back.
 
 Pass them back as the phase's `saved`, by bus name, and every bus whose key still matches is **replayed**: its routes as they were, with no planning, relaxing or tuning. A lanes file's `buses` can be passed as they are:
 
@@ -245,7 +245,7 @@ const lanes = guidedLanes({ bundles: guidesOf(file), saved: file.buses })
 
 1. **Read the problem.** Match the bundle to a bus by its ID (the JSX `name`), or to a pair by index. Then, before any bundle is routed, [check that each one fits its guide](#fit-check).
 2. **Clean the path.** Remove duplicate and collinear points (a vertex where the layer changes is kept). Every segment must run at a multiple of 45° (any direction with `geometry: "any-angle"`), and turns sharper than 90° are refused.
-3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
+3. **Check pad exits, then order the lanes.** Each pad is left along its long axis. Square or round pads use the normal of their pad row; where that row is turned off the 45° grid (a few pins of a two-row header), they leave by the 45° direction nearest it, since such a pad can be left any way. Lanes are sorted across the path; ties (a second row) are broken by distance along it, so nested stubs never cross. The two ends must agree.
 4. **Offset.** Lane *i* of *N* sits at dᵢ = (i − (N−1)/2)·p, and neighbouring offset segments join where their lines meet, so the perpendicular pitch is exactly *p*.
 5. **Cut corners.** Each 90° bend becomes two 45° turns (any turn θ over 45° becomes two of θ/2). The default centerline cut is c₀ = 0.83·d_max + L_min, so the innermost lane keeps a cut of at least L_min = max(1.5w, 0.2 mm). With `corners: "arc"` each corner is a set of concentric arcs instead ([Corners and angles](#corners-and-angles)).
 6. **Check segment lengths.** Every lane segment must be at least L_min, except the chords of an arc corner.
@@ -609,7 +609,7 @@ Traces you don't tag with the phase's `routingPhaseIndex` never reach it: tscirc
 | `layer` | the path's first vertex's `layer`, else the bus's `preferredLayer`, else its first allowed layer, else `"top"` | The bundle's (first) layer; one outside the bus's `pcbAllowedLayers` is refused. A path vertex's `layer` changes it there ([via rows](#changing-layer-via-rows)) |
 | `layers`, `split` | none, `"halves"` | Buses: run half the lanes on each of two layers along the one guide ([Splitting a bus](#splitting-a-bus-across-two-layers)) |
 | `maxUncoupled` | 5 mm | Buses: longest stub per end. Left unset, the guides planner retries at 14, 20 and 30 mm before falling back to search (`report.tree.maxUncoupledUsed` says which); set, it is never widened |
-| `order` | `"auto"` | Expected lane order (connection names); checked against the pads |
+| `order` | `"auto"` | Expected lane order (line names: pins such as `J5.pin3`, or connection names); checked against the pads |
 | `swaps` | `"auto"` | Buses: route a far end wired in another order by swapping lanes on the other layer; `{ place, layer }` or `"off"` ([Lane swaps](#lane-swaps)) |
 | `cornerLength` | 0.83·d_max + L_min | Centerline cut at each 90° bend (each turn over 45° with `geometry: "any-angle"`) |
 | `geometry` | `"45"` | `"any-angle"`: the path may run in any direction ([Corners and angles](#corners-and-angles)) |

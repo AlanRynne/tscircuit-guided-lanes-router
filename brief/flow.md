@@ -58,6 +58,8 @@ Each entry in `buses`:
 | `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
 | `routes` | Routed buses: its routes in tscircuit's saved-path shape `{ connection: port selector, route }` (D-007) |
 
+A guide names its lines (`parts[].lines`, `order`, `tapPoints`, tap `vias`) by a pin each connects, `J5.pin3` (`check` knows the part names; without the circuit, the pad's port id), never by tscircuit's trace ids, which change when traces or buses are added or removed (D-027). Routes without a tscircuit selector are anchored the same way.
+
 ### Issues (src/issues.ts)
 
 `{ id, severity, code, bus, at?, what, fixes[] }`. `id` is `BUS-n`. Severity is `error` (not routed), `warning` (routed with a compromise worth a look) or `info` (routed, nothing to do). A fix is either:

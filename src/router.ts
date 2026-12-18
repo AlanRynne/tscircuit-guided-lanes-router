@@ -207,6 +207,9 @@ export function padExitDirection(pad: Pad, group: Pad[], u: Pt, towards: Pt, b: 
     if (Math.abs(t) < 0.1) t = dot(m, tw) / Math.max(len(tw), EPS)
     if (Math.abs(t) < 0.1) ambiguous("the path leaves along the pad row, so no side of the row faces it")
     e = t > 0 ? m : mul(m, -1)
+    // These pads have no long axis (round, or square), so they can be left in any direction: a row turned off
+    // the 45° grid (a few pins of a 2-row header, say) leaves by the 45° direction nearest its normal.
+    if (!anyAngle && !isMultipleOf45(e, 1)) e = snap45(e)
   }
   if (!e) {
     const tw = sub(towards, pad.pos)
