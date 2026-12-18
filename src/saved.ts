@@ -3,6 +3,7 @@ import { dist, type Pt } from "./geometry"
 import { netMatcher, resolveBundle, DRC_VIA_LENGTH, type CopperSeg, type RoutedBundle } from "./bundle"
 import { clearanceViolations, type RouteContext } from "./router"
 import { copperLayers } from "./viarow"
+import { namesOf } from "./line-names"
 import type { BundleConfig, BundleInput, BundleReport, LaneReport, SimpleRouteJsonInput, SrjPoint, SrjTrace } from "./types"
 
 /**
@@ -25,7 +26,7 @@ import type { BundleConfig, BundleInput, BundleReport, LaneReport, SimpleRouteJs
 
 /** One saved route: tscircuit's saved-path shape (`<autoroutingphase pcbTracePaths>`), in board coordinates. */
 export interface SavedRoute {
-  /** The port the route starts at, as a tscircuit selector (`.U1 > .pin3`); else the connection's name. */
+  /** The port the route starts at, as a tscircuit selector (`.U1 > .pin3`); else the line's name (`U1.pin3`, src/line-names.ts). */
   connection: string
   route: SrjTrace["route"]
 }
@@ -83,7 +84,7 @@ export function boardHashes(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
   const rb = resolveBundle(srj, { ...cfg, parts: undefined }, index)
   const sameNet = netMatcher(srj)
   const names = rb.connections.map((c) => c.name)
-  const points = rb.connections.map((c) => ({ name: c.name, points: c.pointsToConnect.map((p) => ({ x: p.x, y: p.y, layer: p.layer })) }))
+  const points = rb.connections.map((c) => ({ name: namesOf(srj).label(c.name), points: c.pointsToConnect.map((p) => ({ x: p.x, y: p.y, layer: p.layer })) }))
   const pads = srj.obstacles
     .filter((o) => !o.isCopperPour && o.connectedTo.some((n) => names.some((c) => sameNet(n, c))))
     .map((o) => ({ x: o.center.x, y: o.center.y, w: o.width, h: o.height, r: o.ccwRotationDegrees ?? 0, layers: o.layers, shape: o.shape ?? "rect" }))
@@ -169,7 +170,7 @@ export function routesOf(srj: SimpleRouteJsonInput, traces: SrjTrace[], selector
     if (start) return { connection: start, route }
     const end = portAt(name, at(route.at(-1)!, true))
     if (end) return { connection: end, route: reverseRoute(route) }
-    return { connection: name, route }
+    return { connection: namesOf(srj).label(name), route }
   })
 }
 
@@ -180,10 +181,16 @@ function reverseRoute(route: SrjTrace["route"]): SrjTrace["route"] {
     .map((p) => (p.route_type === "via" ? { ...p, from_layer: p.to_layer, to_layer: p.from_layer } : p))
 }
 
-/** The connection a saved route belongs to: the one whose port its selector names, else the one it is named after. */
+/**
+ * The connection a saved route belongs to: the one whose port its selector names, else the one its line name
+ * (src/line-names.ts: a pin, or the connection's name) refers to.
+ */
 function connectionOf(srj: SimpleRouteJsonInput, names: string[], selector: string, selectors?: Map<string, string>): string | undefined {
   if (names.includes(selector)) return selector
-  return srj.connections.find((c) => names.includes(c.name) && c.pointsToConnect.some((p) => (p.port_selector ?? (p.pcb_port_id ? selectors?.get(p.pcb_port_id) : undefined)) === selector))?.name
+  const bySelector = srj.connections.find((c) => names.includes(c.name) && c.pointsToConnect.some((p) => (p.port_selector ?? (p.pcb_port_id ? selectors?.get(p.pcb_port_id) : undefined)) === selector))?.name
+  if (bySelector !== undefined) return bySelector
+  const named = namesOf(srj).resolve(selector, names)
+  return named !== undefined && names.includes(named) ? named : undefined
 }
 
 /**
