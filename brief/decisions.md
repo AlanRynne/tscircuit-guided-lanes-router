@@ -170,6 +170,11 @@ When a planned bus is split into sub-buses by the pad groups at its ends (`aroun
 Why: on srj13-20 J5_U2 (Alan, 18 Dec) the pad-group split made a one-line sub-bus that took a long detour of its own round the bottom; joined with its neighbour, the bus routes as 10 + 7 lines, 17/17, 0 DRC, the same 34 vias. A one-line sub-bus is a lone trace, which a bus is there to avoid (D-030).
 Code: src/around.ts (aroundPlans).
 
+### D-039 · 2026-12-18 · At design time a bus split into sub-buses takes its best-graded split · in force
+At design time (`check`, or `candidates: n`), every split plan of a bus the phase routed in parts is already routed for its options (D-035). The bus then takes the split whose worst part grades best, not the first that routed; the first split stays among the options with its grade, and the routes, the returned guide and saved routes are the best split's, with a negotiation note saying which split was swapped for which. A build (no `candidates`) routes splits as before (first that routes, D-011), so a build that replays the guide check hands back keeps today's speed and gives the same copper.
+Why: Alan (18 Dec) asked why srj13-20 J5_U2's pick wasn't its better split; it had never been compared, only the first split that routed was kept. Grading every split costs nothing more at design time (the splits are routed for the options anyway) and nothing at build time. Splits rank like a bus's parts in the lanes file: grade, then score, worst part. On J5_U2 with the 3-part split forced first (C 74, a part crowding other pads), check hands back the 10 + 7 split (C 79, 32 mm less copper); both guides replay in about 1.2 s with the grade check gave them (17/17, 34 vias, 0 DRC).
+Code: src/solver.ts (preferBestSplits, optionsOf).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

@@ -64,6 +64,9 @@ const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0"
  * (src/negotiate.ts): in a fixed order, shoving or ripping up where two meet. Off, it routes one bundle per
  * step in config order, like tscircuit's own solvers. Never returns a partial route.
  */
+/** Sort order of two grades, best first: the letter, then the score (as the lanes file ranks a bus's parts). */
+const better = (a: BundleQuality, b: BundleQuality) => a.grade.localeCompare(b.grade) || b.score - a.score
+
 export class GuidedLanesSolver extends BaseSolver {
   /** The routing data as routed: tscircuit's, with its fanout regions read (see withFanoutExits). */
   readonly srj: SimpleRouteJsonInput
@@ -350,6 +353,7 @@ export class GuidedLanesSolver extends BaseSolver {
     if (this.negotiate && this.next === 0 && this.active.length) return this.negotiateAll()
     if (this.next >= this.active.length) {
       try {
+        stage("options", () => this.preferBestSplits())
         this.matchParts()
         stage("checks", () => {
           this.checkLengthMatch()
@@ -699,7 +703,7 @@ export class GuidedLanesSolver extends BaseSolver {
         // The same split as the one picked (the same lines in each part) is the pick, however it was routed here.
         const split = (b: BundleInput | undefined) => JSON.stringify((b?.parts ?? []).map((p) => [...(p.lines ?? [])].sort()).sort())
         const picked = split(guides[gi])
-        const candidates = [...o.candidates.filter((c) => !c.guide.parts?.length || split(c.guide) !== picked), ...this.partRunnersUp(gi)].sort((a, b) => b.quality.score - a.quality.score)
+        const candidates = [...o.candidates.filter((c) => !c.guide.parts?.length || split(c.guide) !== picked), ...this.partRunnersUp(gi)].sort((a, b) => better(a.quality, b.quality))
         if (candidates.length || o.tried.length) out[bundleLabel(g.cfg, g.index)] = { ...o, candidates }
       }
     return Object.keys(out).length ? out : undefined
@@ -728,7 +732,7 @@ export class GuidedLanesSolver extends BaseSolver {
           const all = mine.map(({ r: x, i }, j) => (j === k ? { r: routed, cfg } : { r: x, cfg: this.active[i]! }))
           const qs = all.map(({ r: x }) => this.qualityOf(x, x.report)).filter((q): q is BundleQuality => !!q)
           if (!qs.length) continue
-          const quality = qs.reduce((a, q) => (q.score < a.score ? q : a))
+          const quality = qs.reduce((a, q) => (better(q, a) > 0 ? q : a))
           const guide = this.partsGuideOf(g.cfg, all.map(({ r: x, cfg: pc }) => ({ lines: pc.lines ?? x.report.lanes.map((l) => l.connection), used: x.used, cfg: pc })))
           out.push({ what: `sub-bus ${k + 1} of ${mine.length} on its runner-up ${c + 1}, the rest as routed`, guide, quality })
         } catch (e) {
@@ -740,6 +744,47 @@ export class GuidedLanesSolver extends BaseSolver {
   }
 
   private optionMemo = new Map<number, BusOptions>()
+  /** Design time: each split of a bus that routed while its options were tried, with its routes (preferBestSplits). */
+  private splitRoutes = new Map<number, { plan: AroundPlan; done: RoutedBundle[]; quality: BundleQuality; what: string; guide: BundleInput }[]>()
+
+  /**
+   * Design time (brief D-039): a bus the phase split into sub-buses takes the best-graded of its splits, not the
+   * first that routed. Every split was routed for the bus's options anyway, against the rest of the phase, so the
+   * pick's routes are swapped for the best one's, and the first split stays among the options (it was routed there too).
+   */
+  private preferBestSplits() {
+    if (!this.pipeline.candidates) return
+    for (const [gi, g] of this.groups.entries()) {
+      if (this.isFailed(gi) || g.at < 0 || g.given) continue
+      const plan = g.plans![g.at]!
+      if (plan.kind !== "split") continue
+      const idx = this.routed.map((_, i) => i).filter((i) => this.activeGroup[i] === gi)
+      if (!idx.length) continue
+      const qs = idx.map((i) => this.qualityOf(this.routed[i]!, this.routed[i]!.report)).filter((q): q is BundleQuality => !!q)
+      if (!qs.length) continue
+      const picked = qs.reduce((a, q) => (better(q, a) > 0 ? q : a))
+      const before = this.guides()[gi]!
+      const o = this.optionsOf(gi)
+      if (!o) continue
+      const split = (b: BundleInput | undefined) => JSON.stringify((b?.parts ?? []).map((p) => [...(p.lines ?? [])].sort()).sort())
+      const best = (this.splitRoutes.get(gi) ?? []).filter((x) => split(x.guide) !== split(before)).sort((a, b) => better(a.quality, b.quality))[0]
+      if (!best || better(best.quality, picked) >= 0) continue
+      // Swap the group's routes for the best split's.
+      const keep = this.routed.map((_, i) => this.activeGroup[i] !== gi)
+      const pick = <T>(xs: T[]) => xs.filter((_, i) => keep[i])
+      this.routed = [...pick(this.routed), ...best.done]
+      this.active = [...pick(this.active), ...best.plan.parts]
+      this.activeGroup = [...pick(this.activeGroup), ...best.plan.parts.map(() => gi)]
+      this.aroundOf = [...pick(this.aroundOf), ...aroundReport(best.plan, g.cfg, g.index)]
+      const note = `design time: the best-graded split (${best.quality.grade} ${Math.round(best.quality.score)}) instead of the first that routed (${picked.grade} ${Math.round(picked.score)})`
+      this.negotiation = [...pick(this.negotiation), ...best.plan.parts.map(() => ({ shoves: 0, ripUps: 0, tapShoves: 0, notes: [note] }))]
+      if (this.checkFit) this.fits = [...pick(this.fits), ...best.plan.parts.map((p) => ({ bundle: bundleLabel(p, g.index), misfits: [] }))]
+      g.plans!.push(best.plan)
+      g.at = g.plans!.length - 1
+      // The options: the new pick out (the first split is already among them).
+      o.candidates = o.candidates.filter((c) => c.guide !== best.guide)
+    }
+  }
 
   /**
    * Design time (brief D-035): the other ways to route a refused bus, each routed against the copper the phase kept
@@ -788,7 +833,7 @@ export class GuidedLanesSolver extends BaseSolver {
       return applyLaneWidths(r, resolveBundle(this.srj, cfg, g.index))
     }
     const refusal = (e: GuidedLanesError) => `${e.code}: ${e.message.replace(/^\S+ in bundle "[^"]*"( at [^:]*)?: /, "").replace(/\. Fix: .*$/s, "")}`
-    const worst = (qs: (BundleQuality | undefined)[]) => qs.reduce<BundleQuality | undefined>((a, q) => (!q ? a : !a || q.score < a.score ? q : a), undefined)
+    const worst = (qs: (BundleQuality | undefined)[]) => qs.reduce<BundleQuality | undefined>((a, q) => (!q ? a : !a || better(q, a) > 0 ? q : a), undefined)
     for (const t of tries) {
       // A way the bus can't even be set up for (its pads aren't on that layer, say) isn't an option worth listing.
       try {
@@ -826,7 +871,9 @@ export class GuidedLanesSolver extends BaseSolver {
                   const quality = worst(done.map((d) => this.qualityOf(d, d.report)))
                   if (!quality) break
                   const parts = done.map((d, k) => ({ lines: order[k]!.lines ?? d.report.lanes.map((l) => l.connection), used: d.used, cfg: order[k]! }))
-                  out.candidates.push({ what, guide: this.partsGuideOf(t.cfg, parts), quality })
+                  const guideOfSplit = this.partsGuideOf(t.cfg, parts)
+                  out.candidates.push({ what, guide: guideOfSplit, quality })
+                  this.splitRoutes.set(gi, [...(this.splitRoutes.get(gi) ?? []), { plan: { ...plan, parts: order }, done, quality, what, guide: guideOfSplit }])
                   break
                 }
                 if (failedAt === 0) break
@@ -849,7 +896,7 @@ export class GuidedLanesSolver extends BaseSolver {
         out.tried.push({ what: t.what, guide, refused: refusal(e) })
       }
     }
-    out.candidates.sort((a, b) => b.quality.score - a.quality.score)
+    out.candidates.sort((a, b) => better(a.quality, b.quality))
     return out
   }
 

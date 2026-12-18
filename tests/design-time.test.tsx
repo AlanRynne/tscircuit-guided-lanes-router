@@ -72,8 +72,9 @@ describe("design time: a refused bus's options, tried (D-035)", () => {
     expect(e.status).toBe("failed")
     expect(e.issues[0]!.severity).toBe("error")
     expect(e.candidates?.length).toBeGreaterThan(0)
-    const scores = e.candidates!.map((c) => c.quality.score)
-    expect([...scores].sort((a, b) => b - a)).toEqual(scores)
+    // Best first: grade, then score.
+    const ranks = e.candidates!.map((c) => `${c.quality.grade}${String(999 - c.quality.score).padStart(3, "0")}`)
+    expect([...ranks].sort()).toEqual(ranks)
     // Two layers, half the lanes on each, along the drawn guide: through the gap.
     const two = e.candidates!.find((c) => c.guide.layers)
     expect(two?.what).toMatch(/two layers/)
@@ -94,5 +95,34 @@ describe("design time: a refused bus's options, tried (D-035)", () => {
     expect(file.buses.DATA!.status).toBe("failed")
     expect(file.buses.DATA!.candidates).toBeUndefined()
     expect(file.buses.DATA!.tried).toBeUndefined()
+  })
+})
+
+describe("design time: a bus split into sub-buses takes its best-graded split (D-039)", () => {
+  // Six lines straight across, a block in their middle: planned, the bus routes as sub-buses either side.
+  const pad = (name: string, y: number) => ({ name, pointsToConnect: [{ x: -10, y, layer: "top" }, { x: 10, y, layer: "top" }] })
+  const srj: any = {
+    layerCount: 2,
+    minTraceWidth: 0.15,
+    obstacles: [{ type: "rect", layers: ["top", "bottom"], center: { x: 0, y: 0 }, width: 2, height: 0.8, connectedTo: [] }],
+    bounds: { minX: -20, maxX: 20, minY: -20, maxY: 20 },
+    connections: Array.from({ length: 6 }, (_, i) => pad(`c${i}`, i - 2.5)),
+    buses: [{ busId: "B", connectionNames: Array.from({ length: 6 }, (_, i) => `c${i}`), traceWidth: 0.2 }],
+  }
+  const bundles: BundleInput[] = [{ bus: "B", path: "auto", around: "split" }]
+  const worst = (r: any) => Math.min(...r.bundles.map((b: any) => b.quality.score))
+
+  test("no other split that routed grades better than the pick, and a build routes the same parts", () => {
+    const design = solveGuidedLanes(srj, { bundles, candidates: 2 }).report
+    expect(design.bundles.every((b) => b.around?.kind === "split")).toBe(true)
+    const splits = (design.options?.B?.candidates ?? []).filter((c) => /^sub-buses/.test(c.what ?? ""))
+    expect(splits.length).toBeGreaterThan(0)
+    const rank = (q: { grade: string; score: number }) => `${q.grade}${String(999 - q.score).padStart(3, "0")}`
+    const pick = design.bundles.map((b) => rank(b.quality!)).sort().at(-1)!
+    for (const c of splits) expect(rank(c.quality) >= pick).toBe(true)
+    // The guide check hands back replays at build time, no candidates asked.
+    const build = solveGuidedLanes(srj, { bundles: [design.guides![0]!] }).report
+    expect(build.bundles.map((b) => b.lanes.map((l) => l.connection).sort())).toEqual(design.bundles.map((b) => b.lanes.map((l) => l.connection).sort()))
+    expect(worst(build)).toBe(worst(design))
   })
 })
