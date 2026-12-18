@@ -3,8 +3,8 @@ import { withTiming } from "./perf"
 import type { BundleConfig, GuidedLanesConfig, GuidedLanesReport, SimpleRouteJsonInput, SrjTrace } from "./types"
 import { bundleFromInput, bundleLabel } from "./bundle"
 import { circuitJsonOf, nameTraces } from "./names"
-import { CAPTURE, REPORT, type CaptureHook, type ReportHook } from "./capture"
-import { guideOf } from "./guide"
+import { CAPTURE, REPORT, designCircuit, type CaptureHook, type ReportHook } from "./capture"
+import { portNamesOf } from "./line-names"
 import { portSelectors } from "./saved"
 import { errorIssue, issueTag, type LaneIssue } from "./issues"
 import { GuidedLanesError } from "./errors"
@@ -114,7 +114,10 @@ export function solveGuidedLanes(
   // Read before routing, so a bad or conflicting stackup fails before any work.
   const stackup = resolveStackup(srj, config)
   // Impedance targets solve their widths from the stackup (src/impedance.ts).
-  const declared = applyDeclarations(srj, config, declarations).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
+  // Lines are named by part and pin where the circuit is at hand (src/line-names.ts).
+  const named = config.circuit ?? designCircuit()
+  const ports = named ? portNamesOf(circuitJsonOf(named)) : undefined
+  const declared = applyDeclarations(srj, config, declarations, ports).map((b) => (stackup ? { ...b, resolvedStackup: stackup } : b))
   // Two-row parts (farRow): each such bus routes as a near and a far bus, the far row's lanes ending on escape vias.
   const farRows = expandFarRows(srj, declared)
   const routedSrj = farRows.srj
@@ -122,7 +125,7 @@ export function solveGuidedLanes(
   const { result: solver, timing } = withTiming(config.timing, () => {
     // Saved routes name their ports as tscircuit does when the circuit is at hand (src/saved.ts).
     const selectors = config.circuit ? portSelectors(circuitJsonOf(config.circuit)) : undefined
-    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup, selectors) })
+    const s = new GuidedLanesSolver({ srj: routedSrj, bundles, ...phaseOptions(config, stackup, selectors), ...(ports ? { ports } : {}) })
     s.solve()
     return s
   })
@@ -138,7 +141,7 @@ export function solveGuidedLanes(
   // planned path in place of path: "auto".
   if (farRows.expanded.length && report.guides) {
     const per = report.guides
-    const guides = declared.map((b, i) => (b.farRow ? guideOf(farRows.planned?.has(i) ? { ...b, autoPath: false, path: farRows.planned.get(i)! } : b) : per[farRows.origin.indexOf(i)]!))
+    const guides = declared.map((b, i) => (b.farRow ? solver.guideOf(farRows.planned?.has(i) ? { ...b, autoPath: false, path: farRows.planned.get(i)! } : b) : per[farRows.origin.indexOf(i)]!))
     report.guides = guides
     const origin = solver.activeOrigin().map((k) => farRows.origin[k]!)
     report.bundles.forEach((b, i) => (b.guide = guides[origin[i]!]))
@@ -185,16 +188,16 @@ function reportHook(report: GuidedLanesReport, config: GuidedLanesConfig) {
 function failureReport(solver: GuidedLanesSolver, declared: BundleConfig[], err: Error): GuidedLanesReport {
   let issues: LaneIssue[] = []
   try {
-    issues = solver.issues(declared.map((b) => guideOf(b)))
+    issues = solver.issues(declared.map((b) => solver.guideOf(b)))
   } catch {
     // An error before any bundle was set up: only the error itself.
   }
   const tag = err.message.match(/\[guided-lanes:v1 (\S+) ([A-Z_]+)\]$/)
   if (tag && !issues.some((i) => i.id === tag[1])) {
     const bus = err instanceof GuidedLanesError ? err.bundle : "(phase)"
-    issues.push({ ...errorIssue(err, bus, declared.map((b) => guideOf(b))[declared.findIndex((b, i) => bundleLabel(b, i) === bus)]), id: tag[1]! })
+    issues.push({ ...errorIssue(err, bus, declared.map((b) => solver.guideOf(b))[declared.findIndex((b, i) => bundleLabel(b, i) === bus)]), id: tag[1]! })
   }
-  return { bundles: [], guides: declared.map((b) => guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))] }
+  return { bundles: [], guides: declared.map((b) => solver.guideOf(b)), issues, failed: [...new Set(issues.filter((i) => i.severity === "error" && i.bus !== "(phase)").map((i) => i.bus))] }
 }
 
 /**

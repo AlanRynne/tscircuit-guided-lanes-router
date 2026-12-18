@@ -1,6 +1,7 @@
 import { circuitJsonOf } from "./names"
 import type { BundleConfig, GuidedLanesConfig, SimpleRouteJsonInput } from "./types"
 import { bundleFromInput } from "./bundle"
+import { lineNames, resolveLines, type LineNames } from "./line-names"
 import type { Declarations } from "./wrapper"
 
 /**
@@ -8,7 +9,7 @@ import type { Declarations } from "./wrapper"
  * named pair with its index in the phase when the circuit says which one it is (the routing data carries
  * no pair names).
  */
-export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations): BundleConfig[] {
+export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanesConfig, declarations?: Declarations, ports?: Map<string, string>): BundleConfig[] {
   const buses = srj.buses ?? []
   const pairs = srj.differentialPairs ?? []
   let pairIndexByName: Map<string, number> | undefined
@@ -17,13 +18,15 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
     pairIndexByName ??= pairIndices(srj, circuitJsonOf(config.circuit))
     return pairIndexByName.get(name)
   }
-  let traceNames: Map<string, string> | undefined
-  return withGuardNets(config, config.bundles.map(bundleFromInput).map((b) => {
+  let names: LineNames | undefined
+  // Lines may be named by pin, selector, connection, trace id or (with the circuit) <trace name>: src/line-names.ts.
+  const lines = () => (names ??= lineNames(srj, { ports, traceNames: config.circuit ? traceConnections(srj, circuitJsonOf(config.circuit)) : undefined }))
+  return withGuardNets(config, config.bundles.map(bundleFromInput).map((input) => {
+    const b = input.parts || Array.isArray(input.order) || input.tapPoints || (input.vias && typeof input.vias === "object" && !Array.isArray(input.vias)) ? resolveLines(srj, input, lines()) : input
     if (b.trace !== undefined) {
-      // A <trace name> is only in the circuit; the routing data names the connection by its trace id.
-      if (b.traceConnection !== undefined || !config.circuit || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b
-      traceNames ??= traceConnections(srj, circuitJsonOf(config.circuit))
-      const conn = traceNames.get(b.trace)
+      // A <trace name> is only in the circuit, a pin name only in the pads; the routing data names the connection by its trace id.
+      if (b.traceConnection !== undefined || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b
+      const conn = typeof b.trace === "string" ? lines().resolve(b.trace) : undefined
       return conn !== undefined ? { ...b, traceConnection: conn } : b
     }
     const isPair = b.pair !== undefined || (b.bus === undefined && buses.length === 0)
