@@ -26,7 +26,9 @@ const JOBS = Number(opt("--jobs") ?? 3)
 // The fix loop: up to this many runs after the first (D-019 took 6 on srj12-007 by hand).
 const ROUNDS = Number(opt("--rounds") ?? 8)
 const HANDOFF_S = Number(opt("--handoff-timeout") ?? 18000)
-const ids = args.filter((a, i) => !a.startsWith("--") && !["--jobs", "--out", "--handoff-timeout", "--rounds"].includes(args[i - 1] ?? ""))
+// One fix-loop run of the phase; a board with many split buses needs more than the default 900 s.
+const ROUND_S = Number(opt("--round-timeout") ?? 900)
+const ids = args.filter((a, i) => !a.startsWith("--") && !["--jobs", "--out", "--handoff-timeout", "--rounds", "--round-timeout"].includes(args[i - 1] ?? ""))
 const cases = CASES.filter((c) => !ids.length || ids.includes(c.id))
 const WORKER = join(import.meta.dir, "worker.tsx")
 const ROOT = join(import.meta.dir, "../..")
@@ -90,7 +92,7 @@ async function fixLoop(c: BoardCase, first: any, dir: string, max = ROUNDS): Pro
       return fix ? fix.guide : e.guide
     })
     if (!changed) break
-    cur = await render(c, "guided", join(dir, `fix${r}`), bundles)
+    cur = await render(c, "guided", join(dir, `fix${r}`), bundles, ROUND_S)
     rounds.push(cur)
   }
   return rounds

@@ -56,6 +56,22 @@ export const CASES: BoardCase[] = [
     source: { kind: "srj13", id: "example-20", buses: [pair("J8", "U1"), pair("J9", "U2"), pair("J5", "U2"), pair("J7", "U1"), pair("J4", "U2")] },
     handoff: true,
   },
+  // srj13-20 with every part-to-part group of 3+ lines as a bus (Alan, 18 Dec: "is there more nets we could route?").
+  {
+    id: "srj13-20-more",
+    group: "B",
+    title: "srj13 example-20, every bus we can route (not the QFN-20 groups)",
+    source: {
+      kind: "srj13",
+      id: "example-20",
+      buses: [
+        pair("J8", "U1"), pair("J9", "U2"), pair("J5", "U2"), pair("J7", "U1"), pair("J4", "U2"),
+        pair("J1", "U1"), pair("U_AUX13", "U1"), pair("U_AUX8", "U3"), pair("J2", "U1"), pair("J2", "U2"),
+        pair("J6", "U2"), pair("J6", "U3"), pair("J10", "U3"), pair("J13", "U3"),
+        // Left out: the QFN-20 groups (U_AUX9, U_AUX11, U_AUX14) have pins on all four sides, a fanout job first.
+      ],
+    },
+  },
   {
     id: "srj13-24",
     group: "B",

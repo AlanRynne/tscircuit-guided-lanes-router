@@ -41,9 +41,11 @@ if (!bc) throw new Error(`no case ${caseId}`)
 const guidesAll = JSON.parse(readFileSync(join(import.meta.dir, "guides.json"), "utf8")) as Record<string, BundleInput[]>
 const fixture = bc.source.kind === "fixture" ? allFixtures.find((f) => f.id === (bc.source as any).id) : undefined
 const extra = bc.source.kind === "fixture" ? (bc.source.extraBuses ?? []) : []
+// Buses without written guides (fixture extras, srj13 cases not in guides.json) start from path "auto".
+const autoBuses: { name: string }[] = bc.source.kind === "srj13" ? bc.source.buses : extra
 const bundles: BundleInput[] = bundlesFile
   ? JSON.parse(readFileSync(bundlesFile, "utf8"))
-  : (guidesAll[bc.id] ?? [...(fixture?.bundles ?? []), ...extra.map((b) => ({ bus: b.name, path: "auto" as const, maxUncoupled: "15mm" }))])
+  : (guidesAll[bc.id] ?? [...(fixture?.bundles ?? []), ...autoBuses.map((b) => ({ bus: b.name, path: "auto" as const, maxUncoupled: "15mm" }))])
 
 let report: GuidedLanesReport | undefined
 // Every phase report, also from a phase that failed as a whole (onReport isn't called then): the lanes file.
@@ -71,7 +73,12 @@ if (bc.source.kind !== "fixture") (c as any).setPlatform?.({ placementDrcChecksD
 const ours = variant === "guided" || variant === "whole-guided"
 let guided: GuidedLanesAlgorithm | undefined
 if (ours) // GL_OPTIONS: extra guidedLanes options as JSON, e.g. {"unguided":"pass"} to time one bus alone on a board.
-  guided = guidedLanes({ ...(fixture?.options ?? {}), ...JSON.parse(process.env.GL_OPTIONS ?? "{}"), bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
+  guided = guidedLanes({
+    ...(fixture?.options ?? {}),
+    ...JSON.parse(process.env.GL_OPTIONS ?? "{}"),
+    // GL_SAVED=<file>: saved routes by bus (a lanes file's `buses`), so locked buses replay their copper.
+    ...(process.env.GL_SAVED ? { saved: JSON.parse(readFileSync(process.env.GL_SAVED, "utf8")) } : {}),
+    bundles, onReport: (r) => (report = r), ...(fixture?.withCircuit ? { circuit: c } : {}) })
 const phase: ReactElement | undefined =
   variant === "whole-default" ? undefined : ours ? <autoroutingphase name="lanes" phaseIndex={1} algorithmFn={timed(guided!)} /> : <autoroutingphase name="lanes" phaseIndex={1} />
 const routeRest = variant.startsWith("whole")
