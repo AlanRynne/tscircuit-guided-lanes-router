@@ -58,7 +58,8 @@ export function summary(file: LanesFile): string[] {
   for (const [name, e] of Object.entries(file.buses)) {
     const grade = (q: { grade: string; score: number }) => `${q.grade} ${Math.round(q.score)}`
     lines.push(`${name}: ${e.status}${e.quality ? ` (${grade(e.quality)})` : ""}`)
-    for (const [k, c] of (e.candidates ?? []).entries()) lines.push(`  candidate ${k + 1}: ${grade(c.quality)}${c.quality.score > (e.quality?.score ?? Infinity) ? " (grades higher than the guide)" : ""}`)
+    for (const [k, c] of (e.candidates ?? []).entries()) lines.push(`  candidate ${k + 1}: ${grade(c.quality)}${c.what ? `, ${c.what}` : ""}${c.quality.score > (e.quality?.score ?? Infinity) ? " (grades higher than the guide)" : ""}`)
+    for (const t of e.tried ?? []) lines.push(`  tried ${t.what}: ${t.refused}`)
     for (const i of e.issues) lines.push(`  ${i.severity} ${i.id} ${i.code}${i.repeated ? ` (same as the last ${i.repeated} run${i.repeated > 1 ? "s" : ""})` : ""}: ${i.what}${i.fixes.length ? ` (${i.fixes.map((f) => f.kind).join(", ")} fix${i.fixes.length > 1 ? "es" : ""})` : ""}`)
   }
   return lines
