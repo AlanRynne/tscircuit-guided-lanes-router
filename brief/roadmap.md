@@ -9,7 +9,7 @@ The way forward Alan accepted on 2026-12-17 ([plan doc](https://claude.ai/artifa
 | 3 | **`around`**: sub-buses opt-in, forked matched buses stay matched (D-011) | Built, stacked on step 1 |
 | 4 | **Fanout in the `<breakout>` seam**: probe dogbone plus lanes on the BGA bench; PR 69 parked (D-010) | Not urgent |
 | 5 | **Swaps**: on matched buses and pairs, `LANE_ORDER_MISMATCH` with the suggested wiring before vias; return vias owed | Later |
-| 6 | **Planner rethink** ([plan](https://claude.ai/artifact/PCSsuZCmKM9WD2FuiyBkRt), Alan "lets do A to F", 17 Dec): A faster refusals; B guide quality graded (D-021); C escape candidates replace exit rules and the retry ladder; D stage 1's limits inside the search; E one field and cost for direct and tree buses (contiguous-lane splits later); F planners at design time (D-012) | A in PR 89, B building |
+| 6 | **Planner rethink** ([plan](https://claude.ai/artifact/PCSsuZCmKM9WD2FuiyBkRt), Alan "lets do A to F", 17 Dec): A faster refusals; B guide quality graded (D-021); C escape candidates replace exit rules and the retry ladder; D stage 1's limits inside the search; E one field and cost for direct and tree buses (contiguous-lane splits later); F planners at design time (D-012) | A (PR 89), B (PR 90), C (PR 92, D-022) merged; D next |
 
 Open: the two-ended tree's scope (D-013 recommends row-shaped ends only).
 

@@ -113,7 +113,7 @@ export class GuidedLanesSolver extends BaseSolver {
     this.checkFit = params.checkFit ?? true
     this.unguidedMode = params.unguided ?? "error"
     this.relax = params.relax
-    this.pipeline = params.pipeline ?? {}
+    this.pipeline = params.quality ? { ...params.pipeline, quality: params.quality } : (params.pipeline ?? {})
     this.stackup = params.stackup
     this.maxParallel = params.maxParallel
     this.negotiate = params.negotiate ?? true
