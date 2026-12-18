@@ -294,6 +294,65 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
 }
 
 /**
+ * The buses in a failed bus's way (brief D-031), worked out once the phase is done (not on every try negotiation
+ * makes): `routed` is the copper of every bus the phase kept, saved replays included.
+ */
+export function blameFor(srj: RouteContext["srj"], routed: RouteContext["routed"], cfg: BundleConfig, index: number, err: GuidedLanesError, quality?: PipelineOptions["quality"]): string[] {
+  let rb: ResolvedBundle
+  try {
+    rb = resolveBundle(srj, cfg, index)
+  } catch {
+    return []
+  }
+  const ctx = { srj, routed }
+  if (!cfg.autoPath) return blockersOf(ctx, rb, err)
+  const variants = endVariants(srj, rb)
+  return blockersOf(ctx, rb, err, (copper) => {
+    try {
+      planDirectPath(srj, rb, { copper, variants, quality })
+      return true
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      return false
+    }
+  })
+}
+
+/** Most other buses the planner is tried without, one at a time, to find which one is in the way. */
+const MAX_BLAME = 3
+/** The bus a bundle label names: a part `BUS/2` is its bus's. */
+export const busOfLabel = (label: string) => label.replace(/\/\d+$/, "")
+
+/** The buses whose copper a stage 1 refusal names (`passes … from a trace of C (BUS); needs …`). */
+export function namedBlockers(err: GuidedLanesError): string[] {
+  return [...new Set([err, ...(err.also ?? [])].flatMap((e) => [...e.message.matchAll(/ of \S+ \(([^)]+)\); needs/g)].map((m) => busOfLabel(m[1]!))))]
+}
+
+/**
+ * Which other buses' copper (routed earlier in the phase, or replayed from saved routes) is in a refused bus's way
+ * (brief D-031). Stage 1 names the bus whose copper it ran into; a planner refusal (no room to leave an end, no
+ * corridor) is planned again without each nearby bus's copper, nearest first: a bus whose copper alone was in the
+ * way is named; if none alone, the nearby buses together, when the planner finds room without all of them.
+ * `plans(copper)`: whether the planner finds a guide against that copper.
+ */
+export function blockersOf(ctx: Pick<RouteContext, "srj" | "routed">, rb: ResolvedBundle, err: GuidedLanesError, plans?: (copper: RouteContext["routed"]) => boolean): string[] {
+  const own = busOfLabel(rb.label)
+  const others = [...new Set(ctx.routed.map((c) => busOfLabel(c.bundle)))].filter((b) => b !== own)
+  if (!others.length) return []
+  const named = namedBlockers(err).filter((b) => b !== own && others.includes(b))
+  if (named.length) return named
+  if (!plans || err.code !== "BUNDLE_DOES_NOT_FIT" || !/path: "auto"/.test(err.message)) return []
+  // Nearest first: by how close each bus's copper comes to either end's pads.
+  const ends = rb.connections.flatMap((c) => [c.pointsToConnect[0]!, c.pointsToConnect.at(-1)!])
+  const near = (b: string) => Math.min(...ctx.routed.filter((c) => busOfLabel(c.bundle) === b).flatMap((c) => ends.map((p) => pointSegDist(p, c.a, c.b))))
+  const tried = others.map((b) => ({ b, d: near(b) })).sort((x, y) => x.d - y.d).slice(0, MAX_BLAME).map((x) => x.b)
+  const without = (bs: string[]) => ctx.routed.filter((c) => !bs.includes(busOfLabel(c.bundle)))
+  const alone = tried.filter((b) => plans(without([b])))
+  if (alone.length) return alone
+  return tried.length > 1 && plans(without(tried)) ? tried : []
+}
+
+/**
  * Which end a stage 1 refusal is about: the one it names, else the one whose pad it names, else the one nearer the
  * point it gives (`near (x, y)`), else -1 (both).
  */

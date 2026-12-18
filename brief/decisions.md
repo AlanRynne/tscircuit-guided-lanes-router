@@ -123,6 +123,12 @@ Code: src/router.ts (padExitDirection), examples/tilted-row.tsx, tests/tilted-ro
 Why: on srj13 example-20 (bus-by-bus run, 18 Dec) J6_U3's 3 lines were split into 3 one-line parts, each planning its own way: 15% of the copper ran together, it took 13 minutes, and it still counted as routed. Lone lines each taking their own way are the autorouter's job (D-001).
 Code: src/around.ts (aroundPlans, aroundReport), src/issues.ts (fixesFor), src/solver.ts (linesOf).
 
+### D-031 · 2026-12-18 · A boxed-in bus names who is in its way, and can route first · in force
+When a bus is refused and another bus's copper is in its way, the refusal says whose (`in its way: J1_U1's copper (saved)`): stage 1 names the copper it ran into; a `path: "auto"` refusal (no room to leave an end, no corridor) is planned again without each nearby bus (the 3 nearest), and a bus without which the planner finds room is named. Worked out once the phase is done, not on every negotiation try. Its first fix is mechanical: blocked by saved routes, "route together, and first" (`together: [names]`: leave their saved routes out of the next run, and `before: [names]` on this bus); blocked by a bus routed earlier in the same run, "route first" (`before`). `before` on a bus moves it ahead of the buses it names in the phase's order, and they can't rip it up: they plan round it. Saved routes now replay before anything else is routed, in negotiation and in its fallback order: their copper can't move, so what plans must plan round it (before, a wide bus could route over a small bus's saved copper and then the replay failed).
+Taking `together`: drop the named buses from `saved`; a named bus that was planned should go back to its entry as written (`path: "auto"`), so it can plan round this one.
+Why: on srj13 example-20, routed bus by bus widest first, J2_U1, J7_U1 and U_AUX13_U1 were boxed in by wider buses locked before them, and the refusal only offered a split. With J2_U1 routed before J1_U1 in one run (J1_U1 unsaved, `path: "auto"`), both route: J2_U1 4/4, J1_U1 15/15 with 44 vias instead of 46.
+Code: src/pipeline.ts (blameFor, blockersOf), src/solver.ts (blockersOf, fallback order), src/negotiate.ts (canonicalOrder, beforeHints, rip-up), src/issues.ts (fixesFor, MechanicalFix.together), src/types.ts (`before`).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

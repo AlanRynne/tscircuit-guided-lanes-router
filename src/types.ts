@@ -206,6 +206,13 @@ export interface BundleConfig {
    */
   around?: boolean | "split"
   /**
+   * Route this bus before these buses (their names) when they are in the same phase: by default the costliest bus
+   * routes first and the rest plan round it, which can box in a small bus whose pins sit inside a wide bus's way.
+   * The fix loop offers it, with `together`, when another bus's copper is in this bus's way (brief D-031). Saved
+   * routes still replay first: they can't move.
+   */
+  before?: string[]
+  /**
    * A bus routed as parts (a fork or split round an obstacle, src/around.ts), as `report.guides` gives it back:
    * each part carries its connections (in lane order) and its own guide, and is routed as its own bundle with no
    * `around` of its own. The bus stays one entry, so it stays one match group. Not with `path: "auto"`, a tree or

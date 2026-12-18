@@ -25,6 +25,11 @@ export interface MechanicalFix {
   why: string
   /** The bus's whole guide with the fix in: replace the bus's entry in `bundles` with it. */
   guide: BundleInput
+  /**
+   * Buses to route again together with this one (D-031): leave their saved routes out of the next run (their guides
+   * stay), so the phase routes them side by side and can make room for both.
+   */
+  together?: string[]
 }
 
 export interface DesignOption {
@@ -136,12 +141,32 @@ export function shiftStraight(path: GuidedPt[], k: number, s: number): GuidedPt[
 export interface FixContext {
   /** How many lines the bus has: a split of 2 lines leaves no sub-bus of 2 or more, so it isn't offered (D-030). */
   lines?: number
+  /** Other buses whose copper is in this bus's way, and whether each was replayed from saved routes (D-031). */
+  blockedBy?: { bus: string; saved: boolean }[]
 }
 
 /** The fixes for an error, given the bus's guide as configured. */
 export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixContext = {}): IssueFix[] {
   const fixes: IssueFix[] = []
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
+  // again in one run, where they negotiate for the room. First, before any change to this bus's own guide.
+  const saved = (ctx.blockedBy ?? []).filter((b) => b.saved).map((b) => b.bus)
+  if (saved.length)
+    fixes.push({
+      kind: "mechanical",
+      why: `route it together with ${saved.join(" and ")}, and first: their saved copper is in this bus's way; leave their saved routes out of the next run, so this bus routes before them and they plan round it (they may move)`,
+      guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...saved])] },
+      together: saved,
+    })
+  // Boxed in by a bus routed earlier in the same run: route this one first, and the other plans round it.
+  const inRun = (ctx.blockedBy ?? []).filter((b) => !b.saved && !(guide.before ?? []).includes(b.bus)).map((b) => b.bus)
+  if (inRun.length)
+    fixes.push({
+      kind: "mechanical",
+      why: `route it before ${inRun.join(" and ")}: their copper, routed first, is in this bus's way; routed after it, they plan round it (they may move)`,
+      guide: { ...guide, before: [...new Set([...(guide.before ?? []), ...inRun])] },
+    })
   // A local fix the router worked out (brief D-019), on the drawn path that failed: the bus's, or its part's.
   const local = localFix(err, guide)
   if (local) fixes.push(local)
@@ -292,7 +317,8 @@ export function errorIssue(err: Error, bus: string, guide?: BundleInput, ctx: Fi
   // A part of a bus (a bus in parts, or the router's own sub-buses) is named in `at`, so the fix goes to the right part.
   const part = err.bundle.startsWith(`${bus}/`) ? err.bundle.slice(bus.length + 1) : undefined
   const at = [part !== undefined && `part ${part}`, err.at].filter(Boolean).join(", ")
-  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err), fixes: guide ? fixesFor(err, guide, ctx) : [] }
+  const by = ctx.blockedBy?.length ? `; in its way: ${ctx.blockedBy.map((b) => `${b.bus}'s copper${b.saved ? " (saved)" : ""}`).join(", ")}` : ""
+  return { severity: "error", code: err.code, bus, ...(at ? { at } : {}), what: detailOf(err) + by, fixes: guide ? fixesFor(err, guide, ctx) : [] }
 }
 
 /** A split's share of lines kept together, in words (D-030). */

@@ -21,7 +21,7 @@ board.tsx ──guided-lanes check──▶ board.lanes.json ──agent edits g
 ```
 
 1. Run `guided-lanes check board.tsx` (src/cli.ts). It renders the board and writes `board.lanes.json`.
-2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user.
+2. For each bus with an `error` issue, swap in its first `mechanical` fix (a whole replacement guide); put each `design` fix's question to the user. A fix with `together` also names buses to route again in the same run: drop them from `saved` (a planned one goes back to `path: "auto"`), D-031.
 3. Run `check` again. Repeat until no errors (tests/lanes-file.test.tsx runs this loop). Stop after 5 runs on a bus that bring no routed bus and no new error code, and put its last design question to the user.
 4. Pass the guides back as the phase's `bundles` (`guidesOf(file)`) and the file's `buses` as `saved`: clean buses replay unchanged from then on.
 
@@ -64,7 +64,7 @@ A guide names its lines (`parts[].lines`, `order`, `tapPoints`, tap `vias`) by a
 
 `{ id, severity, code, bus, at?, what, fixes[] }`. `id` is `BUS-n`. Severity is `error` (not routed), `warning` (routed with a compromise worth a look) or `info` (routed, nothing to do). A fix is either:
 
-- **mechanical**: `{ kind, why, guide }`, the bus's whole replacement guide; swap it in and route again. Nothing is marked "verified": the next run checks it (D-004).
+- **mechanical**: `{ kind, why, guide, together? }`, the bus's whole replacement guide; swap it in and route again. `together`: other buses to route again with it, leaving their saved routes out (D-031). Nothing is marked "verified": the next run checks it (D-004).
 - **design**: `{ kind, question, options[] }`, for the user; some options carry a guide or a snippet.
 
 Only an error's message reaches circuit JSON, so each ends with `[guided-lanes:v1 BUS-n CODE]` (D-006).

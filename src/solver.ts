@@ -13,8 +13,8 @@ import { routedLengths } from "./measure"
 import { measureQuality } from "./quality"
 import { withFanoutExits } from "./fanout"
 import { designCandidates } from "./capture"
-import { negotiate } from "./negotiate"
-import { relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
+import { beforeHints, negotiate } from "./negotiate"
+import { blameFor, relaxOptions, routeBundleRelaxed, type PipelineOptions } from "./pipeline"
 import { crosstalkCheck, referencePlaneCheck } from "./guard"
 import { applyLaneWidths, bundleLabel, resolveBundle, type CopperSeg, type RoutedBundle } from "./bundle"
 import type { BundleConfig, BundleInput, BundleQuality, BundleReport, CrosstalkConfig, QualityOptions, CrosstalkReport, GuidedLanesConfig, GuidedLanesReport, MatchGroupReport, NegotiationReport, RelaxConfig, SimpleRouteJsonInput, SrjTrace } from "./types"
@@ -429,7 +429,14 @@ export class GuidedLanesSolver extends BaseSolver {
       if (this.active.length === 1) return negErr instanceof Error ? negErr : new Error(String(negErr))
       const routed: RoutedBundle[] = []
       try {
-        for (const [i, cfg] of this.active.entries()) routed.push(this.routeOne(cfg, indexOf(i), routed.flatMap((r) => r.copper)))
+        // Saved routes replay first: their copper can't move, so what plans must plan round it (brief D-031).
+        const order = beforeHints(this.active, [...this.active.keys()].sort((a, b) => (this.active[a]!.replay !== undefined ? 0 : 1) - (this.active[b]!.replay !== undefined ? 0 : 1) || a - b))
+        const byIndex = new Map<number, RoutedBundle>()
+        for (const i of order) {
+          const r = this.routeOne(this.active[i]!, indexOf(i), [...byIndex.values()].flatMap((x) => x.copper))
+          byIndex.set(i, r)
+        }
+        for (const i of this.active.keys()) routed.push(byIndex.get(i)!)
       } catch (err) {
         return err instanceof Error ? err : new Error(String(err))
       }
@@ -560,7 +567,7 @@ export class GuidedLanesSolver extends BaseSolver {
       const bus = bundleLabel(g.cfg, g.index)
       const failed = this.failures.find((f) => f.group === gi)
       if (failed) {
-        list.add(errorIssue(failed.error, bus, this.guideOf(g.cfg), { lines: this.linesOf(g.cfg, g.index) }))
+        list.add(errorIssue(failed.error, bus, this.guideOf(g.cfg), { lines: this.linesOf(g.cfg, g.index), blockedBy: this.blockersOf(gi, failed.error) }))
         if (g.cfg.savedMiss) list.add({ severity: "info", code: g.cfg.savedMiss.code, bus, what: `${WARNING_CODES[g.cfg.savedMiss.code]}: ${g.cfg.savedMiss.why}`, fixes: [] })
         continue
       }
@@ -631,6 +638,27 @@ export class GuidedLanesSolver extends BaseSolver {
       const written = guideHash(this.guideOf(g.cfg))
       out[bus] = { key, ...(written !== key.split(".")[0] ? { written } : {}), routes: routesOf(this.srj, mine.flatMap((r) => r.traces), this.pipeline.selectors) }
     }
+    return out
+  }
+
+  private blame = new Map<number, { bus: string; saved: boolean }[]>()
+
+  /**
+   * The other buses in a failed bus's way (brief D-031), and whether each was replayed from saved routes: worked
+   * out once, against the copper the phase kept.
+   */
+  private blockersOf(gi: number, err: Error): { bus: string; saved: boolean }[] {
+    if (!(err instanceof GuidedLanesError)) return []
+    let out = this.blame.get(gi)
+    if (out) return out
+    const g = this.groups[gi]!
+    const copper = this.routed.flatMap((r) => r.copper)
+    const names = stage("blame", () => blameFor(this.srj, copper, g.cfg, g.index, err, this.params.quality))
+    out = names.map((bus) => {
+      const other = this.groups.find((h) => bundleLabel(h.cfg, h.index) === bus)
+      return { bus, saved: other?.cfg.replay !== undefined }
+    })
+    this.blame.set(gi, out)
     return out
   }
 

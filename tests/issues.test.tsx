@@ -3,7 +3,7 @@ import { RootCircuit } from "@tscircuit/core"
 import { autoPathBundles, autoPathRowsBoard } from "../examples/auto-path"
 import { crossBundles, crossHoleEdgeFixture } from "../examples/cross"
 import { allFixtures } from "../examples/fixtures"
-import { fixesFor, issueTag, shiftStraight } from "../src/issues"
+import { errorIssue, fixesFor, issueTag, shiftStraight } from "../src/issues"
 import { guideOf } from "../src/guide"
 import { ERROR_CODES, GuidedLanesError } from "../src/errors"
 import { solveGuidedLanes } from "../src"
@@ -163,6 +163,19 @@ describe("issues: each with its fixes", () => {
     const q = after.find((f) => f.kind === "design" && /sub-buses of 2 or more/.test(f.question))
     if (q?.kind !== "design") throw new Error("no question")
     expect(q.options.map((o) => o.label)).toEqual(["Draw a guide", "Leave it to the autorouter"])
+  })
+
+  test("boxed in by another bus: route together and first, or first (D-031)", () => {
+    const err = new GuidedLanesError("BUNDLE_DOES_NOT_FIT", "S", 'path: "auto": no room for the bundle to leave the start end\'s pads')
+    const guide = { bus: "S", path: "auto" } as any
+    const saved = fixesFor(err, guide, { blockedBy: [{ bus: "W", saved: true }] })
+    expect(saved[0]).toMatchObject({ kind: "mechanical", together: ["W"], guide: { bus: "S", path: "auto", before: ["W"] } })
+    const inRun = fixesFor(err, guide, { blockedBy: [{ bus: "W", saved: false }] })
+    expect(inRun[0]).toMatchObject({ kind: "mechanical", guide: { before: ["W"] } })
+    expect((inRun[0] as any).together).toBeUndefined()
+    // Already first: nothing new to offer.
+    expect(fixesFor(err, { ...guide, before: ["W"] }, { blockedBy: [{ bus: "W", saved: false }] }).some((f) => f.kind === "mechanical" && /^route it before/.test(f.why))).toBe(false)
+    expect(errorIssue(err, "S", guide, { blockedBy: [{ bus: "W", saved: true }] }).what).toMatch(/in its way: W's copper \(saved\)/)
   })
 
   test("the ladder: a planner refusal offers split first; a drawn guide's refusal offers the planner as a design option", () => {

@@ -72,12 +72,35 @@ export function bundleCost(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: 
   return rb.connections.length * mean
 }
 
-/** The order bundles route in: costliest first, then by label, then by config index. Independent of listing order. */
+/**
+ * The order bundles route in: saved routes replayed first (their copper can't move, so it is there before anything
+ * plans round it, brief D-031), then costliest first, then by label, then by config index. Independent of listing order.
+ */
 export function canonicalOrder(srj: SimpleRouteJsonInput, bundles: BundleConfig[]): number[] {
-  const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i) }))
+  const keyed = bundles.map((b, i) => ({ i, cost: bundleCost(srj, b, i), label: bundleLabel(b, i), fixed: b.replay !== undefined ? 0 : 1 }))
   // Costs are rounded so a float wobble can't swap two equal bundles.
-  keyed.sort((a, b) => Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
-  return afterMatched(srj, bundles, keyed.map((k) => k.i))
+  keyed.sort((a, b) => a.fixed - b.fixed || Math.round(b.cost * 1e6) - Math.round(a.cost * 1e6) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) || a.i - b.i)
+  return beforeHints(bundles, afterMatched(srj, bundles, keyed.map((k) => k.i)))
+}
+
+/**
+ * `before` on a bus (brief D-031): it moves just ahead of the first bus it names. A replayed bus stays where it is
+ * (saved copper goes first), and so does a bus that names one already behind it.
+ */
+export function beforeHints(bundles: BundleConfig[], order: number[]): number[] {
+  const out = order.slice()
+  const label = (i: number) => bundleLabel(bundles[i]!, i)
+  for (const i of order) {
+    const names = bundles[i]!.before
+    if (!names?.length || bundles[i]!.replay !== undefined) continue
+    const at = out.indexOf(i)
+    // A part of a bus (`BUS/2`) counts as its bus.
+    const first = Math.min(...out.flatMap((j, k) => (names.includes(label(j).replace(/\/\d+$/, "")) && bundles[j]!.replay === undefined ? [k] : [])))
+    if (!Number.isFinite(first) || first > at) continue
+    out.splice(at, 1)
+    out.splice(first, 0, i)
+  }
+  return out
 }
 
 /**
@@ -169,6 +192,8 @@ export function negotiate(input: NegotiateInput): NegotiateResult {
 
     let solved = false
     for (const { j, alone } of blockers) {
+      // A bus routed first by `before` holds its place against the buses it names: they plan round it (D-031).
+      if (cfgs[j]!.before?.includes(label(i).replace(/\/\d+$/, ""))) continue
       // 1. Shove the cheaper of the two first (its route is the cheaper to redo), then the other.
       const shoveI = () => {
         const moved = shoveAwayFromCopper(srj, cfgs[i]!, i, routed.get(j)!.copper)
