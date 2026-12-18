@@ -26,7 +26,7 @@ The dataset boards render through tscircuit itself (`fetch.ts` pins their commit
 
 ## Grades (grade.ts)
 
-- **Intent kept**, for a bus that routes: every line routed, no DRC errors on its copper, no lanes crossing, at least 80% of its copper within 1 mm of another of its lanes, no more vias than the default router on the same bus, and no line whose copper stitches between layers or turns back on itself (the copper grade's `hops` and `hairpins` flags, brief D-033; needs dev with PR 104).
+- **Intent kept**, for a bus that routes: every line routed, no DRC errors on its copper, no lanes crossing, at least 80% of its copper within 1 mm of another of its lanes, no more vias than the default router on the same bus, and no line whose copper stitches between layers or turns back on itself (the copper grade's `hops` and `hairpins` flags, brief D-034; needs dev with PR 104).
 - **Refusal quality**, for a bus that doesn't: its error code and fixes; then the agent's fix loop (swap in the first mechanical fix, route again, at most 8 runs; `--rounds N`). Verdicts: fixed by the loop, the fix fails, asks the user (design questions only), no fix.
 - **Hand-off** (`--handoff`), per srj13 bus: the bus plus every other trace on its two parts (`NEAR_BUS`); the default autorouter on all of it, against our phase first and the default on the rest. `--whole` uses the whole board instead (hours). The nightly workflow's manual `designer-handoff` job runs it on GitHub Actions.
 

@@ -4,7 +4,7 @@
  * Intent kept (a bus that routes): every line routed, no DRC errors on its copper, no two of its lanes cross,
  * at least 80% of its copper runs within 1 mm of another of its lanes (parallel), no length or skew error, no
  * more vias than the default autorouter used on the same bus, and no line whose copper stitches between layers
- * (more than 3 changes in 15 mm) or turns back on itself (the copper grade's `hops` and `hairpins`, D-033).
+ * (more than 3 changes in 15 mm) or turns back on itself (the copper grade's `hops` and `hairpins`, D-034).
  *
  * Refusal quality (a bus that doesn't route): an error code, a fix, and whether the agent's fix loop (swap in the
  * first mechanical fix, route again, at most 8 runs; `--rounds N`) gets it routed with intent kept. A refusal whose only fixes
@@ -44,7 +44,7 @@ export interface BusGrade {
 const copperOf = (r: any, bus: string): Copper | undefined => r?.buses?.[bus]
 
 /**
- * The copper grade's flags for a bus (brief D-033), over all its parts: lines that stitch between layers (`hops`) or
+ * The copper grade's flags for a bus (brief D-034), over all its parts: lines that stitch between layers (`hops`) or
  * double back (`hairpins`). Empty on a run whose report has no copper grades.
  */
 export function copperFlags(r: any, bus: string): string[] {
@@ -62,7 +62,7 @@ export function intentBroken(c: Copper | undefined, def: Copper | undefined, err
   if (c.lines > 1 && c.grouped < PARALLEL_MIN) why.push(`${Math.round(c.grouped * 100)}% parallel`)
   if (def && def.routed === def.lines && c.vias > def.vias) why.push(`${c.vias} vias vs ${def.vias}`)
   for (const e of errors) why.push(e.code)
-  // D-033: copper that weaves between layers or turns back on itself isn't what the designer asked for.
+  // D-034: copper that weaves between layers or turns back on itself isn't what the designer asked for.
   why.push(...copper)
   return why
 }
