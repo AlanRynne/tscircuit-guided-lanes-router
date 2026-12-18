@@ -108,6 +108,11 @@ A drawn guide that starts inside a chip's pin ring now leaves those pins inward,
 Why: the planner's grade and the router's first passing plan don't always agree (on 30 srj13 path: "auto" passes, 28 got runners-up and 7 had one grading higher than the pick; the pick stayed the same on all 30; check took a median 2.1x as long), and the choice of where a bus goes is the designer's (D-001, D-012).
 Code: src/pipeline.ts (planAndRoute candidatesOf), src/autopath.ts (AutoPathOptions.avoid), src/router.ts (insideChip), src/lanes-file.ts, src/cli.ts (`--candidates`).
 
+### D-028 · 2026-12-18 · A two-row header's far row threads between the near row's pads · in force
+At a direct end, a pad whose straight exit runs into a pad just in front of it (within 1.5 mm: the near row of a two-row part) leaves through the gap beside that pad, on the same layer: a 45° jog out of the pad, straight through the gap, then its stub as at a corner end. The gap is the side that keeps the far end's order when the pad in the way is the bus's own, else the side towards the guide; a gap takes as many lanes as fit. Nothing is configured. Where no gap takes a lane, stage 1's refusal says the pad sits behind another row (`refusal.kind: "pad-row"`, with whether the pad in the way is on every layer): its fixes are `farRow` (pads on one layer only), a breakout, pins on the near row or a guide from the other side, never sub-buses. `farRow` now works with `path: "auto"`: the guide is planned on the bus's layer and the bus expanded on it.
+Why: on srj13 example-20, J13_U3 takes four pins of a 2.54 mm through-hole header's lower row and two of its upper row. Every lower-row stub ran straight into an upper-row pad (`OBSTACLE_COLLISION` with only "Move the centerline"), and `farRow` can't help a through-hole part (its pads are on every layer) and refused `path: "auto"`. A person threads the 1.04 mm gaps, two lanes to a gap. Alan: "take a holistic view and route things differently" (18 Dec).
+Code: src/thread.ts, src/router.ts (threaded ends, `pad-row` refusals), src/issues.ts, src/dualrow.ts (expandPlanned), src/index.ts.
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

@@ -134,10 +134,11 @@ export function solveGuidedLanes(
     throw err
   }
   const report = solver.getReport()
-  // A farRow bus routes as a near and a far bus: its guide is the bus as configured (src/dualrow.ts).
+  // A farRow bus routes as a near and a far bus: its guide is the bus as configured (src/dualrow.ts), with the
+  // planned path in place of path: "auto".
   if (farRows.expanded.length && report.guides) {
     const per = report.guides
-    const guides = declared.map((b, i) => (b.farRow ? guideOf(b) : per[farRows.origin.indexOf(i)]!))
+    const guides = declared.map((b, i) => (b.farRow ? guideOf(farRows.planned?.has(i) ? { ...b, autoPath: false, path: farRows.planned.get(i)! } : b) : per[farRows.origin.indexOf(i)]!))
     report.guides = guides
     const origin = solver.activeOrigin().map((k) => farRows.origin[k]!)
     report.bundles.forEach((b, i) => (b.guide = guides[origin[i]!]))

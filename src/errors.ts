@@ -42,6 +42,17 @@ export type GuidedLanesErrorCode = keyof typeof ERROR_CODES
 export type Refusal =
   | { kind: "near-pad"; pad: string; lane: [{ x: number; y: number }, { x: number; y: number }]; padAt?: { x: number; y: number }; short?: number }
   | {
+      /**
+       * A stub that can't get past another row of pads in front of its own (a two-row part's far row): the pad in
+       * the way, the lane's own pad behind it, and whether the pad in the way is on every copper layer (a
+       * through-hole pin: no layer passes under it).
+       */
+      kind: "pad-row"
+      pad: string
+      behind: string
+      through: boolean
+    }
+  | {
       kind: "short-tap"
       pad: string
       /**

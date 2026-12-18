@@ -5,6 +5,7 @@ import { offsetPolyline } from "./path"
 import { boardRules } from "./rules"
 import { parseLength } from "./units"
 import { placeViaRow } from "./viarow"
+import { planDirectPath } from "./autopath"
 import type { BundleConfig, FarRowConfig, GuidedLanesReport, GuidedPt, SimpleRouteJsonInput, SrjBus, SrjObstacle, SrjTrace } from "./types"
 
 /**
@@ -47,6 +48,8 @@ export interface FarRowExpansion {
   expanded: Expanded[]
   /** For each bundle in `bundles`, the index of the configured bundle it came from. */
   origin: number[]
+  /** The guide planned for a `path: "auto"` farRow bus, by its index in the configured bundles. */
+  planned?: Map<number, GuidedPt[]>
 }
 
 const fail = (code: GuidedLanesErrorCode, label: string, detail: string, at?: string): never => {
@@ -70,15 +73,38 @@ export function expandFarRows(srj: SimpleRouteJsonInput, bundles: BundleConfig[]
   const out: BundleConfig[] = []
   const expanded: Expanded[] = []
   const origin: number[] = []
+  const planned = new Map<number, GuidedPt[]>()
   bundles.forEach((cfg, index) => {
     if (!cfg.farRow) return void (out.push(cfg), origin.push(index))
-    const r = expandOne(cur, cfg, index)
+    const r: ReturnType<typeof expandOne> & { planned?: GuidedPt[] } = cfg.autoPath ? expandPlanned(cur, cfg, index) : expandOne(cur, cfg, index)
+    if (r.planned) planned.set(index, r.planned)
     cur = r.srj
     out.push(...r.bundles)
     origin.push(...r.bundles.map(() => index))
     expanded.push(r.expanded)
   })
-  return { srj: cur, bundles: out, expanded, origin }
+  return { srj: cur, bundles: out, expanded, origin, planned }
+}
+
+/**
+ * `farRow` with `path: "auto"`: the planner plans the guide (on the bus's own layer: the far row's dip is the only
+ * layer change), and the bus is expanded on it as on a drawn path. The two-row part is the end the guide arrives at,
+ * so the planned guide is reversed when the planner started there.
+ */
+function expandPlanned(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number): ReturnType<typeof expandOne> & { planned: GuidedPt[] } {
+  const label = bundleLabel(cfg, index)
+  const rb = resolveBundle(srj, { ...cfg, farRow: undefined, autoPath: false }, index)
+  const plan = planDirectPath(srj, rb, { vias: false })
+  for (const path of [plan.path, [...plan.path].reverse()]) {
+    try {
+      const plain = path.map(({ x, y }) => ({ x, y }))
+      return { ...expandOne(srj, { ...cfg, autoPath: false, path: plain }, index), planned: plain }
+    } catch (e) {
+      // The two-row part is at the other end: the one row the far end found is the other part's.
+      if (!(e instanceof GuidedLanesError) || e.code !== "MULTI_DROP_NET" || /two rows/.test(e.message) === false) throw e
+    }
+  }
+  return fail("MULTI_DROP_NET", label, 'neither end of the planned guide is a part with two rows of pads; farRow is for a two-row part (drop farRow)', "ends of the path")
 }
 
 function expandOne(srj: SimpleRouteJsonInput, cfg: BundleConfig, index: number) {
