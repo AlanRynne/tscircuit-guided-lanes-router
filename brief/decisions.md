@@ -160,6 +160,11 @@ A refusal that sub-buses might route no longer carries `around: "split"` as a me
 Why: PCB-designer review (18 Dec): a split changes the bus's shape and adds vias (J1_U1: 46 vias on 15 lines; some lines change layer 4 times in 15 mm), yet the loop applied it on its own and graded the result as fixed. On the designer benchmark all 4 buses the loop fixed (srj12-008, srj12-010, srj13-04 J9_U2, srj13-20 J5_U2) were fixed by a split; they now ask. Alan agreed 18 Dec 15:03 CET.
 Code: src/issues.ts (fixesFor).
 
+### D-037 · 2026-12-18 · A pad-group split folds a line alone in its group into its neighbour first · in force
+When a planned bus is split into sub-buses by the pad groups at its ends (`around: "split"`), a line that is alone in its group first joins the neighbouring group in lane order (the smaller one where it has two), and that split is tried before the plain pad-group split, which stays as the fallback.
+Why: on srj13-20 J5_U2 (Alan, 18 Dec) the pad-group split made a one-line sub-bus that took a long detour of its own round the bottom; joined with its neighbour, the bus routes as 10 + 7 lines, 17/17, 0 DRC, the same 34 vias. A one-line sub-bus is a lone trace, which a bus is there to avoid (D-030).
+Code: src/around.ts (aroundPlans).
+
 ## Retired
 
 Things decided against. They must not come back without a new decision; `tests/brief.test.ts` checks each one stays out of the code it names.

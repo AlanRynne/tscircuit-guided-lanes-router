@@ -431,8 +431,25 @@ export function aroundPlans(srj: SimpleRouteJsonInput, cfg: BundleConfig, index:
   if (cfg.autoPath) {
     const groups = groupParts(srj, cfg, index, order)
     if (groups.length > 1 && groups.length <= MAX_GROUP_PARTS && groups.some((g) => g.length >= 2)) {
-      const parts = groups.map((lines, g) => ({ ...cfg, path: undefined, lines, part: String(g + 1) }))
-      plans.push({ kind: "split", parts, cost: -1, why: `${reason}; split by the pad groups at its ends` })
+      // First, a line alone in its pad group rides with its neighbour in lane order (the smaller one, where it has
+      // two): a sub-bus of one line is a lone trace taking its own way, which a bus is there to avoid (D-030).
+      const joined = groups.map((g) => [...g])
+      for (let k = 0; k < joined.length && joined.length > 1; ) {
+        if (joined[k]!.length !== 1) {
+          k++
+          continue
+        }
+        const prev = joined[k - 1]
+        const next = joined[k + 1]
+        const into = prev && (!next || prev.length <= next.length) ? k - 1 : k + 1
+        joined[into] = into < k ? [...joined[into]!, ...joined[k]!] : [...joined[k]!, ...joined[into]!]
+        joined.splice(k, 1)
+        k = 0
+      }
+      const partsOf = (gs: string[][]) => gs.map((lines, g) => ({ ...cfg, path: undefined, lines, part: String(g + 1) }))
+      if (joined.length > 1 && joined.length < groups.length)
+        plans.push({ kind: "split", parts: partsOf(joined), cost: -2, why: `${reason}; split by the pad groups at its ends, a line alone in its group with its neighbour` })
+      plans.push({ kind: "split", parts: partsOf(groups), cost: -1, why: `${reason}; split by the pad groups at its ends` })
     }
   }
   for (const k of [2, 3]) {
