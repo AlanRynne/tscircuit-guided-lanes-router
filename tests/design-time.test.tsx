@@ -80,6 +80,8 @@ describe("design time: a refused bus's options, tried (D-035)", () => {
     expect(two!.guide.path).toEqual(splitPath)
     // Every way tried is either a candidate or in `tried` with its refusal; the summary prints both.
     for (const t of e.tried ?? []) expect(t.refused).toMatch(/^[A-Z_]+: /)
+    // Sub-buses: every split plan is tried, each listed on its own (2 and 3 parts here).
+    expect((e.tried ?? []).filter((t) => /^sub-buses .*: \d parts/.test(t.what)).length).toBe(2)
     expect(summary(file).some((l) => /^  candidate 1: [A-F] \d+, /.test(l))).toBe(true)
     // Taking one: its guide in the bus's entry routes, to the grade it was listed with.
     const again = await checkBoard(splitBoard()(lanesPhase(guidedLanes({ bundles: [two!.guide] }))), { candidates: 0 })

@@ -852,7 +852,7 @@
           "type": "string"
         },
         "tried": {
-          "description": "Design time, refused buses (D-035): other ways to route it that were tried and refused too.",
+          "description": "Design time, refused buses and buses routed in parts (D-035): other ways to route it that were tried and refused.",
           "items": {
             "$ref": "#/definitions/LanesTried"
           },

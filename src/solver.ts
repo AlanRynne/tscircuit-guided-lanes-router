@@ -688,7 +688,55 @@ export class GuidedLanesSolver extends BaseSolver {
       const o = this.optionsOf(f.group)
       if (o && (o.candidates.length || o.tried.length)) out[f.bus] = o
     }
+    // A bus routed in parts (sub-buses) gets no runners-up of its own: its other ways are its options too, less
+    // the one it was routed on.
+    const guides = this.pipeline.candidates ? this.guides() : []
+    if (this.pipeline.candidates)
+      for (const [gi, g] of this.groups.entries()) {
+        if (this.isFailed(gi) || g.at < 0 || !this.routed.some((_, i) => this.activeGroup[i] === gi)) continue
+        const o = this.optionsOf(gi)
+        if (!o) continue
+        // The same split as the one picked (the same lines in each part) is the pick, however it was routed here.
+        const split = (b: BundleInput | undefined) => JSON.stringify((b?.parts ?? []).map((p) => [...(p.lines ?? [])].sort()).sort())
+        const picked = split(guides[gi])
+        const candidates = [...o.candidates.filter((c) => !c.guide.parts?.length || split(c.guide) !== picked), ...this.partRunnersUp(gi)].sort((a, b) => b.quality.score - a.quality.score)
+        if (candidates.length || o.tried.length) out[bundleLabel(g.cfg, g.index)] = { ...o, candidates }
+      }
     return Object.keys(out).length ? out : undefined
+  }
+
+  /**
+   * Design time (D-035): a bus routed in parts, with one part on one of its own runners-up (D-025) and the others as
+   * routed. Each is routed again beside the rest of the phase and the bus's other parts, and graded by its worst part.
+   */
+  private partRunnersUp(gi: number): BusOptions["candidates"] {
+    const g = this.groups[gi]!
+    const mine = this.routed.map((r, i) => ({ r, i })).filter(({ i }) => this.activeGroup[i] === gi)
+    if (mine.length < 2) return []
+    const others = this.routed.filter((_, i) => this.activeGroup[i] !== gi).flatMap((r) => r.copper)
+    const pipeline = { ...this.pipeline, candidates: 0 }
+    const out: BusOptions["candidates"] = []
+    mine.forEach(({ r }, k) => {
+      for (const [c, cand] of (r.candidates ?? []).entries()) {
+        const cfg = { ...this.active[mine[k]!.i]!, ...cand.used }
+        try {
+          const rest = mine.filter((_, j) => j !== k).map(({ r: x }) => x)
+          const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, g.index))
+          const routed = stage("options", () =>
+            applyLaneWidths(routeBundleRelaxed({ srj: this.srj, routed: [...others, ...rest.flatMap((x) => x.copper)], stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, g.index, relax, pipeline), resolveBundle(this.srj, cfg, g.index)),
+          )
+          const all = mine.map(({ r: x, i }, j) => (j === k ? { r: routed, cfg } : { r: x, cfg: this.active[i]! }))
+          const qs = all.map(({ r: x }) => this.qualityOf(x, x.report)).filter((q): q is BundleQuality => !!q)
+          if (!qs.length) continue
+          const quality = qs.reduce((a, q) => (q.score < a.score ? q : a))
+          const guide = this.partsGuideOf(g.cfg, all.map(({ r: x, cfg: pc }) => ({ lines: pc.lines ?? x.report.lanes.map((l) => l.connection), used: x.used, cfg: pc })))
+          out.push({ what: `sub-bus ${k + 1} of ${mine.length} on its runner-up ${c + 1}, the rest as routed`, guide, quality })
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+        }
+      }
+    })
+    return out
   }
 
   private optionMemo = new Map<number, BusOptions>()
@@ -716,23 +764,30 @@ export class GuidedLanesSolver extends BaseSolver {
     if (rb.kind !== "bus" || rb.single || g.cfg.replay !== undefined) return out
     const base: BundleConfig = { ...g.cfg }
     delete base.savedMiss
+    // The bus whole, for the ways that aren't sub-buses (a bus routed in parts asked for them with around: "split").
+    const whole: BundleConfig = { ...base }
+    if (whole.around === "split") delete whole.around
     const other = rb.layer === "bottom" ? "top" : "bottom"
     const n = rb.connections.length
     const tries: { what: string; cfg: BundleConfig }[] = []
     const plain = !base.tree && !base.branches?.length && (base.entry ?? "direct") === "direct"
-    if (plain && !base.layers && n >= 4) tries.push({ what: `two layers: half the lanes on ${rb.layer}, half on ${other} (layers)`, cfg: { ...base, layers: [rb.layer, other] } })
+    if (plain && !base.layers && n >= 4) tries.push({ what: `two layers: half the lanes on ${rb.layer}, half on ${other} (layers)`, cfg: { ...whole, layers: [rb.layer, other] } })
     if (plain && !base.autoPath && Array.isArray(base.path)) {
-      tries.push({ what: 'a planned guide (path: "auto")', cfg: { ...base, path: undefined, autoPath: true } })
-      if (!base.layers) tries.push({ what: `the whole bus on ${other} (layer)`, cfg: { ...base, layer: other } })
+      tries.push({ what: 'a planned guide (path: "auto")', cfg: { ...whole, path: undefined, autoPath: true } })
+      if (!base.layers) tries.push({ what: `the whole bus on ${other} (layer)`, cfg: { ...whole, layer: other } })
     }
-    if (base.around !== "split" && aroundApplies(this.srj, { ...base, around: "split" }, g.index)) tries.push({ what: 'sub-buses of neighbouring lines (around: "split")', cfg: { ...base, around: "split" } })
-    const copper = this.routed.flatMap((r) => r.copper)
+    // Sub-buses: unless the phase already tried them and refused the bus anyway.
+    const triedSplit = base.around === "split" && this.isFailed(gi)
+    if (!triedSplit && aroundApplies(this.srj, { ...base, around: "split" }, g.index)) tries.push({ what: 'sub-buses of neighbouring lines (around: "split")', cfg: { ...base, around: "split" } })
+    // The rest of the phase: a bus routed in parts doesn't meet its own copper.
+    const copper = this.routed.filter((_, i) => this.activeGroup[i] !== gi).flatMap((r) => r.copper)
     const pipeline = { ...this.pipeline, candidates: 0 }
     const one = (cfg: BundleConfig, more: CopperSeg[]) => {
       const relax = relaxOptions(cfg.relax, this.relax, bundleLabel(cfg, g.index))
       const r = routeBundleRelaxed({ srj: this.srj, routed: [...copper, ...more], stackup: this.stackup, viaRow: this.pipeline.viaRow, delayPerMm: this.pipeline.delayPerMm }, cfg, g.index, relax, pipeline)
       return applyLaneWidths(r, resolveBundle(this.srj, cfg, g.index))
     }
+    const refusal = (e: GuidedLanesError) => `${e.code}: ${e.message.replace(/^\S+ in bundle "[^"]*"( at [^:]*)?: /, "").replace(/\. Fix: .*$/s, "")}`
     const worst = (qs: (BundleQuality | undefined)[]) => qs.reduce<BundleQuality | undefined>((a, q) => (!q ? a : !a || q.score < a.score ? q : a), undefined)
     for (const t of tries) {
       // A way the bus can't even be set up for (its pads aren't on that layer, say) isn't an option worth listing.
@@ -745,25 +800,42 @@ export class GuidedLanesSolver extends BaseSolver {
       try {
         stage("options", () => {
           if (t.cfg.around === "split") {
-            // Sub-buses: each plan's parts in turn, each beside the copper of the parts before it; the first plan
-            // whose parts all route.
+            // Sub-buses: every plan (pad groups, 2 or 3 even parts), each a candidate when its parts all route. The
+            // parts go in turn, each beside the copper of the parts before it; a part that can't route beside them
+            // goes first, once per part, as the phase does (nextPlan).
             const plans = aroundPlans(this.srj, t.cfg, g.index, "route", "tried at design time").filter((p) => p.kind === "split")
             let last: unknown
             for (const plan of plans) {
-              try {
+              const what = `${t.what}: ${plan.parts.length} parts${plan.why.includes("pad groups") ? " by pad group" : ""}`
+              const before = out.candidates.length
+              let order = [...plan.parts]
+              for (let moves = 0; moves <= plan.parts.length; moves++) {
                 const done: RoutedBundle[] = []
-                for (const p of plan.parts) done.push(one(p, done.flatMap((d) => d.copper)))
-                const quality = worst(done.map((d) => this.qualityOf(d, d.report)))
-                if (!quality) throw new Error("nothing to grade")
-                const parts = done.map((d, k) => ({ lines: plan.parts[k]!.lines ?? d.report.lanes.map((l) => l.connection), used: d.used, cfg: plan.parts[k]! }))
-                out.candidates.push({ what: `${t.what}: ${plan.parts.length} parts`, guide: this.partsGuideOf(t.cfg, parts), quality })
-                return
-              } catch (e) {
-                if (!(e instanceof GuidedLanesError)) throw e
-                last = e
+                let failedAt = -1
+                for (const [k, p] of order.entries()) {
+                  try {
+                    done.push(one(p, done.flatMap((d) => d.copper)))
+                  } catch (e) {
+                    if (!(e instanceof GuidedLanesError)) throw e
+                    last = e
+                    failedAt = k
+                    break
+                  }
+                }
+                if (failedAt < 0) {
+                  const quality = worst(done.map((d) => this.qualityOf(d, d.report)))
+                  if (!quality) break
+                  const parts = done.map((d, k) => ({ lines: order[k]!.lines ?? d.report.lanes.map((l) => l.connection), used: d.used, cfg: order[k]! }))
+                  out.candidates.push({ what, guide: this.partsGuideOf(t.cfg, parts), quality })
+                  break
+                }
+                if (failedAt === 0) break
+                order = [order[failedAt]!, ...order.filter((_, k) => k !== failedAt)]
               }
+              if (out.candidates.length === before && last instanceof GuidedLanesError) out.tried.push({ what, guide, refused: refusal(last) })
             }
-            throw last ?? new GuidedLanesError("BUNDLE_DOES_NOT_FIT", bundleLabel(t.cfg, g.index), "no way to split the bus into sub-buses of two lines or more")
+            if (!plans.length) throw new GuidedLanesError("BUNDLE_DOES_NOT_FIT", bundleLabel(t.cfg, g.index), "no way to split the bus into sub-buses of two lines or more")
+            return
           }
           const r = one(t.cfg, [])
           const quality = this.qualityOf(r, r.report)
@@ -774,7 +846,7 @@ export class GuidedLanesSolver extends BaseSolver {
         if (!(e instanceof GuidedLanesError)) throw e
         // Pads that aren't on that layer: not a way to route this bus at all.
         if (e.code === "LAYER_MISMATCH" && t.cfg.layer !== g.cfg.layer) continue
-        out.tried.push({ what: t.what, guide, refused: `${e.code}: ${e.message.replace(/^\S+ in bundle "[^"]*"( at [^:]*)?: /, "").replace(/\. Fix: .*$/s, "")}` })
+        out.tried.push({ what: t.what, guide, refused: refusal(e) })
       }
     }
     out.candidates.sort((a, b) => b.quality.score - a.quality.score)

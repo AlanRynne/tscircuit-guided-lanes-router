@@ -2114,14 +2114,39 @@ function routeStage1Once(ctx: RouteContext, cfg: BundleConfig, index: number, op
   // All of them are collected, as in step 7 below: the first would depend on the lane order.
   const checkCores = (cs: Pt[][]) => {
     const shorts: GuidedLanesError[] = []
+    // How much each short falls under the minimum: the worst one leads (its stretch's length need covers the rest).
+    const under = new Map<GuidedLanesError, number>()
     cs.forEach((core, li) => {
       for (let s = 1; s < core.length - 2; s++) {
         const L = dist(core[s]!, core[s + 1]!)
-        if (L < lmin - 1e-9 && !arcChord(core[s]!, core[s + 1]!))
-          shorts.push(new GuidedLanesError("SEGMENT_TOO_SHORT", rb.label, `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`, `lane ${ordered[li]!.conn.name}, segment ${s}`))
+        // A lane offset straight from the centerline: its segment s runs along the guide's stretch s, and one that
+        // runs backwards (the inside of two bends closer than they take off it) is folded, however long.
+        const own = !placeOf.has(ordered[li]!.conn.name) && core.length === centerline.length
+        const A = centerline[s]!
+        const B = centerline[s + 1]!
+        const folded = own && dist(A, B) > EPS && dot(sub(core[s + 1]!, core[s]!), sub(B, A)) < -1e-9
+        if ((L < lmin - 1e-9 || folded) && !arcChord(core[s]!, core[s + 1]!)) {
+          const xy = (q: Pt) => `(${q.x.toFixed(3)}, ${q.y.toFixed(3)})`
+          // Name the guide's stretch, and how long it must be for the lanes inside its bends at this pitch (each
+          // bend takes its share off the inside lanes' straight).
+          const signed = folded ? -L : L
+          const need = dist(A, B) - signed + lmin
+          const err = new GuidedLanesError(
+              "SEGMENT_TOO_SHORT",
+              rb.label,
+              own
+                ? `the guide's stretch ${xy(A)}–${xy(B)} is ${dist(A, B).toFixed(3)} mm, too short for the lanes inside its bends: lane ${ordered[li]!.conn.name} keeps ${signed.toFixed(3)} mm of it, under the ${lmin.toFixed(3)} mm minimum; make the stretch at least ${need.toFixed(2)} mm, or narrow the pitch`
+                : `segment is ${L.toFixed(3)} mm, under the ${lmin.toFixed(3)} mm minimum`,
+              `lane ${ordered[li]!.conn.name}, segment ${s} ${xy(core[s]!)}–${xy(core[s + 1]!)}`,
+            )
+          shorts.push(err)
+          under.set(err, lmin - signed)
+        }
       }
     })
-    if (shorts.length) throw Object.assign(shorts[0]!, { also: shorts })
+    if (!shorts.length) return
+    const worst = shorts.reduce((a, b) => (under.get(b)! > under.get(a)! + 1e-9 ? b : a))
+    throw Object.assign(worst, { also: [worst, ...shorts.filter((e) => e !== worst)] })
   }
   // A split bundle's lanes run these full-width cores only as far as their stubs; their own cores are checked below.
   if (!rb.layers) checkCores(cores)

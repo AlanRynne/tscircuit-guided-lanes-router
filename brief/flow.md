@@ -52,8 +52,8 @@ Each entry in `buses`:
 | `phase` | The `<autoroutingphase>` it is in, when the config names it (`name`) |
 | `guide` | The guide the bus was routed on (after relaxing, forks, planning), or its entry as written when it failed. Geometry and the user's choices only, never rules read from the board (D-003) |
 | `quality` | Routed buses: its guide's grade (D-021) |
-| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. For a refused bus (D-035), the other ways to route it that did route, each `{ what, guide, quality }`. To take one, put its `guide` in the bus's `guide` |
-| `tried` | Design time, refused buses (D-035): the other ways to route it that were refused too, each `{ what, guide, refused }` |
+| `candidates` | Design time (D-025): for a `path: "auto"` bus, up to 2 runners-up, other guides that route, each `{ guide, quality }`, best grade first. For a refused bus, or one routed in parts (D-035), the other ways to route it that did route, each `{ what, guide, quality }`. To take one, put its `guide` in the bus's `guide` |
+| `tried` | Design time, refused buses and buses routed in parts (D-035): the other ways to route it that were refused too, each `{ what, guide, refused }` |
 | `issues` | Its errors, warnings and notes, each with fixes (below) |
 | `key` | Routed buses: the key its routes replay under, three hashes `guide.pads.rules` (D-007) |
 | `written` | The guide hash of the bus's entry as written, when that differs from `guide`: it replays too |
