@@ -663,7 +663,7 @@ export interface GuidedLanesConfig {
    */
   unguided?: "error" | "pass"
   /**
-   * Later phases keep this phase's copper as routed (default true, D-038). Each trace goes out marked `isFixed`, as
+   * Later phases keep this phase's copper as routed (default true, D-043). Each trace goes out marked `isFixed`, as
    * core marks `pcbPath` traces and its own bus-lanes output, so a later default-autorouter phase routes round the
    * lanes instead of rerouting them when it routes other connections on their nets. `false` lets it rework them.
    */

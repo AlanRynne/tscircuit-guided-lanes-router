@@ -170,7 +170,7 @@ export function solveGuidedLanes(
       if (config.circuit) handed.error = nameTraces(handed.error, circuitJsonOf(config.circuit))
     }
   }
-  // Frozen for later phases (D-038): only our own lanes, not what the hand-off routed.
+  // Frozen for later phases (D-043): only our own lanes, not what the hand-off routed.
   if (config.freeze !== false) {
     const lanes = traces.length - restCount
     traces = traces.map((t, i) => (i < lanes ? { ...t, isFixed: true } : t))

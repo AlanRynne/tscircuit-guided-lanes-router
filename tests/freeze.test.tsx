@@ -3,7 +3,7 @@ import React from "react"
 import { RootCircuit } from "@tscircuit/core"
 import { fixedAsObstacles, guidedLanes, GuidedBus, handOffInput, routeAroundLanes, type SrjTrace } from "../src"
 
-// D-038: our phase's copper goes out marked isFixed, so a later default-autorouter phase routes round it instead of
+// D-043: our phase's copper goes out marked isFixed, so a later default-autorouter phase routes round it instead of
 // rerouting it (core 0.0.2536 freezes only pcbPath traces and its own bus-lanes/dogbone output by itself).
 const Header = ({ name, x, y }: { name: string; x: number; y: number }) => (
   <chip name={name} pcbX={x} pcbY={y} footprint={
@@ -42,7 +42,7 @@ async function render(freeze?: boolean, around = false) {
 }
 const key = (route: any[]) => route.map((p) => `${p.route_type}:${(+p.x).toFixed(4)},${(+p.y).toFixed(4)}:${p.layer}`).join(" ")
 
-describe("freeze (D-038)", () => {
+describe("freeze (D-043)", () => {
   test("default: our lanes go out fixed and the later default phase leaves them as routed", async () => {
     const { emitted, cj } = await render()
     expect(emitted.length).toBe(3)
