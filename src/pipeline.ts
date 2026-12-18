@@ -5,6 +5,7 @@ import { type Pt, type RectShape, dir, dist, dot, perpLeft, pointSegDist, segSeg
 import { parseLength } from "./units"
 import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, type ResolvedBundle, type RoutedBundle } from "./bundle"
 import { cleanPath } from "./path"
+import { QUALITY_BOUNDS, measureQuality } from "./quality"
 import { routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
@@ -128,6 +129,8 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
 /** At most this many plans per bundle leaving outward, and this many leaving inward; no new one after this long (ms). */
 const MAX_TRIES = 6
 const INWARD_TRIES = 4
+/** The dip cost of the second plan made when a route dips far (AutoPathOptions.dipCost). */
+const ALT_DIP_COST = 1
 const TRY_BUDGET_MS = 15_000
 
 /**
@@ -151,6 +154,8 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
   // different reasons, and the tries shouldn't all go to one.
   let mode: boolean | undefined
   const lastMessage = new Map<boolean, string>()
+  // A variant's exit without its stand-off: "← offset +1" → "← offset".
+  const family = (id: string) => id.replace(/ \+\d+$/, "")
   // Each way of leaving has its own budget of plans, so one that stage 1 keeps refusing can't starve the other.
   const plans = new Map<boolean, number>([[false, 0], [true, 0]])
   const budget = (inward: boolean) => (inward ? INWARD_TRIES : MAX_TRIES)
@@ -171,11 +176,42 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       const used: BundleConfig = { ...cfg, autoPath: false, path: planned.path, ...(planned.layer !== rb.layer ? { layer: planned.layer } : {}), ...(planned.inward ? { inwardExits: true } : {}) }
       const routed = routeAndRelax(ctx, used, index, relax, opts)
       if (planned.inward && !endsOnPadLayers(ctx, routed)) throw new GuidedLanesError("LAYER_MISMATCH", rb.label, "a lane ends on the wrong layer at its pad")
+      // A long dip onto another layer: plan once more with dips costing as much as the length they save, and keep
+      // whichever route grades better (D-021). One cost can't do both: a dive under a big part is often worth it,
+      // a long run beside the parts on the other layer rarely is.
+      const q = measureQuality(ctx.srj, { report: routed.report, traces: routed.traces, guide: planned.path }, opts.quality)
+      if (q.dip > QUALITY_BOUNDS.dip.good) {
+        try {
+          const alt = stage("autopath", () => planDirectPath(ctx.srj, rb, { copper: ctx.routed, variants, banned, cache, quality: opts.quality, dipCost: ALT_DIP_COST }))
+          const altCfg: BundleConfig = { ...cfg, autoPath: false, path: alt.path, ...(alt.layer !== rb.layer ? { layer: alt.layer } : {}), ...(alt.inward ? { inwardExits: true } : {}) }
+          const altRouted = routeAndRelax(ctx, altCfg, index, relax, opts)
+          const qa = measureQuality(ctx.srj, { report: altRouted.report, traces: altRouted.traces, guide: alt.path }, opts.quality)
+          if (qa.score > q.score && (!alt.inward || endsOnPadLayers(ctx, altRouted))) return { routed: altRouted, planned: alt, cfg: altCfg, tries }
+        } catch (e) {
+          if (!(e instanceof GuidedLanesError)) throw e
+        }
+      }
       return { routed, planned, cfg: used, tries }
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e
       tries.push(`${key}: ${e.code}`)
+      // Stubs that join the lane past the guide's first (or last) bend: stage 1 says how much longer that straight
+      // must be. The same end is planned again with a lead at least that long, before anything is banned.
+      if (e.lengthen && planned.path.length >= 2) {
+        const k = e.lengthen.end
+        const P = planned.path
+        const seg = k === 0 ? dist(P[0]!, P[1]!) : dist(P[P.length - 2]!, P[P.length - 1]!)
+        const v = variants[k].find((x) => x.id === planned.variants[k])
+        const need = seg + e.lengthen.by
+        if (v && need > (v.minLead ?? 0) + 1e-3) {
+          // The stubs join at the same place whatever the stand-off: every stand-off of this exit learns it (less
+          // the extra stand-off it starts with).
+          for (const x of variants[k]) if (family(x.id) === family(v.id)) x.minLead = Math.max(x.minLead ?? 0, need - (x.extra - v.extra))
+          mode = planned.inward
+          continue
+        }
+      }
       // Ban what the refusal names: the far end's variant, the start's, or both. When the same refusal comes back
       // after a change at one end, that end wasn't the cause: ban the other end's too. When the named end has
       // nothing left to try, try the other.
@@ -188,7 +224,6 @@ function planAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax
       const before = banned.size
       // A stub that can't take the exit (AMBIGUOUS_PAD_EXIT) won't take it at another stand-off either: ban the
       // direction at every stand-off. Other refusals ban just the variant tried.
-      const family = (id: string) => id.replace(/ \+\d+$/, "")
       const ban = (k: 0 | 1) => {
         const id = planned.variants[k]!
         const hit = e.code === "AMBIGUOUS_PAD_EXIT" ? variants[k]!.filter((v) => family(v.id) === family(id)).map((v) => v.id) : [id]
