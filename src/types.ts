@@ -866,6 +866,11 @@ export interface BundleReport {
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /**
+   * Set when the bundle routed only with short jogs off 45° (D-040): stubs a little off their lane (a bus at
+   * another pitch than its pads) join it at a shallower angle, the minimum segment long. Each as `line (pad)`.
+   */
+  shallowJogs?: string[]
+  /**
    * Set when a tap tree's trunk was slid off its drawn line because pads beside it sat inside the band: the
    * sideways shift (mm, + to the path's left), the refusal that asked for it, and the trunk and branches routed on.
    */
