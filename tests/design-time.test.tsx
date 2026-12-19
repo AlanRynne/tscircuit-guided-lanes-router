@@ -6,6 +6,7 @@ import { lanesPhase } from "../examples/lib"
 import { splitBoard, splitPath } from "../examples/split"
 import { guidedLanes, solveGuidedLanes, type BundleInput } from "../src"
 import { checkBoard, summary } from "../src/cli"
+import { p7Board } from "../mixer/p7"
 
 setDefaultTimeout(240_000)
 
@@ -124,5 +125,26 @@ describe("design time: a bus split into sub-buses takes its best-graded split (D
     const build = solveGuidedLanes(srj, { bundles: [design.guides![0]!] }).report
     expect(build.bundles.map((b) => b.lanes.map((l) => l.connection).sort())).toEqual(design.bundles.map((b) => b.lanes.map((l) => l.connection).sort()))
     expect(worst(build)).toBe(worst(design))
+  })
+})
+
+describe("a planned bus refused before it is planned", () => {
+  // Planning it again without the buses near it (D-041's blame) is refused the same way; that refusal used to
+  // escape the issue list, and the lanes file showed the bus as "skipped" with no issues.
+  test("the lanes file has its error as the bus's issue", async () => {
+    // The mixer (p7): a tap tree, which path: "auto" doesn't plan.
+    const file = await checkBoard(p7Board(<autoroutingphase name="lanes" phaseIndex={0} algorithmFn={guidedLanes({ bundles: [{ bus: "STRIPS", path: "auto", entry: "taps" }] })} />), { candidates: 0 })
+    const e = file.buses.STRIPS!
+    expect(e.status).toBe("failed")
+    expect(e.issues.map((i) => i.code)).toEqual(["CONFIG_INVALID"])
+  })
+
+  test("issues name traces as the board does, not by trace id", async () => {
+    const end = [{ x: -28.07, y: 30.5 }, { x: -28.07, y: 35.5 }]
+    const file = await checkBoard(p7Board(<autoroutingphase name="lanes" phaseIndex={0} algorithmFn={guidedLanes({ bundles: [{ bus: "STRIPS", entry: "taps", tree: "auto", path: end }] })} />), { candidates: 0 })
+    const i = file.buses.STRIPS!.issues[0]!
+    expect(i.code).toBe("TREE_NO_ROUTE")
+    expect(i.what).toContain("CH3_B")
+    expect(i.what).not.toMatch(/source_trace_\d/)
   })
 })
