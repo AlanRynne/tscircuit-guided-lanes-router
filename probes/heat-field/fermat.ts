@@ -8,7 +8,7 @@
  * going their own way (Σ φ_row at the pads).
  *   bun probes/heat-field/fermat.ts   → out/fermat-p7.json
  */
-import { makeGrid, rasterize, edt, cellAt, astar, ptOf, toPolyline, type Pt } from "./field"
+import { makeGrid, rasterize, edt, cellAt, astar, ptOf, toPolyline, turnSteps, DIRS, type Pt } from "./field"
 import { shapesOf, LAYERS } from "./board"
 import { makeHeatSolver } from "./heat-direct"
 
@@ -22,7 +22,11 @@ const ROOM = process.env.ROOM !== "0", SHARE = process.env.SHARE !== "0"
 const TAPW = +(process.env.TAPW ?? 1.5)
 // a collecting point keeps this far from the bus's pads (cells nearer are not points)
 const PADKEEP = +(process.env.PADKEEP ?? 1.5)
-const g = makeGrid(srj.bounds, h, 1)
+// grid anchored so the row's centre is a cell centre: the trunk's last straight lands square on it
+const rowPins: Pt[] = srj.connections.map((cn: any) => cn.pointsToConnect[0])
+const rcx = rowPins.reduce((a, p) => a + p.x, 0) / rowPins.length
+const offX = (((rcx - h / 2 - srj.bounds.minX) % h) + h) % h
+const g = makeGrid({ ...srj.bounds, minX: srj.bounds.minX + offX - h }, h, 1)
 const blocked = rasterize(g, shapesOf(srj, LAYERS(srj.layerCount)), trace / 2 + clearance, srj.outline, (srj.minBoardEdgeClearance ?? 0.2) + trace / 2)
 const free = new Uint8Array(g.n); for (let k = 0; k < g.n; k++) free[k] = blocked[k] ? 0 : 1
 const D = edt(g, blocked)
@@ -130,3 +134,96 @@ await Bun.write(`${out}/fermat-tree-p7.json`, JSON.stringify({
   roots: live.map((r) => ({ lanes: r.lanes, members: r.members })),
 }))
 console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merges: merges.length, roots: live.map((r) => r.lanes), tapMm: Math.round(edges.filter((e) => e.tap).reduce((s, e) => s + e.nodes.length, 0) * h) }))
+
+// ---- the tree as a guide our router reads: one trunk square into the row, branches landing on straights ----
+{
+  const rc = { x: rcx, y: rowPins.reduce((a, p) => a + p.y, 0) / rowPins.length }
+  const tc = { x: nets.reduce((a: number, n: any) => a + n.pad.x, 0) / nets.length, y: nets.reduce((a: number, n: any) => a + n.pad.y, 0) / nets.length }
+  const nrm = { x: 0, y: Math.sign(tc.y - rc.y) || -1 }
+  const half = (nets.length * pitch) / 2
+  let stub = Math.max(half * 0.7, 2)
+  let Sc = cellAt(g, { x: rc.x, y: rc.y + nrm.y * stub })
+  while (!free[Sc] && stub < half * 3) { stub += h; Sc = cellAt(g, { x: rc.x, y: rc.y + nrm.y * stub }) }
+  const intoRow = DIRS.findIndex(([dx, dy]) => dx === 0 && dy === -nrm.y)
+  const finalRun = Math.ceil(half / h)
+  const runCells: number[] = []
+  for (let q = finalRun; q >= 0; q--) runCells.push(cellAt(g, { x: rc.x, y: rc.y + nrm.y * (stub + q * h) }))
+  const Sfar = runCells[0]!
+  const bandDir = new Int8Array(g.n).fill(-1)
+  const joinOk = new Uint8Array(g.n)
+  const occ2 = new Int16Array(g.n)
+  const markBand = (nodes: number[], dirs: number[]) => {
+    for (let q = 0; q < nodes.length; q++) { occ2[nodes[q]!] = 1; bandDir[nodes[q]!] = dirs[q]! }
+    // joins only on straights, clear of the band's ends and corners (2 cells each side)
+    for (let q = 2; q < nodes.length - 2; q++) {
+      let ok = true
+      for (let r = q - 2; r <= q + 2; r++) if (dirs[r] !== dirs[q]) ok = false
+      if (ok) joinOk[nodes[q]!] = 1
+    }
+  }
+  const band = (starts: number[], goal: (n: number, d: number) => boolean, hval: Float64Array) => {
+    const cn = new Float32Array(g.n)
+    for (let k = 0; k < g.n; k++) cn[k] = occ2[k]! > 0 ? Math.max(0.3, c[k]! - alpha) : c[k]!
+    const hv = Float64Array.from(hval, (v) => v * (1 - alpha))
+    return astar({ g, pass: free, c: cn, starts, goal, hval: hv, bend45: bendCost / 2, bend90: bendCost })
+  }
+  const order: Grp[] = []
+  const seen = new Set<number>()
+  const visit = (G: Grp) => { if (seen.has(G.id) || !G.children.length) return; seen.add(G.id); order.push(G); for (const ch of G.children) visit(all[ch]!) }
+  for (const r of [...live].sort((a, b) => b.lanes - a.lanes)) visit(r)
+  const phiS = S.distance([Sfar]).phi
+  let path: Pt[] | undefined
+  const branches: Pt[][] = []
+  const failed: string[] = []
+  for (const G of order) {
+    if (!path) {
+      const res = band([G.point], (n, d) => n === Sfar && d === intoRow, phiS)
+      if (!res) { failed.push(`trunk from group of ${G.lanes}`); continue }
+      const nodes = [...res.nodes, ...runCells.slice(1)], dirs = [...res.dirs, ...runCells.slice(1).map(() => intoRow)]
+      markBand(nodes, dirs)
+      path = [...toPolyline(g, nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })), { x: +rc.x.toFixed(3), y: +rc.y.toFixed(3) }]
+      continue
+    }
+    const res = band([G.point], (n, d) => joinOk[n] === 1 && bandDir[n]! >= 0 && turnSteps(d, bandDir[n]!) >= 1 && turnSteps(d, bandDir[n]!) <= 2, phiS)
+    if (!res) { failed.push(`branch from group of ${G.lanes}`); continue }
+    markBand(res.nodes, res.dirs)
+    branches.push(toPolyline(g, res.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
+  }
+  // the router's own hints: a pad it could not tap gets a one-lane branch through the clear exit it named
+  const forced: { name: string; x: number; y: number }[] = await Bun.file(`${out}/field-forced.json`).exists() ? await Bun.file(`${out}/field-forced.json`).json() : []
+  for (const f of forced) {
+    // a straight through the exit, square to pad -> exit, so the pad's foot lands mid-straight
+    const net = nets.find((n: any) => n.name === f.name)!
+    const ex = f.x - net.pad.x, ey = f.y - net.pad.y, el = Math.hypot(ex, ey) || 1
+    let res: any
+    for (let d = 0; d < 8 && !res; d++) {
+      const [dx, dy] = DIRS[d]!, L = Math.hypot(dx, dy)
+      if (Math.abs((dx * ex + dy * ey) / (L * el)) > 0.3) continue
+      const pre: number[] = []
+      let ok = true
+      for (let q = -3; q <= 2; q++) { const k = cellAt(g, { x: f.x + (dx / L) * q * h, y: f.y + (dy / L) * q * h }); if (!free[k]) { ok = false; break } if (pre.at(-1) !== k) pre.push(k) }
+      if (!ok) continue
+      const cn = new Float32Array(g.n); for (let k = 0; k < g.n; k++) cn[k] = occ2[k]! > 0 ? Math.max(0.3, c[k]! - alpha) : c[k]!
+      const r2 = astar({ g, pass: free, c: cn, starts: [], startStates: [pre.at(-1)! * 8 + d], goal: (nn, dd) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(dd, bandDir[nn]!) >= 1 && turnSteps(dd, bandDir[nn]!) <= 2, hval: Float64Array.from(phiS, (v) => v * (1 - alpha)), bend45: bendCost / 2, bend90: bendCost })
+      if (r2) res = { nodes: [...pre.slice(0, -1), ...r2.nodes], dirs: [...pre.slice(0, -1).map(() => d), ...r2.dirs] }
+    }
+    if (!res) { failed.push(`forced branch for ${f.name}`); continue }
+    markBand(res.nodes, res.dirs)
+    branches.push(toPolyline(g, res.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
+  }
+  // a tap longer than the bus's uncoupled reach becomes a one-lane branch of its own, from the pad
+  const MAXU = +(process.env.MAXU ?? 14)
+  for (let pass2 = 0; pass2 < 3; pass2++) {
+    const dG = edt(g, occ2)
+    for (const [i, n] of nets.entries()) {
+      if (dG[cellAt(g, n.pad)]! <= MAXU - 2) continue
+      const res = band(padCells[i]!, (nn, d) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(d, bandDir[nn]!) >= 1 && turnSteps(d, bandDir[nn]!) <= 2, phiS)
+      if (!res) { failed.push(`tap branch for ${n.name}`); continue }
+      markBand(res.nodes, res.dirs)
+      branches.push(toPolyline(g, res.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
+      break
+    }
+  }
+  await Bun.write(`${out}/field-guide-p7.json`, JSON.stringify({ path, branches, failed }, null, 1))
+  console.log(JSON.stringify({ guide: { trunkPts: path?.length, branches: branches.length, failed } }))
+}

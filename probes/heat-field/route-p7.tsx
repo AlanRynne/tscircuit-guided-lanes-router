@@ -41,7 +41,7 @@ export async function routeP7(label: string, bundle: any) {
   shot(overlayGuides(cj, guides), `${import.meta.dir}/out/p7-${label}.png`, view, 1400)
   const r = { label, routed, of: P.lines.length, vias, lengthMm: Math.round(len), drc: drc.length, s: +(ms / 1000).toFixed(1), issues }
   console.log(JSON.stringify(r))
-  return { ...r, guides }
+  return { ...r, guides, error: lastError }
 }
 if (import.meta.main) {
   if (which !== "heat") await routeP7("hand", handBundle)
