@@ -40,17 +40,17 @@ async function route(boardProps: Record<string, unknown>, extra: { stackup?: Sta
   return { report, errors, cj }
 }
 
-/** JLCPCB's 4-layer 1.6 mm stackup (JLC04161H-3313), as tscircuit core 0.0.2506 writes it. */
+/** JLCPCB's 4-layer 1.6 mm stackup (JLC04161H-3313), as tscircuit core 0.0.2543 writes it (core 0.0.2543 added loss_tangent to dielectrics). */
 const JLC4: StackupInput = {
   plated_hole_copper_thickness: 0.018,
   layers: [
     { layer_type: "soldermask", thickness: 0.01524, relative_permittivity: 3.8 },
     { layer_type: "copper", layer: "top", thickness: 0.035 },
-    { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1 },
+    { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1, loss_tangent: 0.015 },
     { layer_type: "copper", layer: "inner1", thickness: 0.0152 },
-    { layer_type: "dielectric", dielectric_type: "core", material_name: "NP-155F core", thickness: 1.265, relative_permittivity: 4.42 },
+    { layer_type: "dielectric", dielectric_type: "core", material_name: "NP-155F core", thickness: 1.265, relative_permittivity: 4.42, loss_tangent: 0.015 },
     { layer_type: "copper", layer: "inner2", thickness: 0.0152 },
-    { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1 },
+    { layer_type: "dielectric", dielectric_type: "prepreg", material_name: "3313 RC57%", thickness: 0.0994, relative_permittivity: 4.1, loss_tangent: 0.015 },
     { layer_type: "copper", layer: "bottom", thickness: 0.035 },
     { layer_type: "soldermask", thickness: 0.01524, relative_permittivity: 3.8 },
   ],
