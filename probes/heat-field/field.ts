@@ -423,6 +423,8 @@ export interface AstarInput {
   viaCost?: number
   viaRun?: number
   maxExpand?: number
+  /** per-node factor on bend costs (e.g. lanes already running there: a wide band's corner costs more) */
+  bendMul?: Float32Array
 }
 export interface AstarResult { nodes: number[]; dirs: number[]; cost: number; expanded: number }
 
@@ -461,7 +463,7 @@ export function astar(a: AstarInput): AstarResult | undefined {
       if (!pass[nn]) continue
       if (dx && dy && (!pass[l * g.n + j * g.nx + ni] || !pass[l * g.n + nj * g.nx + i])) continue
       const len = (dx && dy ? Math.SQRT2 : 1) * g.h
-      const step = len * (c[node]! + c[nn]!) / 2 + (tsteps === 1 ? a.bend45 : tsteps === 2 ? a.bend90 : 0)
+      const step = len * (c[node]! + c[nn]!) / 2 + (tsteps === 1 ? a.bend45 : tsteps === 2 ? a.bend90 : 0) * (tsteps && a.bendMul ? a.bendMul[node]! : 1)
       relax(st, nn * 8 + nd, gcur + step, nn)
     }
     // a via row: on a straight, room for `run` cells each side on both layers, then on along the same direction

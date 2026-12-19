@@ -9,7 +9,7 @@
  *     φ as the heuristic, other nets' bands priced
  *   bun probes/heat-field/plan2.ts p7|srj20   → out/plan-<board>.json
  */
-import { type Grid, type Pt, makeGrid, rasterize, edt, cellAt, astar, toPolyline } from "./field"
+import { type Grid, type Pt, makeGrid, rasterize, edt, cellAt, astar, toPolyline, ptOf } from "./field"
 import { shapesOf, LAYERS } from "./board"
 import { makeHeatSolver } from "./heat-direct"
 
@@ -46,12 +46,21 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
     for (const k of [...starts, ...goals]) pass[k] = 1
     const viaOk = new Uint8Array(g.n)
     if (g.nl > 1) for (let c = 0; c < g.n; c++) { let ok = true; for (let l = 0; l < g.nl; l++) if (D[l * g.n + c]! < half + o.via / 2) ok = false; viaOk[c] = ok ? 1 : 0 }
-    return { net, half, starts, goals, pass, viaOk }
+    const own = new Uint8Array(N); for (const k of starts) own[k] = 1
+    return { net, half, starts, goals, pass, viaOk, own }
   })
   const viaAny = new Uint8Array(g.n)
   if (g.nl > 1) for (let c = 0; c < g.n; c++) { let ok = true; for (let l = 0; l < g.nl; l++) if (D[l * g.n + c]! < o.via / 2) ok = false; viaAny[c] = ok ? 1 : 0 }
   const room = new Float32Array(N)
   for (let k = 0; k < N; k++) room[k] = free[k] ? o.openCost * Math.max(0, 1 - D[k]! / o.openRoom) ** 2 : 0
+  // the bus's tap pads: a guide over them blocks their taps; one beside them (within tap reach) serves them
+  const padMask = new Uint8Array(N)
+  for (const P of per) for (const p of P.net.A) padMask[cellAt(g, p)] = 1
+  const dPad = edt(g, padMask)
+  const padCost = +(process.env.PADCOST ?? 2), besideBonus = +(process.env.BESIDE ?? 0.3)
+  const maxU = +(process.env.MAXU ?? 14)
+  const pull = new Float32Array(N)
+  const pullK = +(process.env.PULL ?? 0)
   const setupMs = performance.now() - T0
 
   const stamp = (nodes: number[], r: number, into: Int16Array, sgn: number) => {
@@ -72,11 +81,13 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
   // a band centred on a cell holds as many lanes as the room there allows (both sides of the centreline)
   const capAt = new Int16Array(N)
   for (let k = 0; k < N; k++) capAt[k] = process.env.CAPMODE === "cell" ? cap : Math.max(1, Math.floor((2 * D[k]! + o.trace) / o.pitch))
-  const bundle = +(process.env.BUNDLE ?? 0.5)
+  const bundle = +(process.env.BUNDLE ?? 0.7)
+  const lanesW = process.env.LANEBEND !== "0"
+  const minRounds = +(process.env.MINR ?? 5)
   const occ = new Int16Array(N)
   const paths: (number[] | undefined)[] = nets.map(() => undefined)
-  const rounds: { round: number; overlapMm2: number; failed: number; factorMs: number; queryMs: number; searchMs: number; ms: number }[] = []
-  let best: { paths: (number[] | undefined)[]; overlap: number; failed: number } | undefined
+  const rounds: { longTaps?: number; round: number; overlapMm2: number; failed: number; factorMs: number; queryMs: number; searchMs: number; ms: number }[] = []
+  let best: { paths: (number[] | undefined)[]; overlap: number; failed: number; longTaps: number } | undefined
   const snaps: any[] = []
   let firstPhi: Float64Array | undefined
   const order = per.map((_, i) => i).sort((a, b) => per[b]!.net.lines - per[a]!.net.lines)
@@ -112,16 +123,19 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
       // (bands form), a full cell is dear (they spread)
       for (let k = 0; k < N; k++) {
         const oc = occ[k]!
-        let v = 1 + room[k]! + hist[k]!
+        let v = 1 + room[k]! + hist[k]! - pull[k]!
+        if (!P.own[k]) { const dp = dPad[k]!; if (dp < 1.0) v += padCost; else if (dp <= 3) v -= besideBonus }
         if (oc >= capAt[k]!) v += r === 0 ? 0.5 : pres
         else if (oc > 0) v -= bundle
         else if (dOcc[k]! <= g.h * 1.5) v -= bundle / 2
         cn[k] = Math.max(0.3, v)
       }
       const goalSet = new Uint8Array(N); for (const k of P.goals) goalSet[k] = 1
+      // a bend where k lanes already run is a corner for all of them
+      const bendMul = new Float32Array(N); for (let k = 0; k < N; k++) bendMul[k] = 1 + (lanesW ? occ[k]! : 0)
       const res = astar({
         g, pass: P.pass, c: cn, starts: P.starts, goal: (n) => goalSet[n] === 1, hval: phi,
-        bend45: o.bendCost / 2, bend90: o.bendCost,
+        bend45: o.bendCost / 2, bend90: o.bendCost, bendMul,
         via: g.nl > 1 ? P.viaOk : undefined, viaCost: P.net.lines * o.viaCost, viaRun: Math.ceil(2 / g.h),
       })
       searchMs += performance.now() - s0
@@ -135,10 +149,32 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
     console.error(JSON.stringify(rounds.at(-1)))
     snaps.push({ round: r, paths: paths.map((p) => (p ? toPolyline(g, p).map((q) => ({ x: +q.x.toFixed(2), y: +q.y.toFixed(2), layer: q.layer ?? 0 })) : [])), overlap: [...occ].map((v, k) => (v > capAt[k]! ? k : -1)).filter((k) => k >= 0) })
     if (r === 0) firstPhi = [...fields.values()][0]
-    if (!best || failed < best.failed || (failed === best.failed && overlap < best.overlap)) best = { paths: [...paths], overlap, failed }
-    if (overlap === 0 && failed === 0) break
+    // taps longer than maxUncoupled: the tree has to come nearer that pad, so cells round it get cheaper next round
+    const gt = guideTree(g, paths)
+    let longTaps = 0
+    const longSet = new Set<number>()
+    gt.taps.forEach((t, i) => {
+      let L = 0; for (let q = 1; q < t.length; q++) L += Math.hypot(t[q]!.x - t[q - 1]!.x, t[q]!.y - t[q - 1]!.y)
+      if (L <= maxU) return
+      longTaps++
+      longSet.add(i)
+      const pad = per[i]!.net.A[0]!, R = Math.ceil(maxU / g.h), k0 = cellAt(g, pad), i0 = k0 % g.nx, j0 = Math.floor(k0 / g.nx)
+      for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+        const ii = i0 + di, jj = j0 + dj
+        if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny) continue
+        const d = Math.hypot(di, dj) * g.h
+        if (d <= maxU) pull[jj * g.nx + ii] += pullK * (1 - d / maxU)
+      }
+    })
+    rounds.at(-1)!.longTaps = longTaps
+    // nets left with a long tap lead the next round: the tree then forms from their side
+    if (process.env.LEAD !== "0") order.sort((a, b) => (longSet.has(b) ? 1 : 0) - (longSet.has(a) ? 1 : 0))
+    console.error(`  long taps ${longTaps}`)
+    const better = !best || failed < best.failed || (failed === best.failed && (overlap > 0 || best.overlap > 0 ? overlap < best.overlap : longTaps < best.longTaps))
+    if (better) best = { paths: [...paths], overlap, failed, longTaps }
+    if (overlap === 0 && failed === 0 && longTaps === 0 && r + 1 >= minRounds) break
   }
-  const guide = guideTree(g, best!.paths)
+  const guide = guideTree(g, best!.paths, { maxU, pads: per.map((x) => x.net.A[0]!), keep: per.flatMap((x) => x.goals) })
   const corridors = best!.paths.map((p, i) => {
     const P = per[i]!
     if (!p) return { name: P.net.name, lines: P.net.lines, width: 0, path: [] as any[], vias: 0 }
@@ -184,7 +220,7 @@ if (import.meta.main) {
  * chains between junctions become guide polylines (vertices only where the direction changes). What is left of each
  * net (its pad stub) is a tap.
  */
-export function guideTree(g: Grid, paths: (number[] | undefined)[]) {
+export function guideTree(g: Grid, paths: (number[] | undefined)[], trim?: { maxU: number; pads: Pt[]; keep: number[] }) {
   const ew = new Map<string, number>()
   const adj = new Map<number, Set<number>>()
   for (const p of paths) {
@@ -205,7 +241,7 @@ export function guideTree(g: Grid, paths: (number[] | undefined)[]) {
   const pt = (n: number) => { const c = n % g.n; return { x: +(g.x0 + ((c % g.nx) + 0.5) * g.h).toFixed(2), y: +(g.y0 + (Math.floor(c / g.nx) + 0.5) * g.h).toFixed(2), layer: Math.floor(n / g.n) } }
   const w = (a: number, b: number) => ew.get(`${Math.min(a, b)},${Math.max(a, b)}`) ?? 0
   const used = new Set<string>()
-  const chains: { pts: { x: number; y: number; layer: number }[]; lanes: number; lengthMm: number }[] = []
+  const chains: { pts: { x: number; y: number; layer: number }[]; lanes: number; lengthMm: number; cells: number[]; trimmed?: boolean }[] = []
   const isNode = (n: number) => adj.get(n)!.size !== 2 || (() => { const [x, y] = [...adj.get(n)!]; return w(n, x!) !== w(n, y!) })()
   const walk = (s: number, nb: number) => {
     const nodes = [s, nb]; used.add(`${Math.min(s, nb)},${Math.max(s, nb)}`)
@@ -224,10 +260,30 @@ export function guideTree(g: Grid, paths: (number[] | undefined)[]) {
     }
     out.push(P.at(-1)!)
     let len = 0; for (let k = 1; k < P.length; k++) len += Math.hypot(P[k]!.x - P[k - 1]!.x, P[k]!.y - P[k - 1]!.y)
-    chains.push({ pts: out, lanes, lengthMm: +len.toFixed(1) })
+    chains.push({ pts: out, lanes, lengthMm: +len.toFixed(1), cells: nodes })
   }
   for (const [n, nb] of adj) if (isNode(n)) for (const m of nb) if (!used.has(`${Math.min(n, m)},${Math.max(n, m)}`)) walk(n, m)
   for (const [n, nb] of adj) for (const m of nb) if (!used.has(`${Math.min(n, m)},${Math.max(n, m)}`)) walk(n, m)
+  if (trim) {
+    // Alan's rule: a leaf goes when every pad it serves can tap what is left of the tree within maxUncoupled
+    const keep = new Set(trim.keep.map((k) => k % g.n))
+    const live = () => chains.filter((c) => !c.trimmed)
+    const deg = () => { const m = new Map<number, number>(); for (const c of live()) for (const e of [c.cells[0]!, c.cells.at(-1)!]) m.set(e, (m.get(e) ?? 0) + 1); return m }
+    for (let changed = true; changed; ) {
+      changed = false
+      const dg = deg()
+      for (const c of live().sort((a, b) => a.lengthMm - b.lengthMm)) {
+        const ends = [c.cells[0]!, c.cells.at(-1)!]
+        const leafEnd = ends.find((e) => dg.get(e) === 1 && !keep.has(e % g.n))
+        if (leafEnd === undefined || ends.every((e) => dg.get(e) === 1)) continue
+        const cellSet = new Set(c.cells)
+        const users = paths.map((p, i) => (p && p.filter((n) => cellSet.has(n)).length >= 2 ? i : -1)).filter((i) => i >= 0)
+        const rest = live().filter((x) => x !== c).flatMap((x) => x.cells).map((n) => ptOf(g, n))
+        const ok = users.every((i) => { const pd = trim.pads[i]!; return rest.some((q) => Math.hypot(q.x - pd.x, q.y - pd.y) <= trim.maxU) })
+        if (ok) { c.trimmed = true; changed = true; break }
+      }
+    }
+  }
   // taps: each net's part off the guide
   const taps = paths.map((p) => {
     if (!p) return []
