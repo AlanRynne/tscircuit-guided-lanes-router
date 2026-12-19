@@ -11,6 +11,7 @@ import type { BundleConfig, BundleQuality, GuidedPt, RelaxConfig, RelaxReport, S
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
 import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, laneOrderCrossings, planDirectPath } from "./autopath"
+import { type TapEnds, guessTapTree, tapEnds } from "./tap-guess"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -122,6 +123,13 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   // path: "auto" (src/autopath.ts): plan the guide, then route on it as on a drawn one; if that route fails in a
   // way another plan may avoid, plan again with other exits or stand-offs (planAndRoute).
   if (cfg.autoPath) {
+    // A tap tree (one end a row of pads on one part, the other pads spread over several parts): guess the tree.
+    const ends = tapTreeEnds(ctx, cfg, index)
+    if (ends) {
+      const { routed, guess, tries } = guessAndRoute(ctx, cfg, index, relax, opts, ends)
+      const report = { ...routed.report, autoPath: { path: guess.path, branches: guess.branches, layer: routed.report.layer ?? cfg.layer ?? "top", step: 0, standoff: [0, 0] as [number, number], expanded: 0, ...(tries.length ? { tries } : {}) } }
+      return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) } }
+    }
     const { routed, planned, cfg: used, tries, candidates } = planAndRoute(ctx, cfg, index, relax, opts)
     const report = { ...routed.report, autoPath: { path: planned.path, layer: planned.layer, step: planned.step, standoff: planned.standoff, expanded: planned.expanded, ...(tries.length ? { tries } : {}), ...(used.inwardExits ? { inward: true } : {}) } }
     return { ...routed, report: { ...report, ...(cfg.savedMiss ? { savedMiss: cfg.savedMiss } : {}) }, ...(candidates.length ? { candidates } : {}) }
@@ -129,6 +137,57 @@ export function routeBundleRelaxed(ctx: RouteContext, cfg: BundleConfig, index: 
   const routed = routeAndRelax(ctx, cfg, index, relax, opts)
   const report = routed.report
   return cfg.savedMiss ? { ...routed, report: { ...report, savedMiss: cfg.savedMiss } } : routed
+}
+
+/**
+ * path: "auto" on a tap tree: the ends, when the bus is one (no branches drawn, entry unset or "taps"). Undefined
+ * for a bus between two rows, which the direct planner plans. `entry: "taps"` with no row end is refused here.
+ */
+function tapTreeEnds(ctx: RouteContext, cfg: BundleConfig, index: number): TapEnds | undefined {
+  if (cfg.branches?.length || (cfg.entry !== undefined && cfg.entry !== "taps")) return undefined
+  const rb = resolveBundle(ctx.srj, cfg, index)
+  if (rb.kind !== "bus") return undefined
+  const ends = tapEnds(ctx.srj, rb)
+  if (!ends && cfg.entry === "taps")
+    throw new GuidedLanesError("AUTO_NO_ROW", rb.label, 'path: "auto" plans a tap tree from a row of pads on one part (where the trunk ends) to pads on other parts, and no part holds one pad of every line')
+  return ends
+}
+
+/** Guesses of one tap tree, at most: each refusal that names a pad gives that pad a run of its own in the next. */
+const GUESS_TRIES = 6
+
+/**
+ * path: "auto" on a tap tree (D-0xx): guess the tree as a designer would sketch it (src/tap-guess.ts), then route it
+ * with the guides planner as a drawn tree. When the guides planner can't tap a pad, the next guess gives that pad a
+ * run of its own. A refusal carries the last guess (`guess`), so the designer starts from it instead of nothing.
+ */
+function guessAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, relax: ResolvedRelaxOptions | undefined, opts: PipelineOptions, ends: TapEnds) {
+  const rb = resolveBundle(ctx.srj, { ...cfg, entry: "taps" }, index)
+  const tree = typeof cfg.tree === "object" ? cfg.tree : {}
+  const forced: number[] = []
+  const tries: string[] = []
+  let first: GuidedLanesError | undefined
+  let last: { path: GuidedPt[]; branches: GuidedPt[][] } | undefined
+  for (let k = 0; k < GUESS_TRIES; k++) {
+    const g = stage("autopath", () => guessTapTree(ctx.srj, rb, ends, forced))
+    if (!g) break
+    last = { path: g.path, branches: g.branches }
+    const c: BundleConfig = { ...cfg, autoPath: false, entry: "taps", path: g.path, branches: g.branches, tree: { ...tree, planner: tree.planner ?? "guides" } }
+    try {
+      return { routed: routeAndRelax(ctx, c, index, relax, opts), guess: last, tries }
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      first ??= e
+      tries.push(e.message.replace(/ \[guided-lanes:[^\]]*\]$/, "").slice(0, 200))
+      const pad = e.hint?.pad ?? e.at
+      const i = rb.connections.findIndex((cn) => cn.name === pad || cn.pointsToConnect.some((p) => (p as { pcb_port_id?: string }).pcb_port_id === pad))
+      if (e.code !== "TREE_NO_ROUTE" || i < 0 || forced.includes(i)) break
+      forced.push(i)
+    }
+  }
+  const err = first ?? new GuidedLanesError("AUTO_NO_ROW", rb.label, "the tree guess found no way across the board to some of the pads")
+  if (last) err.guess = last
+  throw err
 }
 
 /** One planned and routed guide of a `path: "auto"` bundle, graded. */

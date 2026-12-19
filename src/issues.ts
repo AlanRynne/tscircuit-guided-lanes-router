@@ -167,6 +167,20 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // BUNDLE_DOES_NOT_FIT's "make room" question: a split is one more way to make room, so it goes in there (D-036).
   let makeRoom: DesignFix | undefined
   const path = Array.isArray(guide.path) ? (guide.path as GuidedPt[]) : undefined
+  // path: "auto" guessed a tap tree that didn't route: the guess is the designer's starting point (D-0xx), never
+  // nothing. Where the refusal is the row's wiring order, the guess with the row rewired is the other way.
+  if (err.guess) {
+    const start: BundleInput = { ...guide, entry: "taps", path: err.guess.path, branches: err.guess.branches }
+    const order = err.code === "SWAP_NO_ROOM" || err.code === "LANE_ORDER_MISMATCH"
+    fixes.push({
+      kind: "design",
+      question: order ? "The guessed tree delivers the lines to the row in another order than it is wired. Rewire the row, or edit the guess?" : "The router guessed this tree, and it didn't route. Start from the guess and move what the refusal names?",
+      options: [
+        ...(order ? [{ label: "Rewire the row", consequence: "wire the row's pins in the order this guide delivers the lines (suggestPinOrder(board, guide) gives it), then route", guide: start }] : []),
+        { label: "Start from the guess", consequence: "write the guessed trunk and branches into the source as the bus's guide, then move the branch the refusal names", guide: start },
+      ],
+    })
+  }
   // Boxed in by a bus routed before it (D-031): saved copper doesn't move, so the cheapest fix is to route the two
   // again in one run, where they negotiate for the room. First, before any change to this bus's own guide.
   const saved = (ctx.blockedBy ?? []).filter((b) => b.saved).map((b) => b.bus)

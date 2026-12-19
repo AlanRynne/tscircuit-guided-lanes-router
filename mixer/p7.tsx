@@ -12,7 +12,7 @@ export const SIGNALS: [string, string][] = [...STRIP_SIGNALS, ["WIPER", "FD .pin
 export const GNDTRACE = !!process.env.GNDTRACE
 /** V3TRACE=1: 3V3 (the four fader FD pin3) likewise, one more XB pad. */
 export const V3TRACE = !!process.env.V3TRACE
-const ALL = [
+export const P7_ALL = [
   ...[1, 2, 3, 4].flatMap((n) => SIGNALS.map(([s, p]) => ({ name: `CH${n}_${s}`, pin: stripPin(n, p) }))),
   ...TRANSPORT.map((t, i) => ({ name: t.net, pin: `.TRANSPORT .SWT${i + 1} .pin1` })),
   ...NAV.map((t, i) => ({ name: t.net, pin: `.NAV .SWN${i + 1} .pin1` })),
@@ -20,7 +20,7 @@ const ALL = [
   ...(V3TRACE ? [{ name: "V3V3_LANE", pin: stripPin(1, "FD .pin3") }] : []),
 ]
 /** Breakout order, pin1 rightmost: from BO_ORDER (comma-separated names), else the listing order. */
-const ORDER: string[] = process.env.BO_ORDER ? process.env.BO_ORDER.split(",") : ALL.map((l) => l.name)
+const ORDER: string[] = process.env.BO_ORDER ? process.env.BO_ORDER.split(",") : P7_ALL.map((l) => l.name)
 export const P7_LINES = ORDER
 const mid = (a: number, b: number) => Math.round(((CH_X[a]! + CH_X[b]!) / 2) * 100) / 100
 /** The breakout row (top centre, between strips 2 and 3), the collecting run's height, and the pair gaps. */
@@ -31,7 +31,7 @@ export const GAP_X = [mid(0, 1), mid(2, 3)]
 export const KEY_GUIDE_X = +(process.env.KEYX ?? 47)
 /** The NAV keys' guide, coming down into the right run clear of the key column's corner. */
 export const NAV_GUIDE_X = +(process.env.NAVX ?? 41)
-const padX = (i: number) => ((ORDER.length - 1) / 2 - i) * BO.pitch
+const padX = (i: number, n = ORDER.length) => ((n - 1) / 2 - i) * BO.pitch
 
 const Keys = ({ name, prefix, keys }: { name: string; prefix: string; keys: typeof TRANSPORT }) => (
   <>
@@ -42,7 +42,8 @@ const Keys = ({ name, prefix, keys }: { name: string; prefix: string; keys: type
   </>
 )
 
-export const p7Board = (lanes: React.ReactNode) => (
+/** `order`: the breakout row's wiring, pin1 first (default BO_ORDER, else the listing order). */
+export const p7Board = (lanes: React.ReactNode, order: string[] = ORDER) => (
   <board outline={[{ x: -76, y: -84 }, { x: 63.5, y: -84 }, { x: 63.5, y: 66 }, { x: -76, y: 66 }]} layers={4} solderMaskColor="black" silkscreenColor="white">
     {lanes}
     <PlanesP phase={PL} />
@@ -54,11 +55,11 @@ export const p7Board = (lanes: React.ReactNode) => (
     <Keys name="NAV" prefix="SWN" keys={NAV} />
     {/* The breakout row: one pad per line, the only stand-in part. */}
     <chip name="XB" pcbX={BO.x} pcbY={BO.y}
-      footprint={<footprint>{ORDER.map((sig, i) => (
-        <smtpad key={sig} shape="rect" width="0.2mm" height="0.8mm" pcbX={padX(i)} pcbY={0} portHints={[`pin${i + 1}`]} />
+      footprint={<footprint>{order.map((sig, i) => (
+        <smtpad key={sig} shape="rect" width="0.2mm" height="0.8mm" pcbX={padX(i, order.length)} pcbY={0} portHints={[`pin${i + 1}`]} />
       ))}</footprint>} />
-    {ORDER.map((name, i) => <trace key={name} name={name} from={`.XB > .pin${i + 1}`} to={ALL.find((l) => l.name === name)!.pin} thickness={0.2} routingPhaseIndex={0} />)}
-    <bus name="STRIPS" routingPhaseIndex={0} pcbTraceWidth="0.2mm" connections={ORDER} />
+    {order.map((name, i) => <trace key={name} name={name} from={`.XB > .pin${i + 1}`} to={P7_ALL.find((l) => l.name === name)!.pin} thickness={0.2} routingPhaseIndex={0} />)}
+    <bus name="STRIPS" routingPhaseIndex={0} pcbTraceWidth="0.2mm" connections={order} />
   </board>
 )
 export default () => p7Board(null)

@@ -874,7 +874,7 @@ export interface BundleReport {
    * how far each end starts in front of its pads (mm), and the search states expanded. `tries`: plans that were
    * refused before this one (other exits, larger stand-offs), each with its refusal's code.
    */
-  autoPath?: { path: GuidedPt[]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[]; inward?: boolean }
+  autoPath?: { path: GuidedPt[]; branches?: GuidedPt[][]; layer: string; step: number; standoff: [number, number]; expanded: number; tries?: string[]; inward?: boolean }
   /** Set when the guide's ends were snapped onto the pads (`snap`): sideways shift of each end, mm, + to the path's left. */
   snapped?: { start: number; end: number }
   /**
