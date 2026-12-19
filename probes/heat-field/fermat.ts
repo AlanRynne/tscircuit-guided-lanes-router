@@ -8,16 +8,15 @@
  * going their own way (Σ φ_row at the pads).
  *   bun probes/heat-field/fermat.ts   → out/fermat-p7.json
  */
-import { makeGrid, rasterize, edt, cellAt, astar, ptOf, type Pt } from "./field"
+import { makeGrid, rasterize, edt, cellAt, astar, ptOf, toPolyline, type Pt } from "./field"
 import { shapesOf, LAYERS } from "./board"
 import { makeHeatSolver } from "./heat-direct"
-import { guideTree } from "./plan2"
 
 const out = `${import.meta.dir}/out`
 const { srj } = await Bun.file(`${out}/p7.srj.json`).json()
 const T0 = performance.now()
 const h = 1, pitch = 0.4, trace = 0.2, clearance = 0.15
-const alpha = +(process.env.ALPHA ?? 0.5), GROUP = +(process.env.GROUP ?? 30), bendCost = 2
+const alpha = +(process.env.ALPHA ?? 0.5), bendCost = 2
 const g = makeGrid(srj.bounds, h, 1)
 const blocked = rasterize(g, shapesOf(srj, LAYERS(srj.layerCount)), trace / 2 + clearance, srj.outline, (srj.minBoardEdgeClearance ?? 0.2) + trace / 2)
 const free = new Uint8Array(g.n); for (let k = 0; k < g.n; k++) free[k] = blocked[k] ? 0 : 1
@@ -36,55 +35,83 @@ const nets = srj.connections.map((cn: any) => ({ name: cn.name, pad: cn.pointsTo
 const S = makeHeatSolver({ g, free, c })
 const rowCells = nets.flatMap((n: any) => near(n.pin, 1.2))
 const phiRow = S.distance(rowCells).phi
-// groups by single linkage
-const parent = nets.map((_: any, i: number) => i)
-const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
-for (let a = 0; a < nets.length; a++) for (let b = a + 1; b < nets.length; b++)
-  if (Math.hypot(nets[a].pad.x - nets[b].pad.x, nets[a].pad.y - nets[b].pad.y) < GROUP) parent[find(a)] = find(b)
-const groups = new Map<number, number[]>()
-nets.forEach((_: any, i: number) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), i]) })
-const result: any[] = []
-let queries = 0
-for (const members of groups.values()) {
-  const m = members.length
-  const dist = members.map((i) => { queries++; return S.distance(near(nets[i].pad, 1.2)).phi })
-  let best = -1, bestCost = Infinity
-  for (let k = 0; k < g.n; k++) {
-    if (!free[k] || !Number.isFinite(phiRow[k]!)) continue
-    let s = alpha * m * phiRow[k]!
-    for (const d of dist) { s += d[k]!; if (s >= bestCost) break }
-    if (s < bestCost) { bestCost = s; best = k }
+// band weight: the first lane costs 1/mm, each extra lane alpha/mm (a band is cheaper than separate strands)
+const w = (m: number) => 1 + alpha * (m - 1)
+const padCells = nets.map((n: any) => near(n.pad, 1.2))
+const dPad = padCells.map((cs: number[]) => S.distance(cs).phi)
+let queries = 1 + nets.length
+const N = g.n
+// Hierarchical: a group is a collecting point with its lanes. Merging A and B finds the point x where
+//   w(mA)·dA(x) + w(mB)·dB(x) + w(mA+mB)·φ_row(x)
+// is least (dA, dB = field distance from each group's point: one query per new group). A merge is kept while it
+// saves cost against A and B each running their own band to the row. Singletons are the pads themselves.
+interface Grp { id: number; members: number[]; point: number; lanes: number; sub: number; score: number; dist: Float64Array; children: number[] }
+const all: Grp[] = []
+const fin = (a: Float64Array) => Float64Array.from(a, (v) => (Number.isFinite(v) ? v : 1e9))
+let live: Grp[] = nets.map((_: any, i: number) => {
+  const pc = padCells[i]!
+  const point = pc.reduce((b: number, k: number) => (phiRow[k]! < phiRow[b]! ? k : b), pc[0]!)
+  const G: Grp = { id: all.length, members: [i], point, lanes: 1, sub: 0, score: phiRow[point]!, dist: fin(dPad[i]!), children: [] }
+  all.push(G); return G
+})
+const pairCache = new Map<string, { score: number; best: number; join: number }>()
+const merges: { a: number; b: number; saving: number }[] = []
+for (;;) {
+  let bp: [Grp, Grp] | undefined, bestSave = 1e-6, br: any
+  for (let x = 0; x < live.length; x++) for (let y = x + 1; y < live.length; y++) {
+    const A = live[x]!, B = live[y]!, kk = `${A.id},${B.id}`
+    let r = pairCache.get(kk)
+    if (!r) {
+      const wa = w(A.lanes), wb = w(B.lanes), wm = w(A.lanes + B.lanes)
+      let best = -1, v = Infinity
+      for (let k = 0; k < N; k++) {
+        if (!free[k]) continue
+        const c2 = wa * A.dist[k]! + wb * B.dist[k]! + wm * phiRow[k]!
+        if (c2 < v) { v = c2; best = k }
+      }
+      r = { score: A.sub + B.sub + v, best, join: v - wm * phiRow[best]! }
+      pairCache.set(kk, r)
+    }
+    const save = A.score + B.score - r.score
+    if (save > bestSave) { bestSave = save; bp = [A, B]; br = r }
   }
-  const alone = members.reduce((s, i) => s + Math.min(...near(nets[i].pad, 1.2).map((k) => phiRow[k]!)), 0)
-  result.push({ members, at: ptOf(g, best), cost: +bestCost.toFixed(1), alone: +alone.toFixed(1), collects: bestCost < alone, best })
+  if (!bp) break
+  const [A, B] = bp
+  queries++
+  const M: Grp = { id: all.length, members: [...A.members, ...B.members], point: br.best, lanes: A.lanes + B.lanes, sub: A.sub + B.sub + br.join, score: br.score, dist: fin(S.distance([br.best]).phi), children: [A.id, B.id] }
+  all.push(M)
+  merges.push({ a: A.id, b: B.id, saving: +bestSave.toFixed(1) })
+  live = live.filter((g2) => g2 !== A && g2 !== B)
+  live.push(M)
 }
-// paths: band from each collecting point to the row, each pad to its group's point (sharing is cheaper: they bundle)
-const paths: (number[] | undefined)[] = []
+console.error(`merges ${merges.length}, roots: ${live.map((r) => r.lanes).join(", ")}`)
+// route the tree: each node's band from its point to its parent's point (roots to the row), lanes = its members
+const parentOf = new Map<number, Grp>()
+for (const G of all) for (const ch of G.children) parentOf.set(ch, G)
 const occ = new Int16Array(g.n)
-const route = (starts: number[], goals: number[], hval?: Float64Array) => {
+const edges: { lanes: number; nodes: number[]; tap: boolean }[] = []
+const routeTo = (starts: number[], goals: number[], hval: Float64Array) => {
   const goal = new Uint8Array(g.n); for (const k of goals) goal[k] = 1
-  const cn = new Float32Array(g.n); for (let k = 0; k < g.n; k++) cn[k] = Math.max(0.3, c[k]! - (occ[k]! > 0 ? alpha : 0))
-  const res = astar({ g, pass: free, c: cn, starts, goal: (n) => goal[n] === 1, hval, bend45: bendCost / 2, bend90: bendCost })
-  if (res) for (const n of res.nodes) occ[n]++
+  const res = astar({ g, pass: free, c, starts, goal: (n) => goal[n] === 1, hval, bend45: bendCost / 2, bend90: bendCost })
   return res?.nodes
 }
-const trunks: { group: number; nodes: number[]; lanes: number }[] = []
-for (const [gi, R] of result.entries()) {
-  if (!R.collects) continue
-  const t = route([R.best], rowCells, phiRow)
-  if (t) trunks.push({ group: gi, nodes: t, lanes: R.members.length })
+const usedIds = new Set<number>()
+const walk = (G: Grp) => {
+  if (usedIds.has(G.id)) return
+  usedIds.add(G.id)
+  const P = parentOf.get(G.id)
+  const starts = G.children.length ? [G.point] : padCells[G.members[0]!]!
+  const nodes = P ? routeTo(starts, [P.point], P.dist) : routeTo(starts, rowCells, phiRow)
+  if (nodes) edges.push({ lanes: G.lanes, nodes, tap: !G.children.length })
+  for (const ch of G.children) walk(all[ch]!)
 }
-for (const [gi, R] of result.entries()) {
-  const d = R.collects ? (queries++, S.distance([R.best]).phi) : undefined
-  for (const i of R.members) {
-    if (R.collects) {
-      const branch = route(near(nets[i].pad, 1.2), [R.best], d)
-      const trunk = trunks.find((t) => t.group === gi)
-      paths[i] = branch && trunk ? [...branch, ...trunk.nodes.slice(1)] : branch
-    } else paths[i] = route(near(nets[i].pad, 1.2), near(nets[i].pin, 1.2), phiRow)
-  }
-}
-const guide = guideTree(g, paths, { maxU: 14, pads: nets.map((n: any) => n.pad), keep: rowCells })
+for (const r of live) walk(r)
 const ms = Math.round(performance.now() - T0)
-await Bun.write(`${out}/fermat-p7.json`, JSON.stringify({ groups: result.map((r) => ({ ...r, best: undefined })), guide, ms, factorMs: Math.round(S.factorMs), queries, g, free: [...free] }))
-console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, groups: result.map((r) => ({ n: r.members.length, at: r.at, cost: r.cost, alone: r.alone, collects: r.collects })) }))
+const poly = (nodes: number[]) => toPolyline(g, nodes).map((q) => ({ x: +q.x.toFixed(2), y: +q.y.toFixed(2) }))
+await Bun.write(`${out}/fermat-tree-p7.json`, JSON.stringify({
+  ms, factorMs: Math.round(S.factorMs), queries, alpha, merges,
+  points: all.filter((G) => G.children.length).map((G) => ({ ...ptOf(g, G.point), lanes: G.lanes })),
+  edges: edges.map((e) => ({ lanes: e.lanes, tap: e.tap, pts: poly(e.nodes) })),
+  roots: live.map((r) => ({ lanes: r.lanes, members: r.members })),
+}))
+console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merges: merges.length, roots: live.map((r) => r.lanes), tapMm: Math.round(edges.filter((e) => e.tap).reduce((s, e) => s + e.nodes.length, 0) * h) }))
