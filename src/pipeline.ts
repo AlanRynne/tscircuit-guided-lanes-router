@@ -6,7 +6,7 @@ import { parseLength } from "./units"
 import { defaultCornerLength, minSegmentLength, netMatcher, obstacleShape, resolveBundle, type ResolvedBundle, type RoutedBundle } from "./bundle"
 import { cleanPath } from "./path"
 import { QUALITY_BOUNDS, measureQuality } from "./quality"
-import { routeBundle, routePlan, type RouteContext } from "./router"
+import { planBundle, routeBundle, routePlan, type RouteContext } from "./router"
 import type { BundleConfig, BundleQuality, GuidedPt, RelaxConfig, RelaxReport, SrjWire, ViaRowReport } from "./types"
 import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
@@ -153,8 +153,8 @@ function tapTreeEnds(ctx: RouteContext, cfg: BundleConfig, index: number): TapEn
   return ends
 }
 
-/** Guesses of one tap tree, at most: each refusal that names a pad gives that pad a run of its own in the next. */
-const GUESS_TRIES = 6
+/** Guesses of one tap tree, at most: each refusal that names a pad gives that pad a run of its own in the next (a plan check each, well under a second). */
+const GUESS_TRIES = 12
 
 /**
  * path: "auto" on a tap tree (D-0xx): guess the tree as a designer would sketch it (src/tap-guess.ts), then route it
@@ -165,24 +165,55 @@ function guessAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, rela
   const rb = resolveBundle(ctx.srj, { ...cfg, entry: "taps" }, index)
   const tree = typeof cfg.tree === "object" ? cfg.tree : {}
   const forced: number[] = []
+  // Where the planner said a forced pad can leave, when it said.
+  const exits = new Map<number, Pt>()
   const tries: string[] = []
   let first: GuidedLanesError | undefined
   let last: { path: GuidedPt[]; branches: GuidedPt[][] } | undefined
+  const padOf = (e: GuidedLanesError) => {
+    const pad = e.hint?.pad ?? e.at
+    return rb.connections.findIndex((cn) => cn.name === pad || cn.pointsToConnect.some((p) => (p as { pcb_port_id?: string }).pcb_port_id === pad))
+  }
   for (let k = 0; k < GUESS_TRIES; k++) {
-    const g = stage("autopath", () => guessTapTree(ctx.srj, rb, ends, forced))
+    const g = stage("autopath", () => guessTapTree(ctx.srj, rb, ends, forced, cfg.maxUncoupled !== undefined ? rb.maxUncoupled : undefined, exits))
     if (!g) break
     last = { path: g.path, branches: g.branches }
-    const c: BundleConfig = { ...cfg, autoPath: false, entry: "taps", path: g.path, branches: g.branches, tree: { ...tree, planner: tree.planner ?? "guides" } }
+    // The guides planner routes the guess as drawn; a bus whose vias the planner places (vias: "auto") keeps its tree
+    // setting, as the guides planner places none.
+    const c: BundleConfig = { ...cfg, autoPath: false, entry: "taps", path: g.path, branches: g.branches, tree: cfg.vias === "auto" ? (cfg.tree ?? "auto") : { ...tree, planner: tree.planner ?? "guides" } }
+    // First the tree alone, with the lines free to take any pin of the row: does every pad get a tap? A pad that
+    // doesn't gets a run of its own in the next guess. Cheaper than stage 1, and the row's wiring can't spoil it.
     try {
-      return { routed: routeAndRelax(ctx, c, index, relax, opts), guess: last, tries }
+      stage("autopath", () => planBundle(ctx.srj, { ...c, tree: { ...(typeof c.tree === "object" ? c.tree : {}), pins: "free" } } as BundleConfig, index, ctx.routed))
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e
       tries.push(e.message.replace(/ \[guided-lanes:[^\]]*\]$/, "").slice(0, 200))
-      const pad = e.hint?.pad ?? e.at
-      const i = rb.connections.findIndex((cn) => cn.name === pad || cn.pointsToConnect.some((p) => (p as { pcb_port_id?: string }).pcb_port_id === pad))
-      if (e.code !== "TREE_NO_ROUTE" || i < 0 || forced.includes(i)) break
-      forced.push(i)
+      const i = padOf(e)
+      if (e.code !== "TREE_NO_ROUTE" || i < 0) break
+      if (!forced.includes(i)) forced.push(i)
+      // Forced already and still refused: once more, its run reaching the clear exit the planner names.
+      else if (e.hint?.exit && !exits.has(i)) exits.set(i, e.hint.exit)
+      else break
+      continue
+    }
+    // The tree taps every pad: route it as wired.
+    try {
+      return { routed: routeAndRelax(ctx, c, index, relax, opts), guess: last, tries }
+    } catch (e) {
+      if (!(e instanceof GuidedLanesError)) throw e
+      // A pad the wired tree can't tap gets a run of its own, as above.
+      const i = padOf(e)
+      if (e.code === "TREE_NO_ROUTE" && i >= 0 && !forced.includes(i) && k + 1 < GUESS_TRIES) {
+        tries.push(e.message.replace(/ \[guided-lanes:[^\]]*\]$/, "").slice(0, 200))
+        forced.push(i)
+        continue
+      }
+      // With its pins free the tree plans; as wired it doesn't. Rewiring the row is one way (a stand-in row's
+      // order is the designer's to change), editing the guess the other.
+      e.guess = last
+      if (tree.pins !== "free") e.guessRewire = true
+      throw e
     }
   }
   const err = first ?? new GuidedLanesError("AUTO_NO_ROW", rb.label, "the tree guess found no way across the board to some of the pads")

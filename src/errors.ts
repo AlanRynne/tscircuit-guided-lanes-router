@@ -130,6 +130,8 @@ export class GuidedLanesError extends Error {
   roundPad?: boolean
   /** path: "auto" on a tap tree: the tree it guessed last (trunk and branches), to start a drawn guide from. */
   guess?: { path: import("./types").GuidedPt[]; branches: import("./types").GuidedPt[][] }
+  /** path: "auto" on a tap tree: the guess plans with the row's pins free, so rewiring the row is a fix. */
+  guessRewire?: boolean
   /** path: "auto": the two ends are wired in different orders, so some lanes must cross (brief D-033). */
   laneOrder?: LaneOrder
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {

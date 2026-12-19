@@ -35,6 +35,8 @@ const REACH = 3
 const FORCED_REACH = 2.5
 /** A pad within this of a run already in the tree taps it, and needs no run of its own (mm; under the 14 mm the guides planner widens maxUncoupled to first). */
 const TAPS = 12
+/** With maxUncoupled set, a pad taps a run only this much nearer than it allows (mm): room for the tap's jog. */
+const TAP_SLACK = 2
 /** Bends cost this much run (mm). */
 const BEND = 8
 /** Cells nearer an obstacle than the whole bundle's half width cost more, up to OPEN_COST times: runs keep to channels the lanes fit. */
@@ -84,7 +86,9 @@ function partsOfPorts(srj: SimpleRouteJsonInput): Map<string, string> {
 }
 
 /** Plan the guess. Undefined when the grid finds no way to some group. */
-export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends: TapEnds, forced: number[] = []): TapGuess | undefined {
+export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends: TapEnds, forced: number[] = [], maxUncoupled?: number, exits: Map<number, Pt> = new Map()): TapGuess | undefined {
+  // How far beside a run a pad may sit and tap it: the bus's maxUncoupled when set, else what the guides planner widens to.
+  const taps = maxUncoupled !== undefined ? Math.max(STEP * 4, Math.min(TAPS, maxUncoupled - TAP_SLACK)) : TAPS
   const partOf = partsOfPorts(srj)
   const lanes = ends.row.length
   const half = (lanes * rb.pitch) / 2
@@ -140,8 +144,8 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
   const ax = horizontalRow ? { x: 1, y: 0 } : { x: 0, y: 1 }
   const along = (p: Pt) => p.x * ax.x + p.y * ax.y
   const at0 = along(c)
-  const lo = Math.min(...ends.taps.map(along)) - at0
-  const hi = Math.max(...ends.taps.map(along)) - at0
+  let lo = Math.min(...ends.taps.map(along)) - at0
+  let hi = Math.max(...ends.taps.map(along)) - at0
   const cc = cellOf(c)
   const lineCells = (tOff: number, u0: number, u1: number) => {
     const out: number[] = []
@@ -162,7 +166,20 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
       break
     }
   }
-  if (tRun === undefined || !run) return undefined
+  // No straight across the taps' extent is free (parts right in front of the row): no run, the trunk alone goes
+  // on out of the row and the pads tap it or join it by runs of their own.
+  if (tRun === undefined || !run) {
+    for (let tOff = Math.ceil((margin + 1) / STEP) * STEP; tOff <= 20 && tRun === undefined; tOff += STEP) {
+      const cells = lineCells(tOff, 0, 0)
+      if (cells && !blocked[cells[0]!]) {
+        tRun = tOff
+        run = cells
+      }
+    }
+    if (tRun === undefined || !run) return undefined
+    lo = 0
+    hi = 0
+  }
   // Nothing else runs between the row and the run, beside the stub.
   const w = Math.ceil((half + margin) / STEP)
   const sc = cellOf({ x: c.x + n.x * tRun, y: c.y + n.y * tRun })
@@ -180,13 +197,17 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
   const goal = new Int32Array(nx * ny).fill(-1)
   const near = new Float32Array(nx * ny).fill(Infinity)
   pads.forEach((p, pi) => {
-    const a = cellOf({ x: p.x - REACH, y: p.y - REACH })
-    const z = cellOf({ x: p.x + REACH, y: p.y + REACH })
+    const R = Math.max(REACH, exits.has(pi) ? dist(p, exits.get(pi)!) + STEP * 2 : 0)
+    const a = cellOf({ x: p.x - R, y: p.y - R })
+    const z = cellOf({ x: p.x + R, y: p.y + R })
     for (let j = Math.max(0, a.j); j <= Math.min(ny - 1, z.j); j++)
       for (let i = Math.max(0, a.i); i <= Math.min(nx - 1, z.i); i++) {
         const k = idx(i, j)
         const d = dist(ptOf(k), p)
-        if (!blocked[k] && d <= (forced.includes(pi) ? FORCED_REACH : REACH) && d < near[k]!) {
+        // A pad the planner said where it can leave (its clear exit) is reached there.
+        const exit = exits.get(pi)
+        if (exit && dist(ptOf(k), exit) > STEP * 1.5) continue
+        if (!blocked[k] && (exit || d <= (forced.includes(pi) ? FORCED_REACH : REACH)) && d < near[k]!) {
           goal[k] = pi
           near[k] = d
         }
@@ -209,7 +230,7 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
     pads.forEach((p, pi) => {
       if (joined.has(pi) || forced.includes(pi)) return
       for (let q = 0; q + 1 < line.length; q++)
-        if (pointSegDist(p, line[q]!, line[q + 1]!) <= TAPS) {
+        if (pointSegDist(p, line[q]!, line[q + 1]!) <= taps) {
           joined.add(pi)
           order.push(pi)
           return
@@ -217,7 +238,7 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
     })
   for (const r of runs) tapsRun(r)
   // Spines: straight branches square off the run, down the open channels between parts, the way a designer draws
-  // them. Pads within TAPS beside a spine tap it. Picked greedily: the spine that serves the most pads for its length.
+  // them. Pads within `taps` beside a spine tap it. Picked greedily: the spine that serves the most pads for its length.
   const perp = (p: Pt) => (p.x - c.x) * n.x + (p.y - c.y) * n.y
   const spines: { u: number; s: number }[] = []
   for (;;) {
@@ -248,7 +269,7 @@ export function guessTapTree(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
           if (joined.has(pi) || forced.includes(pi)) return
           const side = Math.abs(along(p) - at0 - u)
           // A pad in line with the spine can't tap it square: it needs room beside the straight for its exit and jog.
-          if (side > TAPS || side < TAP_SIDE) return
+          if (side > taps || side < TAP_SIDE) return
           const off = s * (perp(p) - tRun)
           if (off > reach + REACH) stranded++
           if (off < -1 || off > reach + REACH) return

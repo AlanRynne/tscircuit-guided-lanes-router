@@ -171,10 +171,10 @@ export function fixesFor(err: GuidedLanesError, guide: BundleInput, ctx: FixCont
   // nothing. Where the refusal is the row's wiring order, the guess with the row rewired is the other way.
   if (err.guess) {
     const start: BundleInput = { ...guide, entry: "taps", path: err.guess.path, branches: err.guess.branches }
-    const order = err.code === "SWAP_NO_ROOM" || err.code === "LANE_ORDER_MISMATCH"
+    const order = !!err.guessRewire || err.code === "SWAP_NO_ROOM" || err.code === "LANE_ORDER_MISMATCH"
     fixes.push({
       kind: "design",
-      question: order ? "The guessed tree delivers the lines to the row in another order than it is wired. Rewire the row, or edit the guess?" : "The router guessed this tree, and it didn't route. Start from the guess and move what the refusal names?",
+      question: order ? "The guessed tree taps every pad with the row's pins free, but not as the row is wired. Rewire the row, or edit the guess?" : "The router guessed this tree, and it didn't route. Start from the guess and move what the refusal names?",
       options: [
         ...(order ? [{ label: "Rewire the row", consequence: "wire the row's pins in the order this guide delivers the lines (suggestPinOrder(board, guide) gives it), then route", guide: start }] : []),
         { label: "Start from the guess", consequence: "write the guessed trunk and branches into the source as the bus's guide, then move the branch the refusal names", guide: start },
