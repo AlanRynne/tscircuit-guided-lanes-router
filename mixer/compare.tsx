@@ -1,4 +1,8 @@
-/** Route a mixer problem's lane phase with guided-lanes and with tscircuit's default router; compare. bun mixer/compare.tsx p1 [only] */
+/**
+ * Route a mixer problem's lane phase with guided-lanes, tscircuit's default router and tscircuit's bus-lanes router; compare.
+ * bun mixer/compare.tsx p1 [only]   (only: a label prefix, e.g. "guided", "tscircuit d", "tscircuit b")
+ * The guided-lanes picture has the guides each bus was routed on drawn on top (yellow).
+ */
 import React from "react"
 import { RootCircuit } from "@tscircuit/core"
 import { runAllRoutingChecks } from "@tscircuit/checks"
@@ -6,13 +10,17 @@ import { guidedLanes } from "../src"
 import { dir, dist, pointSegDist, turnDeg } from "../src/geometry"
 import { writePcbSnapshot } from "../tests/fixtures/snapshot"
 import { problems } from "./problems"
+import { overlayGuides } from "../scripts/guides-snapshot"
+import type { BundleInput } from "../src"
 
 const id = process.argv[2] ?? "p1"
 const only = process.argv[3]
 const P = problems[id]
+const guides: BundleInput[] = []
 const variants: [string, any][] = [
-  ["guided-lanes", P.phases((i, bundles) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} algorithmFn={guidedLanes({ bundles, onReport: (r) => { console.log(JSON.stringify(r.bundles.map((b) => [b.bundle, b.warnings, b.tree && { path: b.tree.path, branches: b.tree.branches }]))); for (const b of r.bundles) console.log(`METRICS ${b.bundle}: length ${b.totalLength.toFixed(1)} mm, bends ${b.bends}, longest line ${b.longestLine.toFixed(1)} mm, detour max ${Math.max(...b.lanes.map((l) => l.detour)).toFixed(2)} mean ${(b.lanes.reduce((a, l) => a + l.detour, 0) / b.lanes.length).toFixed(2)}, grouped mean ${(100 * b.lanes.reduce((a, l) => a + l.grouped, 0) / b.lanes.length).toFixed(0)}% min ${(100 * Math.min(...b.lanes.map((l) => l.grouped))).toFixed(0)}%`) } })} />)],
+  ["guided-lanes", P.phases((i, bundles) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} algorithmFn={guidedLanes({ bundles, onReport: (r) => { guides.push(...(r.guides ?? bundles)); console.log(JSON.stringify(r.bundles.map((b) => [b.bundle, b.warnings, b.tree && { path: b.tree.path, branches: b.tree.branches }]))); for (const b of r.bundles) console.log(`METRICS ${b.bundle}: length ${b.totalLength.toFixed(1)} mm, bends ${b.bends}, longest line ${b.longestLine.toFixed(1)} mm, detour max ${Math.max(...b.lanes.map((l) => l.detour)).toFixed(2)} mean ${(b.lanes.reduce((a, l) => a + l.detour, 0) / b.lanes.length).toFixed(2)}, grouped mean ${(100 * b.lanes.reduce((a, l) => a + l.grouped, 0) / b.lanes.length).toFixed(0)}% min ${(100 * Math.min(...b.lanes.map((l) => l.grouped))).toFixed(0)}%`) } })} />)],
   ["tscircuit default", P.phases((i) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} />)],
+  ["tscircuit bus-lanes", P.phases((i) => <autoroutingphase key={i} name={`lanes${i}`} phaseIndex={i} autorouter="bus-lanes" />)],
 ]
 const rows: Record<string, any>[] = []
 for (const [label, phase] of variants) {
@@ -62,7 +70,7 @@ for (const [label, phase] of variants) {
   const errors = cj.filter((e) => String(e.type).endsWith("_error"))
   const drc = (await runAllRoutingChecks(cj as any)) as any[]
   const tag = `${id}-${label.replace(/\W+/g, "-")}`
-  writePcbSnapshot(cj, `mixer/out/${tag}.svg`, { path: `screenshots/mixer/${tag}.png`, width: 1600 })
+  writePcbSnapshot(label === "guided-lanes" ? overlayGuides(cj, guides) : cj, `mixer/out/${tag}.svg`, { path: `screenshots/mixer/${tag}.png`, width: 1600 })
   await Bun.write(`mixer/out/${tag}.json`, JSON.stringify(cj))
   for (const e of errors.slice(0, 6)) console.log(label, "ERR", e.type, String(e.message).slice(0, 200))
   for (const e of drc.slice(0, 6)) console.log(label, "DRC", e.type, String(e.message).slice(0, 160))
