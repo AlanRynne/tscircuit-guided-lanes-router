@@ -12,6 +12,7 @@ import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
 import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, laneOrderCrossings, planDirectPath } from "./autopath"
 import { type TapEnds, guessTapTree, tapEnds } from "./tap-guess"
+import { channelGuess } from "./channel-guess"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -154,7 +155,7 @@ function tapTreeEnds(ctx: RouteContext, cfg: BundleConfig, index: number): TapEn
 }
 
 /** Guesses of one tap tree, at most: each refusal that names a pad gives that pad a run of its own in the next (a plan check each, well under a second). */
-const GUESS_TRIES = 12
+const GUESS_TRIES = process.env.GUESS === "channel" ? 40 : 12
 
 /**
  * path: "auto" on a tap tree (D-0xx): guess the tree as a designer would sketch it (src/tap-guess.ts), then route it
@@ -175,7 +176,8 @@ function guessAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, rela
     return rb.connections.findIndex((cn) => cn.name === pad || cn.pointsToConnect.some((p) => (p as { pcb_port_id?: string }).pcb_port_id === pad))
   }
   for (let k = 0; k < GUESS_TRIES; k++) {
-    const g = stage("autopath", () => guessTapTree(ctx.srj, rb, ends, forced, cfg.maxUncoupled !== undefined ? rb.maxUncoupled : undefined, exits))
+    const channel = process.env.GUESS === "channel"
+    const g = stage("autopath", () => (channel ? channelGuess(ctx.srj, rb, ends, rb.maxUncoupled, typeof tree.bendCost === "number" ? tree.bendCost : undefined, forced) : guessTapTree(ctx.srj, rb, ends, forced, cfg.maxUncoupled !== undefined ? rb.maxUncoupled : undefined, exits)))
     if (!g) break
     last = { path: g.path, branches: g.branches }
     // The guides planner routes the guess as drawn; a bus whose vias the planner places (vias: "auto") keeps its tree
@@ -188,6 +190,7 @@ function guessAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, rela
     } catch (e) {
       if (!(e instanceof GuidedLanesError)) throw e
       first ??= e
+      if (process.env.CT_TRACE) console.error("TRY", k, forced.join(","), e.message.slice(0, 600))
       tries.push(e.message.replace(/ \[guided-lanes:[^\]]*\]$/, "").slice(0, 200))
       const i = padOf(e)
       if (e.code !== "TREE_NO_ROUTE" || i < 0) break
