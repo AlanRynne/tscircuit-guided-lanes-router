@@ -80,7 +80,7 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
   const cap = Math.max(1, Math.floor(g.h / o.pitch + 1e-9))
   // a band centred on a cell holds as many lanes as the room there allows (both sides of the centreline)
   const capAt = new Int16Array(N)
-  for (let k = 0; k < N; k++) capAt[k] = process.env.CAPMODE === "cell" ? cap : Math.max(1, Math.floor((2 * D[k]! + o.trace) / o.pitch))
+  for (let k = 0; k < N; k++) capAt[k] = process.env.CAPMODE === "one" ? 1 : process.env.CAPMODE === "cell" ? cap : Math.max(1, Math.floor((2 * D[k]! + o.trace) / o.pitch))
   const bundle = +(process.env.BUNDLE ?? 0.5)
   const lanesW = process.env.LANEBEND === "1"
   const minRounds = +(process.env.MINR ?? 5)
