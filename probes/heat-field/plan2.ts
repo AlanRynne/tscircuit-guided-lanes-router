@@ -82,7 +82,7 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
   const capAt = new Int16Array(N)
   for (let k = 0; k < N; k++) capAt[k] = process.env.CAPMODE === "cell" ? cap : Math.max(1, Math.floor((2 * D[k]! + o.trace) / o.pitch))
   const bundle = +(process.env.BUNDLE ?? 0.7)
-  const lanesW = process.env.LANEBEND !== "0"
+  const lanesW = process.env.LANEBEND === "1"
   const minRounds = +(process.env.MINR ?? 5)
   const occ = new Int16Array(N)
   const paths: (number[] | undefined)[] = nets.map(() => undefined)
