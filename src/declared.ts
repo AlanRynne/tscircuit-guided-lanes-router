@@ -22,7 +22,7 @@ export function applyDeclarations(srj: SimpleRouteJsonInput, config: GuidedLanes
   // Lines may be named by pin, selector, connection, trace id or (with the circuit) <trace name>: src/line-names.ts.
   const lines = () => (names ??= lineNames(srj, { ports, traceNames: config.circuit ? traceConnections(srj, circuitJsonOf(config.circuit)) : undefined }))
   return withGuardNets(config, config.bundles.map(bundleFromInput).map((input) => {
-    const b = input.parts || Array.isArray(input.order) || input.tapPoints || (input.vias && typeof input.vias === "object" && !Array.isArray(input.vias)) ? resolveLines(srj, input, lines()) : input
+    const b = input.parts || Array.isArray(input.order) || input.tapPoints || input.plannedVias || (input.vias && typeof input.vias === "object" && !Array.isArray(input.vias)) ? resolveLines(srj, input, lines()) : input
     if (b.trace !== undefined) {
       // A <trace name> is only in the circuit, a pin name only in the pads; the routing data names the connection by its trace id.
       if (b.traceConnection !== undefined || srj.connections.some((c) => c.name === b.trace || c.source_trace_id === b.trace)) return b

@@ -147,6 +147,9 @@ export function resolveLines<B extends BundleConfig | BundleInput>(srj: SimpleRo
   if (Array.isArray(b.order)) out.order = b.order.map(r)
   if (b.tapPoints && typeof b.tapPoints === "object") out.tapPoints = mapKeys(b.tapPoints, r)
   if (viasByLine(b.vias)) out.vias = mapKeys(b.vias, r)
+  // bundleFromInput has already moved vias by line to plannedVias by the time the declarations are read.
+  const planned = (b as BundleConfig).plannedVias
+  if (planned && typeof planned === "object") out.plannedVias = mapKeys(planned, r)
   return out as B
 }
 
