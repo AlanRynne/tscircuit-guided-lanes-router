@@ -1,6 +1,6 @@
 # Upstream asks
 
-Gaps between what this flow needs and what tscircuit core (0.0.2536) does. We work round each today; each has a fix we'd suggest. Evidence (probes and pictures) is in the [plan doc](https://claude.ai/artifact/ELvF3AzJ41GNoJaerKg3Ki).
+Gaps between what this flow needs and what tscircuit core (0.0.2536) does. Dev moved to core 0.0.2543 on 19 Dec 2026 (bus-lanes-solver 0.0.92 with its parallel-bus mode); every fixture routes the same, and the gaps below were found on 0.0.2536 and not re-probed. We work round each today; each has a fix we'd suggest. Evidence (probes and pictures) is in the [plan doc](https://claude.ai/artifact/ELvF3AzJ41GNoJaerKg3Ki).
 
 | # | Gap | Our workaround | Suggested fix in tscircuit |
 | --- | --- | --- | --- |
