@@ -59,3 +59,21 @@ hand=Image.open('out/p7-hand.png').convert('RGB').resize((W,H))
 Z=Image.new('RGB',(W*2+20,H+60),'white'); Z.paste(C.crop((0,top,W,C.height)),(0,60)); Z.paste(hand,(W+20,60))
 dd=ImageDraw.Draw(Z); dd.text((14,12),'Field plan, no routing',fill='black',font=F); dd.text((W+34,12),'Your drawn tree, routed',fill='black',font=F)
 Z.save(D+'step5-vs-hand.png')
+# --- bundled plan and the guide tree read off it ---
+Q=json.load(open(sys.argv[1] if len(sys.argv)>1 else 'out/plan-p7-b0.7.json'))
+bq=Q['snaps'][-1]
+im,d=base(); paths(d,bq['paths'],w=3); overlap(d,bq['overlap'])
+card(im,'Step 6: same-bus discount: strands gather',[f'Running where the bus already runs costs {1-Q["bundle"]:.1f}/mm',f'instead of 1/mm; a cell holds as many lanes as its room.',f'{len(Q["rounds"])} round(s), {Q["totalMs"]/1000:.1f} s, no cell over capacity.'],'step6-bundled.png')
+im,d=base()
+G=Q['guide']
+for t in G['taps']:
+    if len(t)>1: d.line([tp(q['x'],q['y']) for q in t],fill=(255,120,220),width=3)
+for ch in sorted(G['chains'],key=lambda c:c['lanes']):
+    w=max(3,int(ch['lanes']*0.4*S*0.6)); d.line([tp(q['x'],q['y']) for q in ch['pts']],fill=(255,220,0),width=w,joint='curve')
+for q in G['junctions']:
+    x,y=tp(q['x'],q['y']); d.ellipse([x-6,y-6,x+6,y+6],outline=(255,255,255),width=2)
+gl=sum(c['lengthMm'] for c in G['chains']); tl=sum(sum(((t[i]['x']-t[i-1]['x'])**2+(t[i]['y']-t[i-1]['y'])**2)**.5 for i in range(1,len(t))) for t in G['taps'])
+C,top=card(im,'Step 7: the guide tree read off the bands',[f'Yellow: steps 2+ nets share (width = lanes, up to {max(c["lanes"] for c in G["chains"])}).',f'Pink: taps, each net alone to its pad. Guide {gl:.0f} mm,',f'taps {tl:.0f} mm in total. White rings: junctions.'],'step7-guide-tree.png')
+Z=Image.new('RGB',(W*2+20,H+60),'white'); Z.paste(C.crop((0,top,W,C.height)),(0,60)); Z.paste(hand,(W+20,60))
+dd=ImageDraw.Draw(Z); dd.text((14,12),'Guide tree from the field',fill='black',font=F); dd.text((W+34,12),'Your drawn tree, routed',fill='black',font=F)
+Z.save(D+'step8-tree-vs-hand.png')
