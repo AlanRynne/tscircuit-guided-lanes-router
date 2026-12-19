@@ -81,7 +81,7 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
   // a band centred on a cell holds as many lanes as the room there allows (both sides of the centreline)
   const capAt = new Int16Array(N)
   for (let k = 0; k < N; k++) capAt[k] = process.env.CAPMODE === "cell" ? cap : Math.max(1, Math.floor((2 * D[k]! + o.trace) / o.pitch))
-  const bundle = +(process.env.BUNDLE ?? 0.7)
+  const bundle = +(process.env.BUNDLE ?? 0.5)
   const lanesW = process.env.LANEBEND === "1"
   const minRounds = +(process.env.MINR ?? 5)
   const occ = new Int16Array(N)
@@ -99,6 +99,15 @@ export function planBoard(srj: any, nets: Net[], o: PlanOpts) {
     const S = makeHeatSolver({ g, free, c, via: g.nl > 1 ? viaAny : undefined, viaLen: o.viaCost * 2 })
     let queryMs = 0, searchMs = 0
     const fields = new Map<string, Float64Array>()
+    if (r === 0 && process.env.FARFIRST === "1") {
+      const q0 = performance.now()
+      for (const P of per) if (!fields.has(P.net.goalKey)) fields.set(P.net.goalKey, S.distance(per.filter((x) => x.net.goalKey === P.net.goalKey).flatMap((x) => x.goals)).phi)
+      queryMs += performance.now() - q0
+      const far = (i: number) => Math.min(...per[i]!.starts.map((k) => fields.get(per[i]!.net.goalKey)![k]!))
+      order.sort((a, b) => far(b) - far(a))
+      const hs = Math.max(0.3, 1 - bundle)
+      for (const f of fields.values()) for (let k = 0; k < f.length; k++) f[k] = f[k]! * hs
+    }
     for (const i of order) {
       const P = per[i]!
       // this net's view of the others: their bands, without its own last one
