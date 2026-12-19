@@ -18,6 +18,10 @@ const T0 = performance.now()
 const h = 1, pitch = 0.4, trace = 0.2, clearance = 0.15
 const alpha = +(process.env.ALPHA ?? 0.5), bendCost = 2
 const ROOM = process.env.ROOM !== "0", SHARE = process.env.SHARE !== "0"
+// a tap (one line, pad to its group) costs more per mm than a band: it is uncoupled and blocks room beside the band
+const TAPW = +(process.env.TAPW ?? 1.5)
+// a collecting point keeps this far from the bus's pads (cells nearer are not points)
+const PADKEEP = +(process.env.PADKEEP ?? 1.5)
 const g = makeGrid(srj.bounds, h, 1)
 const blocked = rasterize(g, shapesOf(srj, LAYERS(srj.layerCount)), trace / 2 + clearance, srj.outline, (srj.minBoardEdgeClearance ?? 0.2) + trace / 2)
 const free = new Uint8Array(g.n); for (let k = 0; k < g.n; k++) free[k] = blocked[k] ? 0 : 1
@@ -46,13 +50,15 @@ const N = g.n
 //   w(mA)·dA(x) + w(mB)·dB(x) + w(mA+mB)·φ_row(x)
 // is least (dA, dB = field distance from each group's point: one query per new group). A merge is kept while it
 // saves cost against A and B each running their own band to the row. Singletons are the pads themselves.
+const padMaskF = new Uint8Array(g.n); for (const n of nets) padMaskF[cellAt(g, n.pad)] = 1
+const padDist = edt(g, padMaskF)
 interface Grp { id: number; members: number[]; point: number; lanes: number; sub: number; score: number; dist: Float64Array; children: number[] }
 const all: Grp[] = []
 const fin = (a: Float64Array) => Float64Array.from(a, (v) => (Number.isFinite(v) ? v : 1e9))
 let live: Grp[] = nets.map((_: any, i: number) => {
   const pc = padCells[i]!
   const point = pc.reduce((b: number, k: number) => (phiRow[k]! < phiRow[b]! ? k : b), pc[0]!)
-  const G: Grp = { id: all.length, members: [i], point, lanes: 1, sub: 0, score: phiRow[point]!, dist: fin(dPad[i]!), children: [] }
+  const G: Grp = { id: all.length, members: [i], point, lanes: 1, sub: 0, score: TAPW * phiRow[point]!, dist: fin(dPad[i]!), children: [] }
   all.push(G); return G
 })
 const pairCache = new Map<string, { score: number; best: number; join: number }>()
@@ -63,12 +69,12 @@ for (;;) {
     const A = live[x]!, B = live[y]!, kk = `${A.id},${B.id}`
     let r = pairCache.get(kk)
     if (!r) {
-      const wa = w(A.lanes), wb = w(B.lanes), wm = w(A.lanes + B.lanes)
+      const wa = A.children.length ? w(A.lanes) : TAPW, wb = B.children.length ? w(B.lanes) : TAPW, wm = w(A.lanes + B.lanes)
       // a collecting point needs room for the band that leaves it
       const need = ROOM ? ((A.lanes + B.lanes - 1) * pitch) / 2 : 0
       let best = -1, v = Infinity
       for (let k = 0; k < N; k++) {
-        if (!free[k] || D[k]! < need) continue
+        if (!free[k] || D[k]! < need || padDist[k]! < PADKEEP) continue
         const c2 = wa * A.dist[k]! + wb * B.dist[k]! + wm * phiRow[k]!
         if (c2 < v) { v = c2; best = k }
       }
