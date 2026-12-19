@@ -688,7 +688,14 @@ export class GuidedLanesSolver extends BaseSolver {
         throw e
       }
     }
-    const found = stage("blame", () => blameFor(this.srj, copper, g.cfg, g.index, err, this.params.quality, retry))
+    // Blame is extra: when the bus can't even be planned again (a planned bus whose ends the planner can't read),
+    // it names no blocker, and the bus's own error still becomes its issue.
+    let found: ReturnType<typeof blameFor> = []
+    try {
+      found = stage("blame", () => blameFor(this.srj, copper, g.cfg, g.index, err, this.params.quality, retry))
+    } catch {
+      found = []
+    }
     out = found.map(({ bus, stretch }) => {
       const other = this.groups.find((h) => bundleLabel(h.cfg, h.index) === bus)
       return { bus, saved: other?.cfg.replay !== undefined, ...(stretch ? { stretch } : {}) }

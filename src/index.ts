@@ -185,7 +185,15 @@ export function solveGuidedLanes(
 /** Hand the report to `guided-lanes check`, when it is rendering this board (src/capture.ts). */
 function reportHook(report: GuidedLanesReport, config: GuidedLanesConfig) {
   const hook = (globalThis as { [REPORT]?: ReportHook })[REPORT]
-  hook?.(report, config)
+  if (!hook) return
+  // The lanes file names traces as the board does (CH3_B, not source_trace_53), as circuit JSON's messages do.
+  const named = config.circuit ?? designCircuit()
+  if (named && report.issues?.length) {
+    const json = circuitJsonOf(named)
+    const name = (t: string) => nameTraces(t, json)
+    report = { ...report, issues: report.issues.map((i) => ({ ...i, what: name(i.what), ...(i.at ? { at: name(i.at) } : {}) })) }
+  }
+  hook(report, config)
 }
 
 /**
