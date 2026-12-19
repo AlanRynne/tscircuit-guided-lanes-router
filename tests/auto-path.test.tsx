@@ -49,9 +49,9 @@ describe('planned guides (path: "auto", examples/auto-path.tsx)', () => {
     expect(drawn.traces.map((t: any) => t.route)).toEqual(auto.traces.map((t: any) => t.route))
   })
 
-  test('path: "auto" refuses a taps bundle', async () => {
+  test('path: "auto" refuses a taps bundle with no row end (both ends are rows: nothing to tap)', async () => {
     const r = await renderWithLanes(autoPathBoard, autoPathBundles({ path: "auto", entry: "taps" }))
-    expect(r.errors[0]?.message ?? "").toMatch(/^CONFIG_INVALID .*path: "auto" plans direct-entry bundles only/)
+    expect(r.errors[0]?.message ?? "").toMatch(/^AUTO_NO_ROW .*no part holds one pad of every line/)
   })
 })
 

@@ -14,7 +14,7 @@ Guided lanes is **not a general router**. It supplements tscircuit: it cleanly r
 | Several buses in one phase | negotiation: shoves and rip-ups where they meet (never of a bus replayed from saved routes); `before` to route a boxed-in bus first, refusals that name the bus in the way (D-031) |
 | Going round what's in the way | `around`: detour or fork, reported loudly with the guide used, also planned by `path: "auto"` round a small island when no corridor holds the whole bus (D-042); sub-bus splits only with `around: "split"`, never into lone lines only (D-030) |
 | Agent contract | returned guides, issues with fixes, partial results, the lanes file and `check`, saved routes |
-| Planners | `path: "auto"`, `suggestGuides`, comb and search tree planners, as helpers that write guides |
+| Planners | `path: "auto"` (row-to-row buses, and a guessed tap tree, D-045), `suggestGuides`, comb and search tree planners, as helpers that write guides |
 
 ## What we don't cover, and why
 

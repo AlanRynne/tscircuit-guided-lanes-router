@@ -4,9 +4,11 @@ import Ajv from "ajv"
 import { autoPathBoard, autoPathBundles, autoPathViasBoard } from "../examples/auto-path"
 import { lanesPhase } from "../examples/lib"
 import { splitBoard, splitPath } from "../examples/split"
-import { guidedLanes, solveGuidedLanes, type BundleInput } from "../src"
+import { guidedLanes, solveGuidedLanes, suggestPinOrder, type BundleInput } from "../src"
 import { checkBoard, summary } from "../src/cli"
-import { p7Board } from "../mixer/p7"
+import { p7Board, P7_ALL } from "../mixer/p7"
+
+const P7_LISTING = P7_ALL.map((l) => l.name)
 
 setDefaultTimeout(240_000)
 
@@ -132,11 +134,11 @@ describe("a planned bus refused before it is planned", () => {
   // Planning it again without the buses near it (D-041's blame) is refused the same way; that refusal used to
   // escape the issue list, and the lanes file showed the bus as "skipped" with no issues.
   test("the lanes file has its error as the bus's issue", async () => {
-    // The mixer (p7): a tap tree, which path: "auto" doesn't plan.
-    const file = await checkBoard(p7Board(<autoroutingphase name="lanes" phaseIndex={0} algorithmFn={guidedLanes({ bundles: [{ bus: "STRIPS", path: "auto", entry: "taps" }] })} />), { candidates: 0 })
-    const e = file.buses.STRIPS!
+    // A bus between two headers asked to tap: no part holds a row for a tap tree.
+    const file = await checkBoard(boardOf(autoPathBoard, autoPathBundles({ path: "auto", entry: "taps" })), { candidates: 0 })
+    const e = file.buses.BUS!
     expect(e.status).toBe("failed")
-    expect(e.issues.map((i) => i.code)).toEqual(["CONFIG_INVALID"])
+    expect(e.issues.map((i) => i.code)).toEqual(["AUTO_NO_ROW"])
   })
 
   test("issues name traces as the board does, not by trace id", async () => {
@@ -146,5 +148,37 @@ describe("a planned bus refused before it is planned", () => {
     expect(i.code).toBe("TREE_NO_ROUTE")
     expect(i.what).toContain("CH3_B")
     expect(i.what).not.toMatch(/source_trace_\d/)
+  })
+})
+
+describe('path: "auto" guesses a tap tree (the mixer, from no drawn guide)', () => {
+  // The mixer's bus as a designer sets it up, with no guide: the lane pitch of its breakout row, and its bend cost.
+  const auto = { bus: "STRIPS", path: "auto", pcbTraceSpacing: "0.4mm", tree: { bendCost: "5mm" } } as BundleInput
+  const phaseOf = (b: BundleInput) => <autoroutingphase name="lanes" phaseIndex={0} algorithmFn={guidedLanes({ bundles: [b] })} />
+
+  test("the row wired in listing order: refused, with the guess and the rewiring it needs", async () => {
+    const file = await checkBoard(p7Board(phaseOf(auto), P7_LISTING), { candidates: 0 })
+    const e = file.buses.STRIPS!
+    expect(e.status).toBe("failed")
+    const fix = e.issues[0]!.fixes.find((f) => f.kind === "design" && f.options.some((o) => o.label === "Rewire the row"))
+    expect(fix).toBeDefined()
+    const guide = (fix as any).options[0].guide as BundleInput
+    expect(guide.entry).toBe("taps")
+    expect(guide.branches!.length).toBeGreaterThan(3)
+  })
+
+  test("rewired as the guess asks, it routes every line with no vias, and its guide routes the same", async () => {
+    const first = await checkBoard(p7Board(phaseOf(auto), P7_LISTING), { candidates: 0 })
+    const guide = (first.buses.STRIPS!.issues[0]!.fixes.find((f) => f.kind === "design") as any).options[0].guide as BundleInput
+    const { order } = await suggestPinOrder(p7Board(phaseOf(guide), P7_LISTING), guide)
+    const file = await checkBoard(p7Board(phaseOf(auto), order), { candidates: 0 })
+    const e = file.buses.STRIPS!
+    expect(e.status).toBe("routed")
+    expect(e.issues.filter((i) => i.severity === "error")).toEqual([])
+    expect(e.guide.path).not.toBe("auto")
+    expect(e.guide.branches!.length).toBeGreaterThan(3)
+    // Written back, the guess is a drawn tree: it routes as it did.
+    const again = await checkBoard(p7Board(phaseOf({ ...e.guide, relax: false } as BundleInput), order), { candidates: 0 })
+    expect(again.buses.STRIPS!.status).toBe("routed")
   })
 })

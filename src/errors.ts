@@ -33,6 +33,7 @@ export const ERROR_CODES = {
   DELAY_SKEW_EXCEEDED: "Give the fast lanes' stubs room or a larger maxUncoupled, keep the lanes on one layer through the bends, or relax maxDelaySkew",
   NO_STACKUP_FOR_IMPEDANCE: 'Give the board a stackup: <board fabricatorPreset="jlcpcb_standard"> with circuit in the config, or the config\'s stackup, with a Dk on every dielectric',
   IMPEDANCE_UNREACHABLE: "Move the bundle to a layer whose dielectric height suits the target, change the target, or change the pair's gap",
+  AUTO_NO_ROW: 'Draw the trunk (a path ending on the row) and branches, or give the bus a row of pads on one part where every line ends',
   CONFIG_CONFLICT: "Remove the value from the guidedLanes() config, or change it where tscircuit reads it (the <board>, <bus>, <differentialpair>, <trace> or <GuidedBus>/<GuidedPair>)",
 } as const
 
@@ -127,6 +128,10 @@ export class GuidedLanesError extends Error {
   snapTried?: import("./local-fix").GuideEdit
   /** AMBIGUOUS_PAD_EXIT at a round pad with no stated exit (a BGA ball, say): no grouping of the pads gives it a way out. */
   roundPad?: boolean
+  /** path: "auto" on a tap tree: the tree it guessed last (trunk and branches), to start a drawn guide from. */
+  guess?: { path: import("./types").GuidedPt[]; branches: import("./types").GuidedPt[][] }
+  /** path: "auto" on a tap tree: the guess plans with the row's pins free, so rewiring the row is a fix. */
+  guessRewire?: boolean
   /** path: "auto": the two ends are wired in different orders, so some lanes must cross (brief D-033). */
   laneOrder?: LaneOrder
   constructor(code: GuidedLanesErrorCode, bundle: string, detail: string, at?: string) {
