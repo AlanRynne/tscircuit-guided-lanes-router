@@ -38,7 +38,7 @@
     "flatbush": "^4.5.0"
   },
   "peerDependencies": {
-    "@tscircuit/core": "~0.0.2536",
+    "@tscircuit/core": "~0.0.2543",
     "@tscircuit/props": "~0.0.754",
     "react": ">=18"
   },
@@ -51,7 +51,7 @@
     "@tscircuit/checks": "^0.0.286",
     "@tscircuit/circuit-json-util": "^0.0.137",
     "@tscircuit/copper-pour-solver": "^0.0.75",
-    "@tscircuit/core": "^0.0.2536",
+    "@tscircuit/core": "^0.0.2543",
     "@tscircuit/create-fdm-enclosure": "0.0.7",
     "@tscircuit/fanout-solver": "0.0.110",
     "@tscircuit/footprinter": "^0.0.452",
@@ -74,7 +74,7 @@
     "calculate-cell-boundaries": "^0.0.26",
     "calculate-elbow": "^0.0.13",
     "calculate-packing": "^0.0.90",
-    "circuit-json": "^0.0.572",
+    "circuit-json": "^0.0.574",
     "circuit-json-to-bpc": "^0.0.14",
     "circuit-json-to-connectivity-map": "0.0.38",
     "circuit-json-to-gltf": "^0.0.169",
