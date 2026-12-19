@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heat field playground</title>
+<meta name="claude:search" content="An interactive playground for a heat-method routing field on printed circuit boards. Tap a mixer board to move the heat source and watch shortest-distance contours flow round parts, or set two buses crossing on a two-layer board and see which one dips under the other and what each choice costs. Dark PCB-style canvas with copper red, bottom-layer blue and yellow guides; like a geodesic distance or routing-cost explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d0f0e;--panel:#171a19;--ink:#eef1ee;--dim:#a7b0ab;--cu:#e0533a;--bot:#3c8dff;--gd:#ffe600;--line:#2a2f2d}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:84px}
+header{padding:18px max(16px,4vw) 6px}
+h1{font:700 clamp(28px,6vw,44px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 6px}
+h2{font:600 22px/1.15 "Inter Tight",Inter,sans-serif;margin:0 0 4px}
+p{margin:0 0 10px;color:var(--dim);max-width:68ch}
+section{display:none;padding:8px max(16px,4vw) 16px}
+section.on{display:block}
+.stage{position:relative;background:#000;border-radius:10px;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:auto}
+.badge{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.65);padding:4px 10px;border-radius:999px;font-size:13px;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,select{font:500 16px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+button[aria-pressed=true]{background:var(--gd);color:#111;border-color:var(--gd)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gd);outline-offset:2px}
+label{display:grid;gap:2px;font-size:14px;color:var(--dim);flex:1 1 140px}
+input[type=range]{width:100%;height:44px;accent-color:var(--gd)}
+.prices{display:grid;gap:8px;margin:12px 0}
+.price{display:grid;grid-template-columns:5.5em minmax(0,1fr) 5em;align-items:center;gap:10px;font-size:15px}
+.bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--dim)}
+.price.win .bar i{background:var(--gd)}
+.price.win b{color:var(--gd)}
+.price .v{text-align:end;font-variant-numeric:tabular-nums}
+.msg{background:var(--panel);border-left:4px solid var(--gd);padding:10px 12px;border-radius:6px;margin:10px 0;color:var(--ink);font-size:15px}
+.shots{display:grid;gap:14px}
+figure{margin:0}
+figure img{width:100%;border-radius:8px;background:#000;display:block}
+figcaption{font-size:14px;color:var(--dim);margin-top:4px}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--dim);margin-top:6px}
+.key span::before{content:"";display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:10px max(16px,4vw) calc(10px + env(safe-area-inset-bottom,0px));background:rgba(13,15,14,.96);border-top:1px solid var(--line)}
+nav button{flex:1}
+nav span{flex:2;text-align:center;font-size:14px;color:var(--dim)}
+@media(min-width:900px){.wide{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px;align-items:start}.shots{grid-template-columns:1fr 1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Heat field playground</h1>
+  <p>Geodesics in Heat as a guide engine: distances that flow round parts, and buses that price a dip against a detour.</p>
+</header>
+
+<section id="field" class="on">
+  <div class="wide">
+    <div>
+      <div class="stage"><canvas id="cf"></canvas><div class="badge" id="ft">solving…</div></div>
+      <div class="key"><span style="--c:#ffe600">tree guess from the field</span><span style="--c:#fff">cut locus (fronts meet)</span><span style="--c:#00e5ff">breakout row</span></div>
+    </div>
+    <div>
+      <h2>Mixer p7: distance from a source</h2>
+      <p>Tap the board to move the heat source. Contours are equal cost from it, going round every part. With room cost on, moving through tight gaps costs more, so contours bulge into open channels. White ridges are where fronts from either side of a part meet: the channel skeleton.</p>
+      <div class="row">
+        <button id="fm" aria-pressed="true">Room cost</button>
+        <button id="fc" aria-pressed="true">Cut locus</button>
+        <button id="fg" aria-pressed="true">Tree guess</button>
+        <button id="fr">Source at the row</button>
+      </div>
+      <p>Grid 1 mm here (0.5 mm in the prototype). The tree is the field's guess for the 32-line bus, built in the prototype and drawn as it came out.</p>
+    </div>
+  </div>
+</section>
+
+<section id="cross">
+  <div class="wide">
+    <div>
+      <div class="stage"><canvas id="cx"></canvas><div class="badge" id="xt">solving…</div></div>
+      <div class="key"><span style="--c:#e0533a">top copper</span><span style="--c:#3c8dff">bottom copper</span><span style="--c:#ffe600">via rows</span></div>
+    </div>
+    <div>
+      <h2>Two buses cross</h2>
+      <p>H runs left to right, V bottom to top, on a 2-layer board. The second bus to arrive prices three choices and takes the cheapest.</p>
+      <div class="row">
+        <label>H lines <input id="nh" type="range" min="2" max="16" value="16"><b id="nhv">16</b></label>
+        <label>V lines <input id="nv" type="range" min="2" max="16" value="8"><b id="nvv">8</b></label>
+      </div>
+      <div class="row">
+        <label>Via cost, mm per via <input id="vc" type="range" min="0.5" max="6" step="0.5" value="1.5"><b id="vcv">1.5</b></label>
+      </div>
+      <div class="row">
+        <button id="xo">V arrives first</button>
+        <button id="xl">Lock the first bus</button>
+      </div>
+      <div class="msg" id="xm"></div>
+      <div class="prices" id="xp"></div>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <h2>Through our router</h2>
+  <p>The field's guides handed to guided-lanes as written, guides drawn on top in yellow.</p>
+  <div class="shots">
+    <figure><img src="cross-hand.png" alt="CROSS-2L routed on its hand-drawn guides"><figcaption>CROSS-2L before: hand-drawn guides. 32/32 lines, 32 vias, 0 DRC.</figcaption></figure>
+    <figure><img src="cross-heat.png" alt="CROSS-2L routed on the field's guides"><figcaption>CROSS-2L after: the field picks V to dip (+49 mm) over pushing H (+57) or going round (+98). 32/32, 32 vias, 0 DRC.</figcaption></figure>
+    <figure><img src="cross8-V-first-heat.png" alt="16-line H and 8-line V, V placed first"><figcaption>16-line H, 8-line V placed first: H pushes V under it (+29) rather than dip itself (+49). 24/24, 16 vias, 0 DRC.</figcaption></figure>
+    <figure><img src="cross8-V-locked-heat.png" alt="Same board with V locked"><figcaption>Same, V locked: no push, so H dips (32 vias). 24/24, 0 DRC.</figcaption></figure>
+    <figure><img src="p7-hand.png" alt="Mixer p7 routed on the hand-drawn tree"><figcaption>Mixer p7 before: hand-drawn tree. 32/32, 0 vias, 0 DRC.</figcaption></figure>
+    <figure><img src="p7-heat.png" alt="Mixer p7 with the field's tree guess"><figcaption>Mixer p7 after: the field's tree guess, in the hand tree's shape. The router still refuses one pad's tap (CH1_SW), so nothing is routed yet.</figcaption></figure>
+  </div>
+</section>
+
+<nav><button id="back">Back</button><span id="where">1 of 3: field</span><button id="next">Next</button></nav>
+
+<script type="module">
+{
+const H = await import("./heat.js")
+const $ = (i) => document.getElementById(i)
+const views = ["field", "cross", "results"], names = ["field", "crossing", "results"]
+let view = 0
+const show = (v) => {
+  view = (v + views.length) % views.length
+  views.forEach((id, i) => $(id).classList.toggle("on", i === view))
+  $("where").textContent = `${view + 1} of 3: ${names[view]}`
+  try { localStorage.setItem("heat-view", String(view)) } catch {}
+  if (view === 1 && !crossDone) runCross()
+  window.scrollTo(0, 0)
+}
+$("back").onclick = () => show(view - 1)
+$("next").onclick = () => show(view + 1)
+addEventListener("keydown", (e) => { if (e.key === "ArrowRight") show(view + 1); if (e.key === "ArrowLeft") show(view - 1) })
+const toggle = (id, cb) => { $(id).onclick = () => { const on = $(id).getAttribute("aria-pressed") !== "true"; $(id).setAttribute("aria-pressed", on); cb(on) } }
+const turbo = (t) => {
+  t = Math.max(0, Math.min(1, t))
+  const r = 34.61 + t * (1172.33 - t * (10793.56 - t * (33300.12 - t * (38394.49 - t * 14825.05))))
+  const g = 23.31 + t * (557.33 + t * (1225.33 - t * (3574.96 - t * (1073.77 + t * 707.56))))
+  const b = 27.2 + t * (3211.1 - t * (15327.97 - t * (27814 - t * (22569.18 - t * 6838.66))))
+  return [r, g, b].map((v) => Math.max(0, Math.min(255, v)))
+}
+
+// ---------- view 1: the mixer field ----------
+const P = await (await fetch("p7.json")).json()
+const view1 = { minX: -76, minY: -54, maxX: 63.5, maxY: 66 }
+const g = H.makeGrid(view1, 1, 1)
+const blocked = H.rasterize(g, P.shapes, 0.3, P.outline, 0.3)
+const D = H.edt(g, blocked)
+const free = new Uint8Array(g.n); for (let k = 0; k < g.n; k++) free[k] = blocked[k] ? 0 : 1
+const cMetric = new Float32Array(g.n); for (let k = 0; k < g.n; k++) cMetric[k] = 1 + 4 * Math.max(0, 1 - D[k] / 1.6) ** 2
+const rowC = { x: P.row.reduce((s, p) => s + p.x, 0) / P.row.length, y: P.row[0].y - 5 }
+let src = rowC, metric = true, cut = true, guide = true, last
+const cf = $("cf"), px = 5
+cf.width = g.nx * px; cf.height = g.ny * px
+const fctx = cf.getContext("2d")
+const solveField = () => {
+  $("ft").textContent = "solving…"
+  setTimeout(() => {
+    let k = H.cellAt(g, src)
+    if (!free[k]) { let best = -1, bd = 1e9; for (let q = 0; q < g.n; q++) if (free[q]) { const p = H.ptOf(g, q), d = Math.hypot(p.x - src.x, p.y - src.y); if (d < bd) { bd = d; best = q } } k = best }
+    const t0 = performance.now()
+    last = H.heatDistance({ g, free, c: metric ? cMetric : undefined, sources: [k], m: 2, tol: 1e-4 })
+    $("ft").textContent = `one heat solve: ${Math.round(performance.now() - t0)} ms`
+    drawField()
+  }, 20)
+}
+const toPx = (p) => [(p.x - g.x0) / g.h * px, (g.ny - (p.y - g.y0) / g.h) * px]
+const drawField = () => {
+  const img = fctx.createImageData(g.nx, g.ny)
+  let max = 0
+  for (let k = 0; k < g.n; k++) if (free[k] && isFinite(last.phi[k])) max = Math.max(max, last.phi[k])
+  for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
+    const k = j * g.nx + i, e = ((g.ny - 1 - j) * g.nx + i) * 4
+    let c = [38, 40, 42]
+    if (free[k]) {
+      const v = last.phi[k]
+      if (isFinite(v)) {
+        c = turbo(0.08 + 0.84 * v / max).map((x) => x * 0.6)
+        const r = i + 1 < g.nx ? last.phi[k + 1] : v, u = j + 1 < g.ny ? last.phi[k + g.nx] : v
+        if (Math.floor(v / 5) !== Math.floor(r / 5) || Math.floor(v / 5) !== Math.floor(u / 5)) c = [215, 215, 215]
+      }
+      if (cut && last.div[k] < -0.6) c = [255, 255, 255]
+    }
+    img.data[e] = c[0]; img.data[e + 1] = c[1]; img.data[e + 2] = c[2]; img.data[e + 3] = 255
+  }
+  const off = new OffscreenCanvas(g.nx, g.ny); off.getContext("2d").putImageData(img, 0, 0)
+  fctx.imageSmoothingEnabled = false
+  fctx.drawImage(off, 0, 0, cf.width, cf.height)
+  fctx.lineCap = "round"; fctx.lineJoin = "round"
+  if (guide) {
+    fctx.strokeStyle = "#ffe600"; fctx.lineWidth = 5
+    for (const l of [P.guide.path, ...P.guide.branches]) { fctx.beginPath(); l.forEach((p, i) => { const [x, y] = toPx(p); i ? fctx.lineTo(x, y) : fctx.moveTo(x, y) }); fctx.stroke() }
+  }
+  fctx.fillStyle = "#00e5ff"; for (const p of P.row) { const [x, y] = toPx(p); fctx.fillRect(x - 1, y - 4, 2, 8) }
+  fctx.fillStyle = "#ff3df0"; for (const p of P.taps) { const [x, y] = toPx(p); fctx.beginPath(); fctx.arc(x, y, 5, 0, 7); fctx.fill() }
+  const [sx, sy] = toPx(src); fctx.strokeStyle = "#fff"; fctx.lineWidth = 3; fctx.beginPath(); fctx.arc(sx, sy, 10, 0, 7); fctx.stroke()
+}
+cf.addEventListener("pointerdown", (e) => {
+  const r = cf.getBoundingClientRect()
+  const x = (e.clientX - r.left) / r.width * cf.width / px, y = (e.clientY - r.top) / r.height * cf.height / px
+  src = { x: g.x0 + x * g.h, y: g.y0 + (g.ny - y) * g.h }
+  solveField()
+})
+toggle("fm", (on) => { metric = on; solveField() })
+toggle("fc", (on) => { cut = on; drawField() })
+toggle("fg", (on) => { guide = on; drawField() })
+$("fr").onclick = () => { src = rowC; solveField() }
+
+// ---------- view 2: two buses cross ----------
+let crossDone = false, vFirst = false, lockFirst = false
+const X = { minX: -60, minY: -60, maxX: 60, maxY: 60 }
+const gx = H.makeGrid({ minX: X.minX - 0.5, minY: X.minY - 0.5, maxX: X.maxX, maxY: X.maxY }, 1, 2)
+const cx = $("cx"), cpx = 6
+cx.width = gx.nx * cpx; cx.height = gx.ny * cpx
+const xctx = cx.getContext("2d")
+const padRow = (n, x, y, vert) => Array.from({ length: n }, (_, i) => { const o = (i - (n - 1) / 2) * 1.27; return vert ? { kind: "rect", x: x + o, y, w: 0.6, h: 1.5, layers: [0] } : { kind: "rect", x, y: y + o, w: 1.5, h: 0.6, layers: [0] } })
+const runCross = () => {
+  crossDone = true
+  $("xt").textContent = "solving…"
+  setTimeout(() => {
+    const nh = +$("nh").value, nv = +$("nv").value, via = +$("vc").value
+    const shapes = [...padRow(nh, -50, 0, false), ...padRow(nh, 50, 0, false), ...padRow(nv, 0, -50, true), ...padRow(nv, 0, 50, true)]
+    const bl = H.rasterize(gx, shapes, 0.25)
+    const Dx = H.edt(gx, bl)
+    const w = { g: gx, D: Dx, viaCost: via, bendCost: 5, gap: 0.15, via: 0.6, ripUp: 0.5, offLayer: 0.05 }
+    const bus = (name, lines, a, b, dir) => ({ name, lines, pitch: 0.6, a, b, aOut: dir, bIn: dir, padLayer: 0 })
+    const Hb = bus("H", nh, { x: -40, y: 0 }, { x: 40, y: 0 }, 0), Vb = bus("V", nv, { x: 0, y: -40 }, { x: 0, y: 40 }, 2)
+    const order = vFirst ? [Vb, Hb] : [Hb, Vb]
+    if (lockFirst) order[0].locked = true
+    const t0 = performance.now()
+    const dec = H.negotiate(w, order)
+    const ms = performance.now() - t0
+    drawCross(dec[dec.length - 1].placed, bl)
+    const d = dec[1]
+    $("xt").textContent = `negotiated in ${(ms / 1000).toFixed(1)} s`
+    const opts = d.options.length ? d.options : [d.chosen]
+    const fin = opts.filter((o) => o.feasible && isFinite(o.extra))
+    const top = Math.max(1, ...fin.map((o) => o.extra))
+    const label = { dip: "Dip", around: "Go round", push: "Push" }
+    $("xm").textContent = d.against ? `${d.chosen.detail}. ${opts.filter((o) => o !== d.chosen).map((o) => o.feasible && isFinite(o.extra) ? `${label[o.kind]} costs ${(o.extra - d.chosen.extra).toFixed(0)} mm more` : `${label[o.kind]}: ${o.detail}`).join("; ")}.` : "The buses don't meet."
+    $("xp").innerHTML = opts.map((o) => `<div class="price${o === d.chosen ? " win" : ""}"><b>${label[o.kind]}</b><div class="bar"><i style="width:${o.feasible && isFinite(o.extra) ? Math.max(3, 100 * o.extra / top) : 0}%"></i></div><span class="v">${o.feasible && isFinite(o.extra) ? `+${o.extra.toFixed(0)} mm` : "no"}</span></div>`).join("")
+  }, 30)
+}
+const drawCross = (placed, bl) => {
+  xctx.fillStyle = "#000"; xctx.fillRect(0, 0, cx.width, cx.height)
+  xctx.fillStyle = "#555"
+  for (let k = 0; k < gx.n; k++) if (bl[k]) { const i = k % gx.nx, j = Math.floor(k / gx.nx); xctx.fillRect(i * cpx, (gx.ny - 1 - j) * cpx, cpx, cpx) }
+  const P2 = (n) => { const c = n % gx.n; return [(c % gx.nx + 0.5) * cpx, (gx.ny - 1 - Math.floor(c / gx.nx) + 0.5) * cpx, Math.floor(n / gx.n)] }
+  for (const layer of [1, 0]) for (const p of placed) {
+    const wpx = Math.max(3, p.bus.lines * p.bus.pitch * cpx)
+    xctx.strokeStyle = layer ? "rgba(60,141,255,.85)" : "rgba(224,83,58,.85)"; xctx.lineWidth = wpx; xctx.lineCap = "butt"
+    let open = false
+    xctx.beginPath()
+    for (let k = 0; k < p.nodes.length; k++) {
+      const [x, y, l] = P2(p.nodes[k])
+      if (l !== layer) { open = false; continue }
+      if (!open) { xctx.moveTo(x, y); open = true } else xctx.lineTo(x, y)
+    }
+    xctx.stroke()
+    for (let k = 1; k < p.nodes.length; k++) {
+      const a = P2(p.nodes[k - 1]), b = P2(p.nodes[k])
+      if (a[2] === b[2]) continue
+      xctx.fillStyle = "#ffe600"
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, vert = Math.abs(a[0] - b[0]) < 1
+      vert ? xctx.fillRect(mx - wpx / 2, my - 4, wpx, 8) : xctx.fillRect(mx - 4, my - wpx / 2, 8, wpx)
+    }
+  }
+  xctx.fillStyle = "#fff"; xctx.font = "600 34px Inter, sans-serif"
+  xctx.fillText("H", 40, cx.height / 2 - 40); xctx.fillText("V", cx.width / 2 + 40, cx.height - 40)
+}
+for (const [id, out] of [["nh", "nhv"], ["nv", "nvv"], ["vc", "vcv"]]) { $(id).oninput = () => { $(out).textContent = $(id).value }; $(id).onchange = runCross }
+toggle("xo", (on) => { vFirst = on; runCross() })
+toggle("xl", (on) => { lockFirst = on; runCross() })
+$("xo").setAttribute("aria-pressed", "false"); $("xl").setAttribute("aria-pressed", "false")
+
+solveField()
+let saved = 0
+try { saved = +(localStorage.getItem("heat-view") ?? 0) || 0 } catch {}
+show(saved)
+}
+</script>
+</body>
+</html>
