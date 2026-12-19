@@ -17,6 +17,7 @@ const { srj } = await Bun.file(`${out}/p7.srj.json`).json()
 const T0 = performance.now()
 const h = 1, pitch = 0.4, trace = 0.2, clearance = 0.15
 const alpha = +(process.env.ALPHA ?? 0.5), bendCost = 2
+const ROOM = process.env.ROOM !== "0", SHARE = process.env.SHARE !== "0"
 const g = makeGrid(srj.bounds, h, 1)
 const blocked = rasterize(g, shapesOf(srj, LAYERS(srj.layerCount)), trace / 2 + clearance, srj.outline, (srj.minBoardEdgeClearance ?? 0.2) + trace / 2)
 const free = new Uint8Array(g.n); for (let k = 0; k < g.n; k++) free[k] = blocked[k] ? 0 : 1
@@ -63,9 +64,11 @@ for (;;) {
     let r = pairCache.get(kk)
     if (!r) {
       const wa = w(A.lanes), wb = w(B.lanes), wm = w(A.lanes + B.lanes)
+      // a collecting point needs room for the band that leaves it
+      const need = ROOM ? ((A.lanes + B.lanes - 1) * pitch) / 2 : 0
       let best = -1, v = Infinity
       for (let k = 0; k < N; k++) {
-        if (!free[k]) continue
+        if (!free[k] || D[k]! < need) continue
         const c2 = wa * A.dist[k]! + wb * B.dist[k]! + wm * phiRow[k]!
         if (c2 < v) { v = c2; best = k }
       }
@@ -92,7 +95,13 @@ const occ = new Int16Array(g.n)
 const edges: { lanes: number; nodes: number[]; tap: boolean }[] = []
 const routeTo = (starts: number[], goals: number[], hval: Float64Array) => {
   const goal = new Uint8Array(g.n); for (const k of goals) goal[k] = 1
-  const res = astar({ g, pass: free, c, starts, goal: (n) => goal[n] === 1, hval, bend45: bendCost / 2, bend90: bendCost })
+  // cells an earlier band uses are cheaper (bands share a channel instead of running side by side)
+  const cn = new Float32Array(g.n)
+  for (let k = 0; k < g.n; k++) cn[k] = SHARE && occ[k]! > 0 ? Math.max(0.3, c[k]! - alpha) : c[k]!
+  const hs = SHARE ? 1 - alpha : 1
+  const hv = new Float64Array(hval.length); for (let k = 0; k < hv.length; k++) hv[k] = hval[k]! * hs
+  const res = astar({ g, pass: free, c: cn, starts, goal: (n) => goal[n] === 1, hval: hv, bend45: bendCost / 2, bend90: bendCost })
+  if (res) for (const n of res.nodes) occ[n] = 1
   return res?.nodes
 }
 const usedIds = new Set<number>()
