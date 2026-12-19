@@ -67,8 +67,10 @@ let live: Grp[] = nets.map((_: any, i: number) => {
 })
 const pairCache = new Map<string, { score: number; best: number; join: number }>()
 const merges: { a: number; b: number; saving: number }[] = []
+const ONE = process.env.ONE !== "0"
+let saving = true
 for (;;) {
-  let bp: [Grp, Grp] | undefined, bestSave = 1e-6, br: any
+  let bp: [Grp, Grp] | undefined, bestSave = saving ? 1e-6 : Infinity, br: any, lp: [Grp, Grp] | undefined, bestLoss = -Infinity, lr: any
   for (let x = 0; x < live.length; x++) for (let y = x + 1; y < live.length; y++) {
     const A = live[x]!, B = live[y]!, kk = `${A.id},${B.id}`
     let r = pairCache.get(kk)
@@ -87,7 +89,11 @@ for (;;) {
     }
     const save = A.score + B.score - r.score
     if (save > bestSave) { bestSave = save; bp = [A, B]; br = r }
+    // a tap tree has one trunk: once no merge saves, the least costly merge still joins the last roots
+    if (!saving && save > bestLoss) { bestLoss = save; lp = [A, B]; lr = r }
   }
+  if (!bp && !saving && lp) { bp = lp; br = lr; bestSave = bestLoss }
+  if (!bp && saving && ONE && live.length > 1) { saving = false; continue }
   if (!bp) break
   const [A, B] = bp
   queries++
@@ -115,13 +121,14 @@ const routeTo = (starts: number[], goals: number[], hval: Float64Array) => {
   return res?.nodes
 }
 const usedIds = new Set<number>()
+const edgeOf = new Map<number, number[]>()
 const walk = (G: Grp) => {
   if (usedIds.has(G.id)) return
   usedIds.add(G.id)
   const P = parentOf.get(G.id)
   const starts = G.children.length ? [G.point] : padCells[G.members[0]!]!
   const nodes = P ? routeTo(starts, [P.point], P.dist) : routeTo(starts, rowCells, phiRow)
-  if (nodes) edges.push({ lanes: G.lanes, nodes, tap: !G.children.length })
+  if (nodes) { edges.push({ lanes: G.lanes, nodes, tap: !G.children.length }); edgeOf.set(G.id, nodes) }
   for (const ch of G.children) walk(all[ch]!)
 }
 for (const r of live) walk(r)
@@ -153,9 +160,14 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
   const joinOk = new Uint8Array(g.n)
   const occ2 = new Int16Array(g.n)
   const markBand = (nodes: number[], dirs: number[]) => {
-    for (let q = 0; q < nodes.length; q++) { occ2[nodes[q]!] = 1; bandDir[nodes[q]!] = dirs[q]! }
+    // a cell already on a line stays that line's (the new line only ends there: its join); the join cell and its
+    // neighbours take no further joins
+    const end = nodes.at(-1)!
+    if (occ2[end]) { const [ei, ej] = ij(end); for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) joinOk[(ej + dj) * g.nx + ei + di] = 0 }
+    for (let q = 0; q < nodes.length; q++) { if (occ2[nodes[q]!]) continue; occ2[nodes[q]!] = 1; bandDir[nodes[q]!] = dirs[q]! }
     // joins only on straights, clear of the band's ends and corners (2 cells each side)
     for (let q = 2; q < nodes.length - 2; q++) {
+      if (bandDir[nodes[q]!] !== dirs[q]) continue
       let ok = true
       for (let r = q - 2; r <= q + 2; r++) if (dirs[r] !== dirs[q]) ok = false
       if (ok) joinOk[nodes[q]!] = 1
@@ -167,30 +179,260 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
     const hv = Float64Array.from(hval, (v) => v * (1 - alpha))
     return astar({ g, pass: free, c: cn, starts, goal, hval: hv, bend45: bendCost / 2, bend90: bendCost })
   }
-  const order: Grp[] = []
-  const seen = new Set<number>()
-  const visit = (G: Grp) => { if (seen.has(G.id) || !G.children.length) return; seen.add(G.id); order.push(G); for (const ch of G.children) visit(all[ch]!) }
-  for (const r of [...live].sort((a, b) => b.lanes - a.lanes)) visit(r)
+  // guide bands pay more per bend than plan bands: a guide is a few long 45° straights, not every step of the plan
+  const GB = +(process.env.GBEND ?? 6)
+  // a guide line never runs along or across another: it may only end on one (a join), so other lines' cells pass
+  // only where a join is allowed
+  // and a line of m lanes keeps half its band's width (plus a tap's room) off obstacles
+  const HALO = process.env.HALO !== "0"
+  let curLanes = 1
+  const gpass = (extra: number[] = []) => {
+    const need = HALO ? Math.min(3, (curLanes * pitch) / 2 + 0.5) : 0
+    const m = new Uint8Array(g.n)
+    for (let k = 0; k < g.n; k++) m[k] = free[k] && D[k]! >= need && padDist[k]! >= PADKEEP && (!occ2[k] || joinOk[k]) ? 1 : 0
+    for (const k of extra) m[k] = free[k]!
+    return m
+  }
+  const band2 = (starts: number[], goal: (n: number, d: number) => boolean, hval: Float64Array) => {
+    const cn = new Float32Array(g.n)
+    for (let k = 0; k < g.n; k++) cn[k] = c[k]!
+    return astar({ g, pass: gpass(starts), c: cn, starts, goal, hval: Float64Array.from(hval, (v) => v * (1 - alpha)), bend45: GB / 2, bend90: GB })
+  }
   const phiS = S.distance([Sfar]).phi
+  const SIMPLIFY = process.env.SIMPLIFY !== "0"
+  // a band as few long 45° straights: from each vertex, reach the farthest later cell of the band by one straight
+  // or one 45° elbow whose legs are both at least MINSEG long, over free cells only
+  const MINSEG = +(process.env.MINSEG ?? 3)
+  const ij = (k: number) => [k % g.nx, Math.floor(k / g.nx)] as const
+  const dirOf = (dx: number, dy: number) => DIRS.findIndex(([a, b]) => a === Math.sign(dx) && b === Math.sign(dy))
+  let simplifyEnd = -1
+  const walkCells = (k0: number, dx: number, dy: number, steps: number): number[] | undefined => {
+    const [i0, j0] = ij(k0), sx = Math.sign(dx), sy = Math.sign(dy), outc: number[] = []
+    for (let q = 1; q <= steps; q++) {
+      const i = i0 + sx * q, j = j0 + sy * q, k = j * g.nx + i
+      if (!free[k] || (occ2[k] && k !== simplifyEnd)) return undefined
+      if (sx && sy && (!free[j * g.nx + i - sx] || !free[(j - sy) * g.nx + i])) return undefined
+      outc.push(k)
+    }
+    return outc
+  }
+  // altEnds: other cells of the same parent line where the join may land instead (so its last leg can be long)
+  const simplify = (nodes: number[], endDir = -1, endLen = 0, altEnds: number[] = []): { nodes: number[]; dirs: number[] } => {
+    const last = nodes.length - 1
+    const on: number[] = [nodes[0]!], od: number[] = []
+    let i = 0
+    const legsTo = (from: number, to: number) => {
+      const [ai, aj] = ij(from), [bi, bj] = ij(to)
+      const dx = bi - ai, dy = bj - aj, adx = Math.abs(dx), ady = Math.abs(dy)
+      const legs: [number, number, number][][] = []
+      if (dx === 0 && dy === 0) return legs
+      if (dx === 0 || dy === 0 || adx === ady) legs.push([[dx, dy, Math.max(adx, ady)]])
+      else {
+        const dg = Math.min(adx, ady), st = Math.max(adx, ady) - dg
+        const D1: [number, number, number] = [Math.sign(dx), Math.sign(dy), dg]
+        const S1: [number, number, number] = adx > ady ? [Math.sign(dx), 0, st] : [0, Math.sign(dy), st]
+        if (dg * h * Math.SQRT2 >= MINSEG && st * h >= MINSEG) legs.push([D1, S1], [S1, D1])
+      }
+      return legs
+    }
+    while (i < last) {
+      let took = false
+      for (let j = last; j > i && !took; j--) {
+        const targets = j === last ? [nodes[j]!, ...altEnds] : [nodes[j]!]
+        for (const tgt of targets) {
+          if (took) break
+          simplifyEnd = tgt
+          for (const L of legsTo(nodes[i]!, tgt)) {
+            let cur = nodes[i]!, cells: number[] = [], dirs: number[] = [], ok = true
+            for (const [sx, sy, n] of L) {
+              const w2 = walkCells(cur, sx, sy, n)
+              if (!w2) { ok = false; break }
+              cells.push(...w2); dirs.push(...w2.map(() => dirOf(sx, sy))); cur = w2.at(-1)!
+            }
+            // the leg into the old band's next part must not turn more than 90°
+            if (ok && od.length && turnSteps(od.at(-1)!, dirs[0]!) > 2) ok = false
+            // a join onto another line: 45-90° to it, heading the same way, last leg long enough for its corner
+            if (ok && j === last && occ2[tgt] && bandDir[tgt]! >= 0) {
+              const t = turnSteps(dirs.at(-1)!, bandDir[tgt]!)
+              const lastLeg = L.at(-1)!, legMm = lastLeg[2] * h * (lastLeg[0] && lastLeg[1] ? Math.SQRT2 : 1)
+              if (t < 1 || t > 2 || (legMm < MINSEG && tgt !== nodes[j])) ok = false
+            }
+            // a fixed ending (the trunk's run square into the row) keeps its direction and length
+            if (ok && endDir >= 0 && j >= last - endLen) {
+              let run = 0
+              for (let q = dirs.length - 1; q >= 0 && dirs[q] === endDir; q--) run++
+              if (run < Math.min(endLen, j - i) || dirs.at(-1) !== endDir) ok = false
+            }
+            if (!ok) continue
+            on.push(...cells); od.push(...dirs); i = j; took = true; break
+          }
+        }
+      }
+      if (!took) { // keep the plan's own step
+        const [ai, aj] = ij(nodes[i]!), [bi, bj] = ij(nodes[i + 1]!)
+        on.push(nodes[i + 1]!); od.push(dirOf(bi - ai, bj - aj)); i++
+      }
+    }
+    return { nodes: on, dirs: [od[0] ?? 0, ...od] }
+  }
+  // a tap reaches a straight of the guide (not a corner) and its way in runs ~15% over the straight-line distance
+  const REACH = (+(process.env.MAXU ?? 14) - 1) / 1.15
   let path: Pt[] | undefined
   const branches: Pt[][] = []
   const failed: string[] = []
-  for (const G of order) {
-    if (!path) {
-      const res = band([G.point], (n, d) => n === Sfar && d === intoRow, phiS)
-      if (!res) { failed.push(`trunk from group of ${G.lanes}`); continue }
-      const nodes = [...res.nodes, ...runCells.slice(1)], dirs = [...res.dirs, ...runCells.slice(1).map(() => intoRow)]
-      markBand(nodes, dirs)
-      path = [...toPolyline(g, nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })), { x: +rc.x.toFixed(3), y: +rc.y.toFixed(3) }]
-      continue
+  const kept: { lanes: number; members: number }[] = []
+  // heavy paths: from each chain head (the root, or a lighter child) follow the child with most lanes down to the
+  // deepest collecting point. One chain = one guide line: the tree's own bands (each point to its parent's point)
+  // laid end to end, then the head joins its parent's line on a straight. The free end is trimmed back while every
+  // pad of the chain stays within tap reach of the guide.
+  const heavy = (G: Grp) => G.children.map((c2) => all[c2]!).filter((c2) => c2.children.length).sort((a, b) => b.lanes - a.lanes)[0]
+  const chainOf = (T: Grp) => { const ch = [T]; for (let x = heavy(T); x; x = heavy(x)) ch.push(x); return ch }
+  const pad2 = (k: number, i: number) => { const [a1, b1] = ij(k), p = nets[i].pad; const q = ptOf(g, k); return Math.hypot(q.x - p.x, q.y - p.y) }
+  const trimEnd = (nodes: number[], members: number[]) => {
+    // nodes run free end -> join; drop free-end cells while every member pad is within REACH of guide or the rest
+    const dG = edt(g, joinOk)
+    let s0 = 0
+    for (; s0 < nodes.length - 3; s0++) {
+      const rest = nodes.slice(s0 + 1)
+      const ok = members.every((i) => dG[cellAt(g, nets[i].pad)]! <= REACH || rest.some((k) => pad2(k, i) <= REACH))
+      if (!ok) break
     }
-    const res = band([G.point], (n, d) => joinOk[n] === 1 && bandDir[n]! >= 0 && turnSteps(d, bandDir[n]!) >= 1 && turnSteps(d, bandDir[n]!) <= 2, phiS)
-    if (!res) { failed.push(`branch from group of ${G.lanes}`); continue }
-    markBand(res.nodes, res.dirs)
-    branches.push(toPolyline(g, res.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
+    return nodes.slice(s0)
+  }
+  // one line through the chain's points, deepest first, never turning more than 90° (direction carried across points)
+  const routeChain = (ch: Grp[], goal: (n: number, d: number) => boolean) => {
+    // the root's own point is where everything meets the run into the row: the trunk's run stands for it
+    const wps = (path && parentOf.has(ch[0]!.id) ? ch : ch.slice(1)).map((x) => x.point).reverse()
+    let nodes: number[] = [wps[0]!], dirs: number[] = [], state: number | undefined
+    const leg = (g2: (n: number, d: number) => boolean, hv: Float64Array) => {
+      const cn = new Float32Array(g.n)
+      for (let k = 0; k < g.n; k++) cn[k] = c[k]!
+      return astar({ g, pass: gpass([nodes.at(-1)!, ...wps]), c: cn, starts: state === undefined ? [nodes.at(-1)!] : [], startStates: state === undefined ? [] : [state], goal: g2, hval: Float64Array.from(hv, (v) => v * (1 - alpha)), bend45: GB / 2, bend90: GB })
+    }
+    for (const [q, wp] of wps.entries()) {
+      if (q === 0) continue
+      if (wp === nodes.at(-1)) continue
+      const r = leg((n) => n === wp, all.find((x) => x.point === wp)!.dist)
+      if (!r) return undefined
+      nodes.push(...r.nodes.slice(1)); dirs.push(...(dirs.length ? r.dirs.slice(1) : r.dirs)); state = r.nodes.at(-1)! * 8 + r.dirs.at(-1)!
+    }
+    const r = leg(goal, phiS)
+    if (!r) return undefined
+    nodes.push(...r.nodes.slice(1)); dirs.push(...(dirs.length ? r.dirs.slice(1) : r.dirs))
+    const outn: number[] = []
+    for (const k of nodes) { const at = outn.indexOf(k); if (at >= 0) outn.length = at; outn.push(k) }
+    return outn
+  }
+  const sharp = (nodes: number[]) => {
+    for (let q = 2; q < nodes.length; q++) {
+      const [a1, b1] = ij(nodes[q - 2]!), [a2, b2] = ij(nodes[q - 1]!), [a3, b3] = ij(nodes[q]!)
+      if (turnSteps(dirOf(a2 - a1, b2 - b1), dirOf(a3 - a2, b3 - b2)) > 2) return true
+    }
+    return false
+  }
+  const queue: Grp[] = [[...live].sort((a, b) => b.lanes - a.lanes)[0]!]
+  for (const r of live) if (r !== queue[0]) queue.push(r)
+  const lineOf = new Map<number, Set<number>>()
+  let trunkCells: Set<number> | undefined
+  const joinOn = (cells: Set<number> | undefined) => (n: number, d: number) =>
+    joinOk[n] === 1 && (!cells || cells.has(n)) && bandDir[n]! >= 0 && turnSteps(d, bandDir[n]!) >= 1 && turnSteps(d, bandDir[n]!) <= 2
+  const lineCellsAt = (k: number) => { if (trunkCells?.has(k)) return trunkCells; for (const v of lineOf.values()) if (v.has(k)) return v; return undefined }
+  const stitch = (a: number[], b: number[]) => (a.at(-1) === b[0] ? [...a, ...b.slice(1)] : [...a, ...b])
+  // STRAIGHT trunk (default): one straight square into the row, as long as the board lets it run; every line of the
+  // tree, the root's included, joins it. Its far end is trimmed to the last join afterwards.
+  const STRAIGHT = process.env.TRUNK !== "chain"
+  const spine: number[] = []
+  if (STRAIGHT) {
+    for (let q = 0; q < 120; q++) {
+      const k = cellAt(g, { x: rc.x, y: rc.y + nrm.y * (stub + q * h) })
+      if (!free[k]) break
+      spine.push(k)
+    }
+    spine.reverse()
+    markBand(spine, spine.map(() => intoRow))
+    trunkCells = new Set(spine)
+    path = [] // filled after the branches, once the far end is known
+  }
+  while (queue.length) {
+    const T = queue.shift()!
+    const ch = chainOf(T)
+    curLanes = T.lanes
+    const members = T.members
+    const dG0 = edt(g, joinOk)
+    const i68 = nets.findIndex((n: any) => n.name === "source_trace_68")
+    if (process.env.DBG && members.includes(i68)) console.log("chain with 68", T.lanes, ch.map((x) => x.lanes), "dG0", dG0[cellAt(g, nets[i68].pad)], !!path)
+    if (path && !members.some((i) => dG0[cellAt(g, nets[i].pad)]! > REACH)) continue
+    let full: number[] | undefined, runTail: number[] = []
+    if (!path) {
+      // the trunk lands on the far half of the final run into the row, turning at most 90° onto it
+      const runIdx = new Map(runCells.map((k, q) => [k, q]))
+      const lastOk = Math.floor((runCells.length - 1) / 2)
+      full = routeChain(ch, (n, d) => (runIdx.get(n) ?? 99) <= lastOk && turnSteps(d, intoRow) <= 2 && !(turnSteps(d, intoRow) === 0 && runIdx.get(n)! > 0))
+      if (full) { const q = runIdx.get(full.at(-1)!)!; runTail = runCells.slice(q + 1) }
+    }
+    else {
+      const P = parentOf.get(T.id)
+      const ride = P ? lineOf.get(P.id) : trunkCells
+      full = routeChain(ch, joinOn(ride)) ?? routeChain(ch, joinOn(undefined))
+      // where the band's full width does not fit, the line keeps only a tap's room off obstacles
+      if (!full) { curLanes = 1; full = routeChain(ch, joinOn(ride)) ?? routeChain(ch, joinOn(undefined)) }
+    }
+    if (!full) { failed.push(`${path ? "branch" : "trunk"} from group of ${T.lanes}`); continue }
+    const dirsOf = (ns: number[]) => { const dd = ns.map((k, q) => (q ? dirOf(ij(k)[0] - ij(ns[q - 1]!)[0], ij(k)[1] - ij(ns[q - 1]!)[1]) : 0)); dd[0] = dd[1] ?? 0; return dd }
+    let sm: { nodes: number[]; dirs: number[] }
+    if (!path) {
+      const whole = [...full, ...runTail]
+      sm = SIMPLIFY ? simplify(whole, intoRow, runTail.length + 1) : { nodes: whole, dirs: dirsOf(whole) }
+      if (sharp(sm.nodes)) sm = { nodes: whole, dirs: dirsOf(whole) }
+      runTail = []
+    } else {
+      const endK = full.at(-1)!, [ei, ej] = ij(endK)
+      const alt = [...(lineCellsAt(endK) ?? [])].filter((k) => k !== endK && joinOk[k] && Math.hypot(ij(k)[0] - ei, ij(k)[1] - ej) <= 10)
+        .sort((a, b) => Math.hypot(ij(a)[0] - ei, ij(a)[1] - ej) - Math.hypot(ij(b)[0] - ei, ij(b)[1] - ej))
+      sm = SIMPLIFY ? simplify(full, -1, 0, alt) : { nodes: full, dirs: dirsOf(full) }
+      if (sharp(sm.nodes)) sm = { nodes: full, dirs: dirsOf(full) }
+    }
+    {
+      // trim the free end of the straightened line while every pad still reaches a straight (2 cells clear of a corner)
+      const dG = edt(g, joinOk)
+      const st = sm.nodes.map((_, q) => { for (let r = q - 2; r <= q + 2; r++) if (r < 0 || r >= sm.dirs.length || sm.dirs[r] !== sm.dirs[q]) return false; return true })
+      let s0 = 0
+      for (; s0 < sm.nodes.length - 4; s0++) {
+        const ok = members.every((i) => dG[cellAt(g, nets[i].pad)]! <= REACH || sm.nodes.some((k, q) => q > s0 + 2 && st[q] && pad2(k, i) <= REACH))
+        if (!ok) break
+      }
+      sm = { nodes: sm.nodes.slice(s0), dirs: sm.dirs.slice(s0) }
+    }
+    if (!path) {
+      const nodes = [...sm.nodes, ...runTail], dirs = [...sm.dirs, ...runTail.map(() => intoRow)]
+      markBand(nodes, dirs)
+      trunkCells = new Set(nodes)
+      path = [...toPolyline(g, nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })), { x: +rc.x.toFixed(3), y: +rc.y.toFixed(3) }]
+    } else {
+      markBand(sm.nodes, sm.dirs)
+      branches.push(toPolyline(g, sm.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
+    }
+    kept.push({ lanes: T.lanes, members: members.length })
+    const mine = new Set(sm.nodes)
+    for (const x of ch) lineOf.set(x.id, mine)
+    // light children of every point on this chain start chains of their own, biggest first
+    const light = ch.flatMap((x) => x.children.map((c2) => all[c2]!).filter((c2) => c2.children.length && !ch.includes(c2)))
+    queue.push(...light.sort((a, b) => b.lanes - a.lanes))
+  }
+  console.error(`kept groups: ${kept.map((k) => k.lanes).join(", ")}`)
+  if (STRAIGHT) {
+    // the trunk runs from the farthest cell a line joins (plus room for the join's corner) to the row
+    const ends = new Set(branches.map((b) => cellAt(g, b.at(-1)!)))
+    let far = spine.findIndex((k) => ends.has(k))
+    // past the farthest join the trunk runs on by its own half width, so a 45° join meets its lanes on it
+    far = Math.max(0, far < 0 ? spine.length - finalRun - 1 : far - 2 - finalRun)
+    for (let q = 0; q < far; q++) { joinOk[spine[q]!] = 0; occ2[spine[q]!] = 0; bandDir[spine[q]!] = -1 }
+    const keep = spine.slice(far)
+    path = [...toPolyline(g, keep).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })), { x: +rc.x.toFixed(3), y: +rc.y.toFixed(3) }]
   }
   // the router's own hints: a pad it could not tap gets a one-lane branch through the clear exit it named
   const forced: { name: string; x: number; y: number }[] = await Bun.file(`${out}/field-forced.json`).exists() ? await Bun.file(`${out}/field-forced.json`).json() : []
+  curLanes = 1
   for (const f of forced) {
     // a straight through the exit, square to pad -> exit, so the pad's foot lands mid-straight
     const net = nets.find((n: any) => n.name === f.name)!
@@ -204,7 +446,7 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
       for (let q = -3; q <= 2; q++) { const k = cellAt(g, { x: f.x + (dx / L) * q * h, y: f.y + (dy / L) * q * h }); if (!free[k]) { ok = false; break } if (pre.at(-1) !== k) pre.push(k) }
       if (!ok) continue
       const cn = new Float32Array(g.n); for (let k = 0; k < g.n; k++) cn[k] = occ2[k]! > 0 ? Math.max(0.3, c[k]! - alpha) : c[k]!
-      const r2 = astar({ g, pass: free, c: cn, starts: [], startStates: [pre.at(-1)! * 8 + d], goal: (nn, dd) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(dd, bandDir[nn]!) >= 1 && turnSteps(dd, bandDir[nn]!) <= 2, hval: Float64Array.from(phiS, (v) => v * (1 - alpha)), bend45: bendCost / 2, bend90: bendCost })
+      const r2 = astar({ g, pass: gpass(pre), c: cn, starts: [], startStates: [pre.at(-1)! * 8 + d], goal: (nn, dd) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(dd, bandDir[nn]!) >= 1 && turnSteps(dd, bandDir[nn]!) <= 2, hval: Float64Array.from(phiS, (v) => v * (1 - alpha)), bend45: bendCost / 2, bend90: bendCost })
       if (r2) res = { nodes: [...pre.slice(0, -1), ...r2.nodes], dirs: [...pre.slice(0, -1).map(() => d), ...r2.dirs] }
     }
     if (!res) { failed.push(`forced branch for ${f.name}`); continue }
@@ -213,11 +455,11 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
   }
   // a tap longer than the bus's uncoupled reach becomes a one-lane branch of its own, from the pad
   const MAXU = +(process.env.MAXU ?? 14)
-  for (let pass2 = 0; pass2 < 3; pass2++) {
-    const dG = edt(g, occ2)
+  for (let pass2 = 0; pass2 < 12; pass2++) {
+    const dG = edt(g, joinOk)
     for (const [i, n] of nets.entries()) {
-      if (dG[cellAt(g, n.pad)]! <= MAXU - 2) continue
-      const res = band(padCells[i]!, (nn, d) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(d, bandDir[nn]!) >= 1 && turnSteps(d, bandDir[nn]!) <= 2, phiS)
+      if (dG[cellAt(g, n.pad)]! <= REACH) continue
+      const res = band2(padCells[i]!, (nn, d) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(d, bandDir[nn]!) >= 1 && turnSteps(d, bandDir[nn]!) <= 2, phiS)
       if (!res) { failed.push(`tap branch for ${n.name}`); continue }
       markBand(res.nodes, res.dirs)
       branches.push(toPolyline(g, res.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })))
@@ -226,4 +468,16 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
   }
   await Bun.write(`${out}/field-guide-p7.json`, JSON.stringify({ path, branches, failed }, null, 1))
   console.log(JSON.stringify({ guide: { trunkPts: path?.length, branches: branches.length, failed } }))
+}
+if (process.env.DBG) {
+  const G2 = await Bun.file(`${out}/field-guide-p7.json`).json()
+  const p = { x: -63.78, y: 26.25 }
+  let best = 1e9, bp: any
+  for (const [bi, b] of [G2.path, ...G2.branches].entries()) for (let q = 0; q + 1 < b.length; q++) {
+    const a = b[q], c2 = b[q + 1], vx = c2.x - a.x, vy = c2.y - a.y, L = vx * vx + vy * vy
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / L))
+    const d = Math.hypot(a.x + t * vx - p.x, a.y + t * vy - p.y)
+    if (d < best) { best = d; bp = { bi, a, c2 } }
+  }
+  console.log("nearest", best.toFixed(2), JSON.stringify(bp))
 }
