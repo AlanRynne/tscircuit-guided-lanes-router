@@ -24,6 +24,10 @@ obs.forEach((o: any, idx: number) => {
   const j0 = Math.max(0, Math.floor((o.center.y - hh - B.minY) / R)), j1 = Math.min(ny - 1, Math.ceil((o.center.y + hh - B.minY) / R))
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) own[j * nx + i] = idx + 1
 })
+import { edt } from "./field"
+const blockedMask = new Uint8Array(nx * ny); for (let k = 0; k < nx * ny; k++) blockedMask[k] = own[k] ? 1 : 0
+const CLR = edt({ nx, ny, nl: 1, h: R, x0: B.minX, y0: B.minY, n: nx * ny } as any, blockedMask)
+const clr = (p: P) => { const i = Math.floor((p.x - B.minX) / R), j = Math.floor((p.y - B.minY) / R); return i < 0 || j < 0 || i >= nx || j >= ny ? 0 : CLR[j * nx + i]! }
 const at = (p: P) => {
   const i = Math.floor((p.x - B.minX) / R), j = Math.floor((p.y - B.minY) / R)
   if (i < 1 || j < 1 || i >= nx - 1 || j >= ny - 1) return -1
@@ -84,7 +88,41 @@ const tl = walk(t0, 0, down)
 const trunk: Seg = { a: { x: rc.x, y: t0.y + down * tl }, b: { x: rc.x, y: rc.y } }
 // the router taps each pad onto its NEAREST straight, so a pad counts only if its nearest straight takes it.
 // Each straight is as wide as its line's lanes (trunk: every lane).
-interface Line { segs: Seg[]; pts: P[]; lanes: number }
+interface Line { segs: Seg[]; pts: P[]; lanes: number; parent: number }
+// passage width: along a line carrying n lanes, the free half-width must hold the band (hard), and a tight fit costs
+const NARROW_W = +(process.env.NARROW_W ?? 10)
+const widthCheck = (ln: { segs: Seg[]; pts: P[] }, n: number) => {
+  const need = ((n - 1) * PITCH) / 2
+  let narrow = 0
+  const join = ln.pts.at(-1)!
+  for (const sg of ln.segs) {
+    const L = len(sg)
+    for (let t = 0; t <= L; t += 0.5) {
+      const p = { x: sg.a.x + ((sg.b.x - sg.a.x) * t) / L, y: sg.a.y + ((sg.b.y - sg.a.y) * t) / L }
+      if (Math.hypot(p.x - join.x, p.y - join.y) < need + 1.5) continue // the join itself sits on the parent's band
+      const c = clr(p)
+      if (c < need) return { ok: false, narrow: Infinity }
+      narrow += Math.max(0, need + 1 - c) * 0.5
+    }
+  }
+  return { ok: true, narrow }
+}
+// the trunk carries, at each point, the lanes of every line that joined farther from the row
+const trunkCheck = (joins: { p: P; n: number }[]) => {
+  const L = len(trunk)
+  for (let t = 0; t <= L; t += 0.5) {
+    const p = { x: trunk.a.x + ((trunk.b.x - trunk.a.x) * t) / L, y: trunk.a.y + ((trunk.b.y - trunk.a.y) * t) / L }
+    const n = joins.filter((j) => down * (j.p.y - p.y) >= 0).reduce((a, j) => a + j.n, 0)
+    if (!n) continue
+    // the router keeps each lane on its final slot all along the trunk, so any lane there may sit at the band's edge
+    const need = ((process.env.TRUNKSLOT === "count" ? n : nets.length) - 1) * PITCH / 2
+    if (joins.some((j) => Math.hypot(j.p.x - p.x, j.p.y - p.y) < 1.0)) continue
+    if (Math.abs(p.y - rc.y) < need + 1.5) continue // the fan into the row
+    if (clr(p) < need) return false
+  }
+  return true
+}
+const totals = (ls: { parent: number }[], own: number[]) => { const t = own.slice(); for (let i = ls.length - 1; i > 0; i--) t[ls[i]!.parent]! += t[i]!; return t }
 const segDist = (s: Seg, p: P) => { const { t, L, d } = foot(s, p); return t < 0 ? Math.hypot(p.x - s.a.x, p.y - s.a.y) : t > L ? Math.hypot(p.x - s.b.x, p.y - s.b.y) : d }
 const evalTree = (lines: Line[]) => {
   const ok = new Set<number>(), perLine = lines.map(() => 0)
@@ -95,12 +133,12 @@ const evalTree = (lines: Line[]) => {
   }
   return { ok, perLine }
 }
-const lines: Line[] = [{ segs: [trunk], pts: [trunk.a, trunk.b], lanes: nets.length }]
+const lines: Line[] = [{ segs: [trunk], pts: [trunk.a, trunk.b], lanes: nets.length, parent: -1 }]
 const tree = lines
 let covered = evalTree(lines).ok
 const T0 = performance.now()
 for (let step = 0; step < BUDGET; step++) {
-  let best: { segs: Seg[]; pts: P[]; c: Set<number>; l: number; lanes: number } | undefined
+  let best: { segs: Seg[]; pts: P[]; c: Set<number>; l: number; lanes: number; parent: number } | undefined
   const allSegs = lines.flatMap((t) => t.segs)
   for (const s of allSegs) {
     const L = len(s), ux = (s.b.x - s.a.x) / L, uy = (s.b.y - s.a.y) / L
@@ -124,15 +162,30 @@ for (let step = 0; step < BUDGET; step++) {
             // the new line's width: the pads it would take (fixed point, a few rounds)
             let lanes = 1, c = covered
             for (let it = 0; it < 4; it++) {
-              const ev = evalTree([...lines, { ...cd, lanes }])
+              const ev = evalTree([...lines, { ...cd, lanes, parent: 0 }])
               c = ev.ok
               const mine = ev.perLine.at(-1)!
               if (mine <= lanes) break
               lanes = mine
             }
             if (c.size <= covered.size) continue
-            const l = cd.segs.reduce((a, x) => a + len(x), 0)
-            if (!best || c.size > best.c.size || (c.size === best.c.size && l < best.l)) best = { ...cd, c, l, lanes }
+            // hard: the line and every line it feeds into still hold their bands; soft: tight spots cost
+            const parent = lines.findIndex((ln) => ln.segs.includes(s))
+            const wc = widthCheck(cd, lanes)
+            if (!wc.ok) continue
+            let okUp = true
+            for (let a = parent; a > 0 && okUp; a = lines[a]!.parent) okUp = widthCheck(lines[a]!, lines[a]!.lanes + lanes).ok
+            if (!okUp) continue
+            {
+              // the trunk with this line's lanes added at its ancestor's join
+              let top = lines.length, a = parent
+              const joinsT = lines.slice(1).map((ln, q) => ({ ln, q: q + 1 })).filter(({ ln }) => ln.parent === 0).map(({ ln, q }) => ({ q, p: ln.pts.at(-1)!, n: ln.lanes }))
+              if (parent === 0) joinsT.push({ q: top, p: cd.pts.at(-1)!, n: lanes })
+              else { while (lines[a]!.parent > 0) a = lines[a]!.parent; const jj = joinsT.find((j) => j.q === a); if (jj) jj.n += lanes }
+              if (!trunkCheck(joinsT)) continue
+            }
+            const l = cd.segs.reduce((a, x) => a + len(x), 0) + NARROW_W * wc.narrow
+            if (!best || c.size > best.c.size || (c.size === best.c.size && l < best.l)) best = { ...cd, c, l, lanes, parent }
           }
         }
       }
@@ -146,11 +199,11 @@ for (let step = 0; step < BUDGET; step++) {
     const L = len(first), ux = (first.b.x - first.a.x) / L, uy = (first.b.y - first.a.y) / L
     const na = { x: first.a.x + ux * cut, y: first.a.y + uy * cut }
     const trial = [{ a: na, b: first.b }, ...best.segs.slice(1)]
-    const ok = evalTree([...lines, { segs: trial, pts: [na, ...best.pts.slice(1)], lanes: best.lanes }]).ok
+    const ok = evalTree([...lines, { segs: trial, pts: [na, ...best.pts.slice(1)], lanes: best.lanes, parent: best.parent }]).ok
     if ([...before].every((i) => ok.has(i))) { best.segs[0] = trial[0]!; best.pts[0] = na; break }
   }
-  lines.push({ segs: best.segs, pts: best.pts, lanes: best.lanes })
-  covered = evalTree(lines).ok
+  lines.push({ segs: best.segs, pts: best.pts, lanes: best.lanes, parent: best.parent })
+  { const ev = evalTree(lines); covered = ev.ok; const tt = totals(lines, ev.perLine); for (let q = 1; q < lines.length; q++) lines[q]!.lanes = Math.max(1, tt[q]!) }
   console.error(`line ${step + 1}: ${best.lanes} lanes, pads (${covered.size}/${nets.length}), ${best.l.toFixed(1)} mm`)
 }
 // trunk from the farthest join (+ 3 mm) to the row
@@ -163,3 +216,10 @@ const branches = tree.slice(1).map((t) => t.pts.map(r3))
 const uncovered = nets.map((n: any, i: number) => (covered.has(i) ? "" : n.name)).filter(Boolean)
 await Bun.write(`${out}/field-guide-p7.json`, JSON.stringify({ path, branches, failed: [], uncovered }, null, 1))
 console.log(JSON.stringify({ ms: Math.round(performance.now() - T0), lines: branches.length, covered: covered.size, of: nets.length, uncovered, far }))
+if (process.env.PROF) { const o: string[] = []; for (let y = 35; y >= -10; y -= 1) o.push(`${y}:${clr({ x: rc.x, y }).toFixed(1)}`); console.log(o.join(" ")) }
+if (process.env.PROF) {
+  const ev = evalTree(lines); const tt = totals(lines, ev.perLine)
+  console.log(lines.map((ln, q) => `${q}: parent ${ln.parent} own ${ev.perLine[q]} total ${tt[q]} join ${JSON.stringify(ln.pts.at(-1))}`).join("\n"))
+  const joinsT = lines.slice(1).map((ln, q) => ({ p: ln.pts.at(-1)!, n: tt[q + 1]!, par: ln.parent })).filter((j) => j.par === 0)
+  console.log("trunkCheck final", trunkCheck(joinsT), JSON.stringify(trunk))
+}
