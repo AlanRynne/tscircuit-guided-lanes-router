@@ -60,6 +60,8 @@ export interface CtResult {
   branches: CtPt[][]
   /** Cells over capacity in the kept tree (0 = every channel holds its lanes). */
   overflow: number
+  /** Pads kept whole because the trimmed tree had no tap foot for them. */
+  kept: number[]
   rounds: number
   ms: number
 }
@@ -178,25 +180,55 @@ export function channelTree(inp: CtInput): CtResult | undefined {
   // there clear; the guide there runs across that way (either side). The way itself is the tap, not guide.
   const lmin0 = Math.max(1.5 * inp.width, 0.2)
   const jog0 = Math.max(lmin0, inp.pitch)
+  const legFree = (A: CtPt, B: CtPt, o: CtObstacle) => {
+    const L = Math.hypot(B.x - A.x, B.y - A.y)
+    const n2 = Math.max(1, Math.ceil(L / (step / 2)))
+    for (let s2 = 0; s2 <= n2; s2++) {
+      const X = { x: A.x + ((B.x - A.x) * s2) / n2, y: A.y + ((B.y - A.y) * s2) / n2 }
+      const c2 = cellOf(X)
+      if (c2.i < 0 || c2.j < 0 || c2.i >= nx || c2.j >= ny) return false
+      if (blocked[idx(c2.i, c2.j)] && !inShape(X, o, margin + step)) return false
+    }
+    return true
+  }
+  // A tap is a straight off the pad square onto the guide, or (as the guides planner also taps) a leg along the
+  // guide's direction first and then the straight square onto it; together within maxUncoupled.
   const sideSources = (pi: number): [number, number][] => {
     const P = inp.taps[pi]!
     const o = padObs[pi]!
-    const need = Math.max(o.width, o.height) / 2 + lmin0 + jog0
+    const half = Math.max(o.width, o.height) / 2
+    const need = half + lmin0 + jog0
     const out: [number, number][] = []
-    for (let d = 0; d < 8; d++) {
-      const [di, dj] = DIRS[d]!
-      const ul = Math.hypot(di, dj)
-      for (let r = 0; r <= inp.maxUncoupled + 1e-9; r += step * ul) {
-        const X = { x: P.x + (di / ul) * r, y: P.y + (dj / ul) * r }
-        const q = cellOf(X)
-        if (q.i < 0 || q.j < 0 || q.i >= nx || q.j >= ny) break
-        const k = idx(q.i, q.j)
-        if (blocked[k]) {
-          if (inShape(X, o, margin + step)) continue
-          break
+    for (let d1 = 0; d1 < 8; d1++) {
+      const [ai, aj] = DIRS[d1]!
+      const al = Math.hypot(ai, aj)
+      // a = 0: the straight tap (d2 = d1); a > 0: first leg along d1, then square off it.
+      for (let a = 0; a <= inp.maxUncoupled + 1e-9; a += step * al) {
+        const B = { x: P.x + (ai / al) * a, y: P.y + (aj / al) * a }
+        if (a > 0) {
+          const qb = cellOf(B)
+          if (qb.i < 0 || qb.j < 0 || qb.i >= nx || qb.j >= ny) break
+          if (blocked[idx(qb.i, qb.j)] && !inShape(B, o, margin + step)) break
+          if (a < half + lmin0) continue
         }
-        if (r < need) continue
-        out.push([k * 9 + ((d + 2) % 8), r], [k * 9 + ((d + 6) % 8), r])
+        const legs = a === 0 ? [d1] : [(d1 + 2) % 8, (d1 + 6) % 8]
+        for (const d2 of legs) {
+          const [bi, bj] = DIRS[d2]!
+          const bl = Math.hypot(bi, bj)
+          for (let r = step * bl; r <= inp.maxUncoupled - a + 1e-9; r += step * bl) {
+            const X = { x: B.x + (bi / bl) * r, y: B.y + (bj / bl) * r }
+            const q = cellOf(X)
+            if (q.i < 0 || q.j < 0 || q.i >= nx || q.j >= ny) break
+            const k = idx(q.i, q.j)
+            if (blocked[k]) {
+              if (inShape(X, o, margin + step)) continue
+              break
+            }
+            if (a === 0 ? r < need : r < lmin0 + jog0) continue
+            // The guide there runs square to the last leg.
+            out.push([k * 9 + ((d2 + 2) % 8), a + r], [k * 9 + ((d2 + 6) % 8), a + r])
+          }
+        }
       }
     }
     return out
@@ -209,28 +241,42 @@ export function channelTree(inp: CtInput): CtResult | undefined {
   const tapRoom = lmin0 + jog0
   const corner0 = (f: number) => 2 * Math.tan(Math.PI / 8) * ((Math.max(1, f) - 1) * inp.pitch) / 2 + lmin0
   const minTap = Math.SQRT1_2 * corner0(1) + lmin0
+  // A 45° bend loses the stretch its corner cut takes on both straights (no pad can tap there).
+  const bendLoss = (f: number) => process.env.CT_BENDLOSS === '0' ? 0 : 2 * (Math.SQRT1_2 * corner0(f) + lmin0)
+  const dirKeyOf = (a: number, z: number) => ((z % nx) - (a % nx)) * 3 + (Math.floor(z / nx) - Math.floor(a / nx))
   const dirTo = (a: number, z: number) => ({ x: (z % nx) - (a % nx), y: Math.floor(z / nx) - Math.floor(a / nx) })
   const mergeRun = (F: number) => Math.SQRT1_2 * corner0(1) + lmin0 + ((Math.max(1, F) - 1) * inp.pitch) / 2 + jog0
   const needRoom = (f: number) => ((Math.max(1, f) - 1) * inp.pitch) / 2 + tapRoom
-  const price = (k: number, f: number) => Math.max(1, needRoom(f) / Math.max(room[k]!, step / 2))
+  // Squeezed cells cost 1 + λ × how far short their room falls; λ doubles each round the tree still squeezes lanes,
+  // so lanes go round to where they fit wherever a way round exists (a Lagrangian on the room constraint).
+  let lambda = 1
+  const short = (k: number, f: number) => Math.max(0, needRoom(f) / Math.max(room[k]!, step / 2) - 1)
+  const price = (k: number, f: number) => 1 + lambda * short(k, f)
   const expect = new Float32Array(N).fill(1)
   const order = inp.taps.map((_, i) => i)
   // Nearest pads join first (by distance from the row over free space).
   const fromRow = geodesic(stub.map((k) => [k, 0] as [number, number]), blocked, nx, ny, step, Infinity)
   const padDist = padCells.map((cells) => Math.min(...cells.map((k) => fromRow[k]!)))
   order.sort((a, z) => padDist[a]! - padDist[z]!)
-  const rounds = inp.rounds ?? +(process.env.CT_ROUNDS ?? 6)
-  let best: { parent: Int32Array; flow: Int32Array; cost: number; leafOf: Int32Array } | undefined
+  const rounds = inp.rounds ?? +(process.env.CT_ROUNDS ?? 8)
+  let best: { parent: Int32Array; flow: Int32Array; cost: number; squeezed: number; leafOf: Int32Array } | undefined
   let used = 0
   for (let r = 0; r < rounds; r++) {
     used = r + 1
     const grown = grow(order)
     if (!grown) return undefined
     let cost = 0
-    for (let k = 0; k < N; k++) if (grown.parent[k]! >= 0 && !stubSet[k]) cost += step * price(k, grown.flow[k]!)
-    log(`round ${r} cost ${cost.toFixed(1)}`)
+    let squeezed = 0
+    for (let k = 0; k < N; k++)
+      if (grown.parent[k]! >= 0 && !stubSet[k]) {
+        cost += step
+        if (short(k, grown.flow[k]!) > 0) squeezed += step * short(k, grown.flow[k]!)
+      }
+    log(`round ${r} λ ${lambda} length ${cost.toFixed(1)} squeezed ${squeezed.toFixed(1)}`)
     const same = best && grown.parent.every((v, k) => v === best!.parent[k])
-    if (!best || cost < best.cost) best = { ...grown, cost }
+    if (!best || squeezed < best.squeezed - 1e-9 || (Math.abs(squeezed - best.squeezed) < 1e-9 && cost < best.cost)) best = { ...grown, cost, squeezed }
+    if (squeezed === 0) break
+    if (process.env.CT_LAMBDA) lambda *= 2
     if (same) break
     for (let k = 0; k < N; k++) if (grown.parent[k]! >= 0) expect[k] = Math.max(1, grown.flow[k]!)
   }
@@ -370,7 +416,7 @@ export function channelTree(inp: CtInput): CtResult | undefined {
         // No slipping diagonally between two cells of the tree: guides would cross.
         if (di && dj && parent[idx(ii, j)] !== -2 && parent[idx(i, jj)] !== -2) continue
         const L = (di && dj ? Math.SQRT2 : 1) * step
-        let nc = cost + L * price(z, expect[z]!) + turn * bend
+        let nc = cost + L * price(z, expect[z]!) + turn * Math.max(bend, bendLoss(expect[z]!))
         if (parent[z] !== -2) nc += overAt(z)
         const zs = z * 9 + e
         if (nc < g[zs]!) {
@@ -383,13 +429,14 @@ export function channelTree(inp: CtInput): CtResult | undefined {
     return undefined
   }
 
+  const build = (keep: number[]) => {
   // 4. Trim: a leaf cell goes while every pad still reaches some tree cell within maxUncoupled.
   const parent = full.parent.slice()
   const kids = new Int32Array(N)
   for (let k = 0; k < N; k++) if (parent[k]! >= 0) kids[parent[k]!] = kids[parent[k]!]! + 1
   const inStub = new Uint8Array(N)
   for (const k of stub) inStub[k] = 1
-  for (const pi of process.env.CT_KEEPALL ? inp.taps.map((_, i) => i) : inp.keep ?? []) for (let q = best!.leafOf[pi]!; q >= 0; q = parent[q]!) inStub[q] = 1
+  for (const pi of process.env.CT_KEEPALL ? inp.taps.map((_, i) => i) : keep) for (let q = best!.leafOf[pi]!; q >= 0; q = parent[q]!) inStub[q] = 1
   // Where each pad can tap the tree as the guides planner does: square off a straight, its foot clear of the
   // straight's corners (their cut), far enough out for its exit and jog, within maxUncoupled, the way in clear.
   const lmin = Math.max(1.5 * inp.width, 0.2)
@@ -400,6 +447,31 @@ export function channelTree(inp: CtInput): CtResult | undefined {
   const fkids: number[][] = Array.from({ length: N }, () => [])
   for (let k = 0; k < N; k++) if (fp[k]! >= 0) fkids[fp[k]!]!.push(k)
   const dirKey = (a: number, z: number) => ((z % nx) - (a % nx)) * 3 + (Math.floor(z / nx) - Math.floor(a / nx))
+  // The guides planner cuts a guide's corners for all the lanes the whole guide carries (the trunk: every lane).
+  // The full tree is cut into guides the way the guides are made below (straightest way on), for each cell's carry.
+  const carryAt = new Int32Array(N)
+  {
+    const turnAt = (pr: number, q: number, z: number) => {
+      const u = dirTo(pr, q), v = dirTo(q, z)
+      return Math.acos(Math.max(-1, Math.min(1, (u.x * v.x + u.y * v.y) / Math.hypot(u.x, u.y) / Math.hypot(v.x, v.y))))
+    }
+    const r0 = stub[0]!
+    const stack: [number, number, number][] = [[r0, idx(cellOf(c).i - n.x, cellOf(c).j - n.y), lanes]]
+    while (stack.length) {
+      let [q, pr, carry] = stack.pop()!
+      for (;;) {
+        carryAt[q] = carry
+        const ks = fkids[q]!
+        if (!ks.length) break
+        const next = ks.reduce((x, z) => (turnAt(pr, q, z) < turnAt(pr, q, x) - 1e-6 || (Math.abs(turnAt(pr, q, z) - turnAt(pr, q, x)) < 1e-6 && full.flow[z]! > full.flow[x]!) ? z : x))
+        const go = turnAt(pr, q, next) <= Math.PI / 2 + 1e-6 ? next : -1
+        for (const z of ks) if (z !== go) stack.push([z, q, full.flow[z]!])
+        if (go < 0) break
+        pr = q
+        q = go
+      }
+    }
+  }
   const feet: number[][] = inp.taps.map(() => [])
   for (let q = 0; q < N; q++) {
     const up = fp[q]!
@@ -424,8 +496,8 @@ export function channelTree(inp: CtInput): CtResult | undefined {
     const tipCorner = fkids[z]!.length > 0
     // The guides planner cuts each corner for the lanes the branch carries (taken here where the run ends toward
     // the row), and where a branch merges into a parent, the parent's lanes beside it too.
-    const cut = cutFor(full.flow[a]!)
-    const merge = fkids[a]!.length > 1 || (fp[a]! >= 0 && fkids[fp[a]!]!.length > 1) ? ((full.flow[a]! - 1) * inp.pitch) / 2 + jog : 0
+    const cut = cutFor(carryAt[q]!)
+    const merge = fkids[a]!.length > 1 || (fp[a]! >= 0 && fkids[fp[a]!]!.length > 1) ? ((carryAt[fp[a]! >= 0 ? fp[a]! : a]! - 1) * inp.pitch) / 2 + jog : 0
     if ((rootCorner && toRoot < cut + merge) || (tipCorner && toTip < cut)) continue
     // A straight shorter than its corner leaves usable is dropped when the guides are tidied: no foot on it.
     if (toRoot + toTip < cut + step) continue
@@ -438,20 +510,16 @@ export function channelTree(inp: CtInput): CtResult | undefined {
       const dx = P.x - Q.x
       const dy = P.y - Q.y
       const along = (dx * ux + dy * uy) / ul
-      if (Math.abs(along) > (step * ul) / 2 + 1e-9) continue
       const lat = Math.abs(dx * uy - dy * ux) / ul
       const o = padObs[pi]!
-      const need = Math.max(o.width, o.height) / 2 + lmin + jog
-      if (lat < need || lat > inp.maxUncoupled) continue
-      // The way in: a straight from the pad to the foot, clear outside the pad's own halo.
-      let clear = true
-      const n = Math.ceil(lat / (step / 2))
-      for (let s2 = 0; s2 <= n && clear; s2++) {
-        const X = { x: P.x + ((Q.x - P.x) * s2) / n, y: P.y + ((Q.y - P.y) * s2) / n }
-        const c2 = cellOf(X)
-        const kk = idx(c2.i, c2.j)
-        if (blocked[kk] && !inShape(X, o, margin + step)) clear = false
-      }
+      const half = Math.max(o.width, o.height) / 2
+      const ab = Math.abs(along)
+      const straight = ab <= (step * ul) / 2 + 1e-9
+      if (!straight && ab < half + lmin) continue
+      if (lat < (straight ? half + lmin + jog : lmin + jog) || lat + (straight ? 0 : ab) > inp.maxUncoupled) continue
+      // The way in: straight from the pad to the foot, or along the guide first then square onto it; clear.
+      const B = straight ? P : { x: P.x - (along * ux) / ul, y: P.y - (along * uy) / ul }
+      const clear = (straight || legFree(P, B, o)) && legFree(B, Q, o)
       if (clear) feet[pi]!.push(q)
       if (clear && process.env.CT_PAD === String(pi)) log(`foot ${JSON.stringify(Q)} lat ${lat.toFixed(2)} toRoot ${toRoot} toTip ${toTip} cut ${cut.toFixed(2)} merge ${merge.toFixed(2)} rc ${rootCorner} tc ${tipCorner} f ${full.flow[a]}`)
     }
@@ -520,7 +588,14 @@ export function channelTree(inp: CtInput): CtResult | undefined {
   }
   const root = stub[0]!
   // The trunk is the stub: every chain the row's lanes come in by is a branch ending on its tip, square into it or at 45°.
-  const trunk = process.env.CT_TRUNK !== "stub" ? chainFrom(root, idx(cellOf(c).i - n.x, cellOf(c).j - n.y)) : [...stub]
+  // The trunk is straight: the guides planner cuts every trunk corner for all the bus's lanes, so it runs out of
+  // the row only as far as the tree does in that direction, and every turn off it is a branch.
+  let trunk = chainFrom(root, idx(cellOf(c).i - n.x, cellOf(c).j - n.y))
+  if (process.env.CT_TRUNK !== "chain") {
+    let m = 1
+    while (m < trunk.length && dirKeyOf(trunk[m - 1]!, trunk[m]!) === dirKeyOf(trunk[0]!, trunk[1]!)) m++
+    trunk = trunk.slice(0, m)
+  }
   const branches: CtPt[][] = []
   const joinFlow: number[] = []
   const carryOf: number[] = []
@@ -599,7 +674,21 @@ export function channelTree(inp: CtInput): CtResult | undefined {
     return pl
   }
   for (const br of branches) extend(br)
-  const path = extend(tidy(simplify([...trunk].reverse().map(ptOf)), flow[trunk[trunk.length - 1]!]!))
+  const path0 = simplify([...trunk].reverse().map(ptOf))
+  // Its far end runs on past the last junction, where free, so every branch merges beside lanes already there.
+  {
+    const a2 = path0[0]!, b2 = path0[1]!
+    const L = Math.hypot(a2.x - b2.x, a2.y - b2.y)
+    const want = jog + lmin + step
+    let got = 0
+    for (let t2 = step; t2 <= want + 1e-9; t2 += step) {
+      const q2 = cellOf({ x: a2.x + ((a2.x - b2.x) / L) * t2, y: a2.y + ((a2.y - b2.y) / L) * t2 })
+      if (q2.i < 0 || q2.j < 0 || q2.i >= nx || q2.j >= ny || blocked[idx(q2.i, q2.j)]) break
+      got = t2
+    }
+    if (got > 0) path0[0] = { x: +(a2.x + ((a2.x - b2.x) / L) * got).toFixed(4), y: +(a2.y + ((a2.y - b2.y) / L) * got).toFixed(4) }
+  }
+  const path = path0
   // A junction too near a corner of its parent is lost when the corner is cut: the branch's last straight moves
   // along the parent, away from the corner, as far as the cut needs, where the way is free.
   const segFree = (a2: CtPt, b2: CtPt) => {
@@ -668,6 +757,53 @@ export function channelTree(inp: CtInput): CtResult | undefined {
   }
   // The path ends on the row centre (the stub's first cell is the row centre).
   path[path.length - 1] = { x: c.x, y: c.y }
+
+    // Check every pad against the guides as the guides planner will: a foot on some straight, inside its usable
+    // stretch (corner cuts for the lanes that guide carries; a branch's last straight also leaves room to merge),
+    // square off it straight or after a leg along it, far enough out, within maxUncoupled, the way clear.
+    const guides = [{ line: path, carry: lanes, parentCarry: 0, trunk: true }, ...branches.map((br, i) => ({ line: br, carry: Math.max(1, carryOf[i] ?? 1), parentCarry: joinFlow[i] ?? lanes, trunk: false }))]
+    const missing: number[] = []
+    inp.taps.forEach((P, pi) => {
+      const o = padObs[pi]!
+      const half = Math.max(o.width, o.height) / 2
+      const ok = guides.some((g) =>
+        g.line.slice(1).some((D, j) => {
+          const C2 = g.line[j]!
+          const L = Math.hypot(D.x - C2.x, D.y - C2.y)
+          if (L < 1e-9) return false
+          const u = { x: (D.x - C2.x) / L, y: (D.y - C2.y) / L }
+          const t0 = (P.x - C2.x) * u.x + (P.y - C2.y) * u.y
+          const lat = Math.abs((P.x - C2.x) * u.y - (P.y - C2.y) * u.x)
+          const last = j === g.line.length - 2
+          const cutN = Math.SQRT1_2 * cornerFor(g.carry) + lmin
+          const lo = j === 0 ? 0 : cutN
+          const merge = !g.trunk && last ? ((Math.max(1, g.parentCarry) - 1) * inp.pitch) / 2 + jog : 0
+          const hi = L - (last && g.trunk ? 0 : cutN + merge)
+          if (hi < lo) return false
+          for (let t = Math.max(lo, t0 - inp.maxUncoupled); t <= Math.min(hi, t0 + inp.maxUncoupled) + 1e-9; t += step / 2) {
+            const a2 = t - t0
+            const straight = Math.abs(a2) < step / 2
+            if (!straight && Math.abs(a2) < half + lmin) continue
+            if (lat < (straight ? half : inp.width / 2) + lmin + jog || lat + (straight ? 0 : Math.abs(a2)) > inp.maxUncoupled) continue
+            const F = { x: C2.x + u.x * t, y: C2.y + u.y * t }
+            const B = straight ? P : { x: P.x + u.x * a2, y: P.y + u.y * a2 }
+            if ((straight || legFree(P, B, o)) && legFree(B, F, o)) return true
+          }
+          return false
+        }),
+      )
+      if (!ok) missing.push(pi)
+    })
+    return { parent, flow, attach, path, branches, overflow, missing }
+  }
+  let keep = [...(inp.keep ?? []), ...(process.env.CT_KEEP ? process.env.CT_KEEP.split(",").map(Number) : [])]
+  let built = build(keep)
+  for (let it = 0; it < inp.taps.length && built.missing.some((m) => !keep.includes(m)); it++) {
+    keep = [...new Set([...keep, ...built.missing])]
+    log(`missing ${built.missing.join(',')}`)
+    built = build(keep)
+  }
+  const { parent, flow, attach, path, branches, overflow } = built
   return {
     grid: { x0, y0, nx, ny, step },
     blocked,
@@ -679,6 +815,7 @@ export function channelTree(inp: CtInput): CtResult | undefined {
     path,
     branches: branches.filter((br) => br.length >= 2),
     overflow,
+    kept: keep,
     rounds: used,
     ms: Math.round(performance.now() - t0),
   }
@@ -701,7 +838,7 @@ function simplify(pts: CtPt[]): CtPt[] {
 }
 
 /** Distance over free space from seeds (cell, start distance), mm; Infinity past `limit`. */
-function geodesic(seeds: [number, number][], blocked: Uint8Array, nx: number, ny: number, step: number, limit: number): Float32Array {
+function geodesic(seeds: [number, number][], blocked: Uint8Array, nx: number, ny: number, step: number, limit: number): Float64Array {
   const d = new Float64Array(nx * ny).fill(Infinity)
   const heap = new Heap()
   for (const [k, v] of seeds) if (v < d[k]!) {
