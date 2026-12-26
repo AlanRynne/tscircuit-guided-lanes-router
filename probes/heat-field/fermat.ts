@@ -159,7 +159,13 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
   const bandDir = new Int8Array(g.n).fill(-1)
   const joinOk = new Uint8Array(g.n)
   const occ2 = new Int16Array(g.n)
-  const markBand = (nodes: number[], dirs: number[]) => {
+  const marked: { nodes: number[]; dirs: number[] }[] = []
+  const rebuild = () => {
+    occ2.fill(0); joinOk.fill(0); bandDir.fill(-1)
+    for (const m of marked) markBand(m.nodes, m.dirs, false)
+  }
+  const markBand = (nodes: number[], dirs: number[], record = true) => {
+    if (record) marked.push({ nodes, dirs })
     // a cell already on a line stays that line's (the new line only ends there: its join); the join cell and its
     // neighbours take no further joins
     const end = nodes.at(-1)!
@@ -187,7 +193,7 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
   const HALO = process.env.HALO !== "0"
   let curLanes = 1
   const gpass = (extra: number[] = []) => {
-    const need = HALO ? Math.min(3, (curLanes * pitch) / 2 + 0.5) : 0
+    const need = HALO ? Math.min(+(process.env.HALOCAP ?? 3), (curLanes * pitch) / 2 + 0.5) : 0
     const m = new Uint8Array(g.n)
     for (let k = 0; k < g.n; k++) m[k] = free[k] && D[k]! >= need && padDist[k]! >= PADKEEP && (!occ2[k] || joinOk[k]) ? 1 : 0
     for (const k of extra) m[k] = free[k]!
@@ -353,6 +359,52 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
     trunkCells = new Set(spine)
     path = [] // filled after the branches, once the far end is known
   }
+  const EXTEND = process.env.EXTEND !== "0"
+  const lines: { mark: { nodes: number[]; dirs: number[] }; bi: number; set: Set<number> }[] = []
+  const reverseDir = (d: number) => (d + 4) % 8
+  // a stretch crosses no line and keeps the pad keep-out (it ends in free room, not on a line)
+  const spass = (n0: number) => { const m = gpass([n0]); for (let k = 0; k < g.n; k++) if (occ2[k] && k !== n0) m[k] = 0; return m }
+  const stretchOver = (pads: number[]) => {
+    const left = new Set(pads)
+    while (left.size) {
+      const dG = edt(g, joinOk)
+      // the farthest uncovered pad first
+      const i = [...left].sort((a, b) => dG[cellAt(g, nets[b].pad)]! - dG[cellAt(g, nets[a].pad)]!)[0]!
+      if (dG[cellAt(g, nets[i].pad)]! <= REACH) { left.delete(i); continue }
+      const over = dG[cellAt(g, nets[i].pad)]! - REACH
+      let best: { L: (typeof lines)[number]; ext: number[]; cost: number } | undefined
+      curLanes = 1
+      for (const L of lines) {
+        const n0 = L.mark.nodes[0]!
+        const r = astar({ g, pass: spass(n0), c, starts: [], startStates: [n0 * 8 + reverseDir(L.mark.dirs[0]!)], goal: (n) => pad2(n, i) <= REACH * 0.8 && padDist[n]! >= PADKEEP, bend45: GB / 2, bend90: GB, maxExpand: 2e5 })
+        if (!r) continue
+        const cost = r.nodes.length * h
+        // a stretch is worth it while it is not much longer than the gap a new line would have to close
+        if (cost > 1.5 * over + 6) continue
+        if (!best || cost < best.cost) best = { L, ext: r.nodes, cost }
+      }
+      if (!best) return false
+      const { L, ext } = best
+      const at = marked.indexOf(L.mark)
+      marked.splice(at, 1); rebuild()
+      // only the new stretch is straightened: the line's own cells stay put (other lines may join them)
+      const head = ext.slice().reverse()
+      const dirsOf2 = (ns: number[]) => { const dd = ns.map((k, q) => (q ? dirOf(ij(k)[0] - ij(ns[q - 1]!)[0], ij(k)[1] - ij(ns[q - 1]!)[1]) : 0)); dd[0] = dd[1] ?? 0; return dd }
+      let hs = SIMPLIFY ? simplify(head) : { nodes: head, dirs: dirsOf2(head) }
+      const whole0 = [...hs.nodes.slice(0, -1), ...L.mark.nodes]
+      if (sharp(whole0)) hs = { nodes: head, dirs: dirsOf2(head) }
+      const whole = [...hs.nodes.slice(0, -1), ...L.mark.nodes]
+      const sm = { nodes: whole, dirs: [...hs.dirs.slice(0, -1), ...L.mark.dirs] }
+      L.mark = { nodes: sm.nodes, dirs: sm.dirs }
+      marked.splice(at, 0, L.mark); rebuild()
+      for (const k of sm.nodes) L.set.add(k)
+      branches[L.bi] = toPolyline(g, sm.nodes).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) }))
+      stretched++
+      left.delete(i)
+    }
+    return true
+  }
+  let stretched = 0
   while (queue.length) {
     const T = queue.shift()!
     const ch = chainOf(T)
@@ -362,6 +414,11 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
     const i68 = nets.findIndex((n: any) => n.name === "source_trace_68")
     if (process.env.DBG && members.includes(i68)) console.log("chain with 68", T.lanes, ch.map((x) => x.lanes), "dG0", dG0[cellAt(g, nets[i68].pad)], !!path)
     if (path && !members.some((i) => dG0[cellAt(g, nets[i].pad)]! > REACH)) continue
+    // first try to stretch a line already drawn over the far pads; a new line only for what that can't cover
+    if (path && EXTEND) {
+      const farPads = members.filter((i) => dG0[cellAt(g, nets[i].pad)]! > REACH)
+      if (stretchOver(farPads)) continue
+    }
     let full: number[] | undefined, runTail: number[] = []
     if (!path) {
       // the trunk lands on the far half of the final run into the row, turning at most 90° onto it
@@ -414,20 +471,22 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
     }
     kept.push({ lanes: T.lanes, members: members.length })
     const mine = new Set(sm.nodes)
+    if (path && branches.length) lines.push({ mark: marked.at(-1)!, bi: branches.length - 1, set: mine })
     for (const x of ch) lineOf.set(x.id, mine)
     // light children of every point on this chain start chains of their own, biggest first
     const light = ch.flatMap((x) => x.children.map((c2) => all[c2]!).filter((c2) => c2.children.length && !ch.includes(c2)))
     queue.push(...light.sort((a, b) => b.lanes - a.lanes))
   }
-  console.error(`kept groups: ${kept.map((k) => k.lanes).join(", ")}`)
+  console.error(`kept groups: ${kept.map((k) => k.lanes).join(", ")}; stretched ${stretched}`)
   if (STRAIGHT) {
     // the trunk runs from the farthest cell a line joins (plus room for the join's corner) to the row
     const ends = new Set(branches.map((b) => cellAt(g, b.at(-1)!)))
     let far = spine.findIndex((k) => ends.has(k))
     // past the farthest join the trunk runs on by its own half width, so a 45° join meets its lanes on it
     far = Math.max(0, far < 0 ? spine.length - finalRun - 1 : far - 2 - finalRun)
-    for (let q = 0; q < far; q++) { joinOk[spine[q]!] = 0; occ2[spine[q]!] = 0; bandDir[spine[q]!] = -1 }
     const keep = spine.slice(far)
+    const sm0 = marked.find((m) => m.nodes === spine)!
+    sm0.nodes = keep; sm0.dirs = keep.map(() => intoRow); rebuild()
     path = [...toPolyline(g, keep).map((q) => ({ x: +q.x.toFixed(3), y: +q.y.toFixed(3) })), { x: +rc.x.toFixed(3), y: +rc.y.toFixed(3) }]
   }
   // the router's own hints: a pad it could not tap gets a one-lane branch through the clear exit it named
@@ -459,6 +518,7 @@ console.log(JSON.stringify({ ms, factorMs: Math.round(S.factorMs), queries, merg
     const dG = edt(g, joinOk)
     for (const [i, n] of nets.entries()) {
       if (dG[cellAt(g, n.pad)]! <= REACH) continue
+      if (EXTEND && stretchOver([i])) break
       const res = band2(padCells[i]!, (nn, d) => joinOk[nn] === 1 && bandDir[nn]! >= 0 && turnSteps(d, bandDir[nn]!) >= 1 && turnSteps(d, bandDir[nn]!) <= 2, phiS)
       if (!res) { failed.push(`tap branch for ${n.name}`); continue }
       markBand(res.nodes, res.dirs)
