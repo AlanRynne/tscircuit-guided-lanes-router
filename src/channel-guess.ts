@@ -1,3 +1,4 @@
+import { simpleTree } from "./simple-tree"
 import { type CtResult, channelTree } from "./channel-tree"
 import type { ResolvedBundle } from "./bundle"
 import type { TapEnds, TapGuess } from "./tap-guess"
@@ -45,4 +46,13 @@ export function channelGuess(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends
   if (process.env.CT_DUMP) require("node:fs").writeFileSync(process.env.CT_DUMP, JSON.stringify({ input, path: result?.path, branches: result?.branches, overflow: result?.overflow, rounds: result?.rounds, ms: result?.ms }))
   if (!result) return undefined
   return { path: result.path, branches: result.branches, groups: [] }
+}
+
+/** The simplest tree every pad can tap (src/simple-tree.ts), as a tap guess. */
+export function simpleGuess(srj: SimpleRouteJsonInput, rb: ResolvedBundle, ends: TapEnds, maxUncoupled: number): TapGuess | undefined {
+  const input = channelInput(srj, rb, ends, maxUncoupled)
+  const r = simpleTree({ ...input, scan: +(process.env.ST_SCAN ?? 0.5), ...(process.env.ST_LINES ? { maxLines: +process.env.ST_LINES } : {}) })
+  if (process.env.CT_DUMP) require("node:fs").writeFileSync(process.env.CT_DUMP, JSON.stringify({ input, ladder: r.ladder, ms: r.ms }))
+  if (!r.best) return undefined
+  return { path: r.best.path, branches: r.best.branches, groups: [] }
 }

@@ -12,7 +12,7 @@ import { layerChanges } from "./viarow"
 import { replaySaved } from "./saved"
 import { type AutoPathResult, type EndGroup, type PlanCache, endVariants, laneOrderCrossings, planDirectPath } from "./autopath"
 import { type TapEnds, guessTapTree, tapEnds } from "./tap-guess"
-import { channelGuess } from "./channel-guess"
+import { channelGuess, simpleGuess } from "./channel-guess"
 
 /**
  * Phase 2's pipeline for one bundle: route (stage 1), relax, tune, recheck.
@@ -177,7 +177,7 @@ function guessAndRoute(ctx: RouteContext, cfg: BundleConfig, index: number, rela
   }
   for (let k = 0; k < GUESS_TRIES; k++) {
     const channel = process.env.GUESS === "channel"
-    const g = stage("autopath", () => (channel ? channelGuess(ctx.srj, rb, ends, rb.maxUncoupled, process.env.CT_BEND ? +process.env.CT_BEND : typeof tree.bendCost === "number" ? tree.bendCost : undefined, forced) : guessTapTree(ctx.srj, rb, ends, forced, cfg.maxUncoupled !== undefined ? rb.maxUncoupled : undefined, exits)))
+    const g = stage("autopath", () => (process.env.GUESS === "simple" ? simpleGuess(ctx.srj, rb, ends, rb.maxUncoupled) : channel ? channelGuess(ctx.srj, rb, ends, rb.maxUncoupled, process.env.CT_BEND ? +process.env.CT_BEND : typeof tree.bendCost === "number" ? tree.bendCost : undefined, forced) : guessTapTree(ctx.srj, rb, ends, forced, cfg.maxUncoupled !== undefined ? rb.maxUncoupled : undefined, exits)))
     if (!g) break
     last = { path: g.path, branches: g.branches }
     // The guides planner routes the guess as drawn; a bus whose vias the planner places (vias: "auto") keeps its tree
