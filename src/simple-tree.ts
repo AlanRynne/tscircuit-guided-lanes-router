@@ -64,7 +64,7 @@ interface Node {
   pat: number // junction coordinate along the parent line
 }
 
-export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; scan?: number; debugTree?: { axis: string; c: number; parent: number }[] }): StResult {
+export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; scan?: number; strict?: number[]; debugTree?: { axis: string; c: number; parent: number }[] }): StResult {
   const t0 = performance.now()
   const log = (m: string) => (globalThis as any).CT_LOG?.(`${Math.round(performance.now() - t0)}ms ${m}`)
   const g = 0.25
@@ -209,6 +209,8 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
   const own = (pi: number) => inp.obstacles.length + pi
   // A tap's uncoupled run is measured to its own lane, not the centre line, so a little past maxUncoupled is tried.
   const slack = 2
+  // Pads the router refused on an earlier guess: their taps get a stricter limit.
+  const strict = new Set(inp.strict ?? [])
   const opts: Opt[][] = inp.taps.map(() => [])
   const optAt = new Map<number, Opt>() // pad * L + line
   const L = lines.length
@@ -348,6 +350,15 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
       let slack2 = Infinity
       let tapRoom = Infinity
       const ext: [number, number][] = nodes.map((nd) => [nd.at, nd.at])
+      // A straight that joins the trunk needs room between its band and the row for the lanes to turn in.
+      nodes.forEach((nd, ni) => {
+        if (nd.parent !== 0) return
+        const need = ((Math.max(...armCarry[ni]!, 1) - 1) * p) / 2 + 2 * (Math.SQRT1_2 * lmin + lmin)
+        if (Math.abs(nd.pat - rowT) < need) {
+          if (inp.debugTree) log(`row: node ${ni} joins ${Math.abs(nd.pat - rowT).toFixed(2)} mm from the row, needs ${need.toFixed(2)}`)
+          fails.push([-1, ni])
+        }
+      })
       const roomAt = (l: StLine, t: number, off: number) => {
         const x = l.axis === "h" ? t : l.c + off
         const y = l.axis === "h" ? l.c + off : t
@@ -365,8 +376,10 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
         for (const side of [-1, 1]) {
           const arm = events[ni]!.filter((e) => (e.t - nd.at) * side > 1e-9).sort((u, v) => (v.t - u.t) * side)
           if (!arm.length) continue
-          const tipMargin = arm[0]!.pad >= 0 ? lmin + jog : 0
+          // Past its last foot a straight needs room for the tap's corner cuts.
+          const tipMargin = arm[0]!.pad >= 0 ? 2 * (Math.SQRT1_2 * lmin + lmin) + lmin + jog : 0
           const tip = Math.max(l.a, Math.min(l.b, arm[0]!.t + side * tipMargin))
+          if (Math.abs(tip - arm[0]!.t) < tipMargin - 1e-6) fails.push([arm[0]!.pad, ni])
           if (side < 0) ext[ni]![0] = tip
           else ext[ni]![1] = tip
           const n = arm.reduce((s2, e) => s2 + e.n, 0)
@@ -384,6 +397,11 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
               const padHalf = Math.max(pq.width ?? 0.6, pq.height ?? 0.6) / 2
               const o = optAt.get(arm[q]!.pad * L + nd.line)!
               const edge = o.lat < 0 ? -lo : hi
+              // maxUncoupled is measured to the pad's own lane, the outermost on its side where it joins.
+              if (o.cost - edge > inp.maxUncoupled + (strict.has(arm[q]!.pad) ? -1.5 : 0.75)) {
+                if (inp.debugTree) log(`far: pad ${arm[q]!.pad} node ${ni} stub ${(o.cost - edge).toFixed(2)}`)
+                fails.push([arm[q]!.pad, ni])
+              }
               if (Math.abs(o.lat) - (edge + w / 2 + padHalf + cl + lmin) < tapRoom) tapRoom = Math.abs(o.lat) - (edge + w / 2 + padHalf + cl + lmin)
               if (Math.abs(o.lat) < edge + w / 2 + padHalf + cl + lmin) {
                 if (inp.debugTree) log(`band: pad ${arm[q]!.pad} node ${ni} lat ${o.lat.toFixed(2)} edge ${edge.toFixed(2)}`)
