@@ -38,6 +38,8 @@ export interface StTree {
   cost: number[]
   /** The tightest spot: spare room beside the bands and between a pad and the band it taps, mm. */
   room: number
+  /** Length of guide in a channel with no room to spare beside its band, mm. */
+  narrow: number
 }
 export interface StResult {
   /** Best tree per budget (index = number of straights - 1); undefined where the beam found none. */
@@ -169,7 +171,10 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
       }
     })
   }
-  log(`candidates ${lines.length}`)
+  // What "wide" means on this board: the room in the middle of its better channels (upper quartile of the candidates' median room).
+  const meds = lines.map((l) => Array.from(l.d).sort((u, v) => u - v)[l.d.length >> 1]!).sort((u, v) => u - v)
+  const WIDE = +(process.env.ST_WIDE ?? 0) || (meds[Math.floor(meds.length * 0.75)] ?? 1)
+  log(`candidates ${lines.length} wide ${WIDE.toFixed(2)}`)
   const roomOn = (l: StLine, t1: number, t2: number) => {
     let m = Infinity
     const i1 = Math.max(0, Math.floor((Math.min(t1, t2) - l.a) / g))
@@ -450,7 +455,20 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
       const feet = Array.from(assign, (ni, pi) => (ni < 0 ? undefined : ptOn(lines[nodes[ni]!.line]!, optAt.get(pi * L + nodes[ni]!.line)!.t)))
       const taps = Array.from(assign).reduce((s, ni, pi) => s + (ni < 0 ? 0 : optAt.get(pi * L + nodes[ni]!.line)!.cost), 0)
       const cost = Array.from(assign, (ni, pi) => (ni < 0 ? Infinity : optAt.get(pi * L + nodes[ni]!.line)!.cost))
-      out = { lines: nodes.length, uncovered, taps, length, path, branches, feet, cost, room: Math.max(0, Math.min(slack2, tapRoom)) }
+      // How much of the guide runs where the channel is no wider than its band plus a tap's corner on each side.
+      let narrow = 0
+      nodes.forEach((nd, ni) => {
+        const l = lines[nd.line]!
+        const dbg: number[] = []
+        for (let t = ext[ni]![0]; t <= ext[ni]![1] + 1e-9; t += g) {
+          if (ni === 0 && Math.abs(t - rowT) < rowSkip + half(carry[ni]!)) continue
+          const d = l.d[Math.max(0, Math.min(l.d.length - 1, Math.round((t - l.a) / g)))]!
+          if (d < WIDE) narrow += g * (1 - d / WIDE)
+          dbg.push(d)
+        }
+        if (inp.debugTree) { dbg.sort((a, b) => a - b); log(`debug line ${l.axis}@${l.c} carry ${carry[ni]} band ${half(carry[ni]!).toFixed(2)} len ${(ext[ni]![1] - ext[ni]![0]).toFixed(0)} clearance min ${dbg[0]?.toFixed(2)} q25 ${dbg[dbg.length >> 2]?.toFixed(2)} med ${dbg[dbg.length >> 1]?.toFixed(2)}`) }
+      })
+      out = { lines: nodes.length, uncovered, taps, length, path, branches, feet, cost, room: Math.max(0, Math.min(slack2, tapRoom)), narrow }
       if (!fails.length) break
       if (fails.some(([pi]) => pi < 0)) {
         out.uncovered = inp.taps.map((_, i) => i)
@@ -472,7 +490,7 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
     }
     log(`debug lines ${nodes.map((n) => `${lines[n.line]!.axis}@${lines[n.line]!.c}`).join(' ')}`)
     const tr = build(nodes)
-    log(`debug tree room ${tr.room.toFixed(2)} uncovered ${tr.uncovered.join(",")} taps ${tr.taps.toFixed(0)} len ${tr.length.toFixed(0)}`)
+    log(`debug tree narrow ${tr.narrow.toFixed(1)} room ${tr.room.toFixed(2)} uncovered ${tr.uncovered.join(",")} taps ${tr.taps.toFixed(0)} len ${tr.length.toFixed(0)}`)
     inp.taps.forEach((q, pi) => tr.uncovered.includes(pi) && log(`pad ${pi} (${q.x.toFixed(1)},${q.y.toFixed(1)}) options on: ${opts[pi]!.filter((o) => nodes.some((n) => n.line === o.line)).map((o) => `${lines[o.line]!.axis}@${lines[o.line]!.c} lat ${o.lat.toFixed(1)}`).join("; ")}`))
     return { ladder: [tr], best: tr, candidates: lines, ms: 0 }
   }
@@ -483,8 +501,9 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
     cheapUncovered: number
   }
   // Every pad first; then the widest tree (up to 2 mm spare), then short taps, then a short guide.
+  const NW = +(process.env.ST_NW ?? 20)
   const tight = (t: StTree) => t.room < minRoom
-  const scoreOf = (t: StTree) => t.uncovered.length * 1e6 + (tight(t) ? 5e5 : 0) - 100 * Math.min(2, t.room) + 0.2 * t.taps + 0.05 * t.length
+  const scoreOf = (t: StTree) => t.uncovered.length * 1e6 + (tight(t) ? 5e5 : 0) - 100 * Math.min(2, t.room) + NW * t.narrow + 0.2 * t.taps + 0.05 * t.length
   const first = [{ line: trunk, parent: -1, at: trunkAt, pat: trunkAt }]
   let level: State[] = [{ nodes: first, tree: build(first), cheapUncovered: cheap(first).uncovered }]
   const ladder: (StTree | undefined)[] = []
@@ -524,7 +543,7 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
     if (bestK && ladder.length && ladder[ladder.length - 1] && scoreOf(bestK) >= scoreOf(ladder[ladder.length - 1]!) - 1) stale++
     else stale = 0
     ladder.push(bestK)
-    log(`k=${k} states ${level.length} best uncovered ${bestK?.uncovered.length} taps ${bestK?.taps.toFixed(0)} len ${bestK?.length.toFixed(0)}`)
+    log(`k=${k} states ${level.length} best uncovered ${bestK?.uncovered.length} narrow ${bestK?.narrow.toFixed(1)} taps ${bestK?.taps.toFixed(0)} len ${bestK?.length.toFixed(0)}`)
     if (!bestK || (!bestK.uncovered.length && !tight(bestK)) || k === maxLines || stale >= 3) break
     const cand: Eval[] = []
     for (const e of level) {
