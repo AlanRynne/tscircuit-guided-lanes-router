@@ -553,6 +553,7 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
     }
     return cur
   }
+  const states = new Map<StTree, Node[]>()
   let stale = 0
   for (let k = 1; k <= maxLines; k++) {
     for (let q = 0; q < Math.min(4, level.length); q++) level[q] = refine(level[q]!)
@@ -561,6 +562,7 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
     if (bestK && ladder.length && ladder[ladder.length - 1] && scoreOf(bestK) >= scoreOf(ladder[ladder.length - 1]!) - 1) stale++
     else stale = 0
     ladder.push(bestK)
+    if (bestK) states.set(bestK, level[0]!.nodes)
     log(`k=${k} states ${level.length} best uncovered ${bestK?.uncovered.length} narrow ${bestK?.narrow.toFixed(1)} taps ${bestK?.taps.toFixed(0)} len ${bestK?.length.toFixed(0)}`)
     if (!bestK || (!bestK.uncovered.length && !tight(bestK)) || k === maxLines || stale >= 3) break
     const cand: Eval[] = []
@@ -627,6 +629,27 @@ export function simpleTree(inp: CtInput & { maxLines?: number; beam?: number; sc
   }
   let best: StTree | undefined
   for (const tr of ladder) if (tr && (!best || scoreOf(tr) < scoreOf(best) - 1e5)) best = tr
+  // Budgets are one tree: the best tree with its least useful straights taken off one at a time (a straight
+  // nothing else hangs from, the one whose pads are the fewest lost), so a smaller budget is the same tree, coarser.
+  const bestNodes = best && states.get(best)
+  if (best && bestNodes && !process.env.ST_FRESH) {
+    const chain: StTree[] = [best]
+    let cur = bestNodes
+    while (cur.length > 1) {
+      let pick: { nodes: Node[]; tree: StTree } | undefined
+      for (let i = 1; i < cur.length; i++) {
+        if (cur.some((n) => n.parent === i)) continue
+        const nodes = cur.filter((_, j) => j !== i).map((n) => ({ ...n, parent: n.parent > i ? n.parent - 1 : n.parent }))
+        const tree = build(nodes)
+        if (!pick || scoreOf(tree) < scoreOf(pick.tree)) pick = { nodes, tree }
+      }
+      if (!pick) break
+      chain.unshift(pick.tree)
+      cur = pick.nodes
+    }
+    ladder.length = 0
+    ladder.push(...chain)
+  }
   return { ladder, best, candidates: lines, ms: Math.round(performance.now() - t0) }
 }
 
